@@ -1,0 +1,108 @@
+# Celeritas
+
+*Celeritas* (Latin for "speed") is a build of [QEMU](https://www.qemu.org/)
+made for running AmigaOS 4. It contains only the parts of QEMU that
+`qemu-system-ppc` needs for the AmigaOS 4 machines, and it is the base for
+changes that make the emulated AmigaOS 4 machine faster.
+
+Celeritas is based on QEMU but is not part of the QEMU project and is not
+endorsed by it. QEMU is a trademark of Fabrice Bellard.
+
+## Status
+
+The tree is QEMU 11.0.1 with everything removed that the AmigaOS 4 build does
+not use. There are no speed changes yet: today Celeritas builds the same
+`qemu-system-ppc` as an upstream 11.0.1 configured with the device set below.
+
+## What is included
+
+Machines:
+
+- `amigaone` (Eyetech AmigaOne / Mai Logic Teron)
+- `pegasos1`, `pegasos2` (Genesi/bPlan Pegasos I and II)
+- `sam460ex` (aCube Sam460ex; `bamboo` comes along with its PowerPC 440 code)
+
+Devices (besides those built into the machines):
+
+| Kind | Devices |
+| --- | --- |
+| Graphics | `sm501`, `ati-vga`, `virtio-gpu-pci`, `virtio-gpu-gl-pci` |
+| Network | `e1000e`, `e1000`, `rtl8139` |
+| Sound | `es1370` |
+| Storage | IDE (VIA, SiI3112), `ide-cd`, `ide-hd`, USB storage |
+| USB | OHCI, EHCI, UHCI, keyboard, mouse, tablet, hub |
+
+Host side: TCG, OpenGL with virglrenderer, SDL, GTK, VNC, egl-headless,
+user-mode networking (slirp), on Linux hosts.
+
+Firmware files in `pc-bios/`: the option ROMs that `e1000e`, `e1000`,
+`rtl8139` and `ati-vga` load (`efi-*.rom`, `vgabios-ati.bin`), the Sam460ex
+U-Boot (`u-boot-sam460.bin`), the Pegasos II firmware (`vof.bin`) and the
+device trees in `pc-bios/dtb/`.
+
+## Building
+
+Needs the usual QEMU build dependencies: a C compiler, Python 3, Meson and
+Ninja (Meson comes with the tree), GLib, pixman, libslirp, libfdt, and for
+the displays SDL2, GTK 3, libepoxy, libgbm and virglrenderer.
+
+```
+./configure --target-list=ppc-softmmu --enable-opengl --enable-virglrenderer \
+    --enable-slirp --enable-sdl --enable-gtk --enable-vnc \
+    --disable-docs --disable-rust --disable-tools --disable-guest-agent
+make
+```
+
+The result is `build/qemu-system-ppc`. `make install` installs it with its
+firmware files.
+
+## How the tree was made
+
+`tools/trim.py` makes this tree from the upstream release, using the list of
+files in `tools/keep.txt`:
+
+1. The upstream tarball `qemu-11.0.1.tar.xz` (SHA-256
+   `0d235f5820278d914a3155ec27af8e4258d697ea892895570807d69c0cb8cd64`,
+   signature checked against the QEMU release key
+   `CEAC C9E1 5534 EBAB B82D 3FA0 3353 C9CE F108 B584`) was unpacked.
+2. `tools/keep.txt` is the list of files that configuring and building
+   `qemu-system-ppc` with the options above reads, plus the license files,
+   the host CPU support directories and the firmware with its sources.
+3. `tools/trim.py` copied those files and removed the references to the
+   files that were left out from the `meson.build`, `Kconfig` and `Makefile`
+   files. Every edit is listed in `TRIM.log`, and each edited file says so at
+   its top. Kconfig symbols of removed files are declared in
+   `Kconfig.trimmed`.
+
+The device list itself is in `configs/devices/ppc-softmmu/default.mak`.
+
+## License
+
+Celeritas is distributed under the same terms as QEMU. As a whole it is
+licensed under the GNU General Public License, version 2 (see `COPYING`).
+Individual files carry their own license notices, which are kept unchanged;
+some are under the GNU LGPL 2.1 (`COPYING.LIB`), BSD, MIT or other
+GPL-compatible licenses. `LICENSE` and `docs/about/license.rst` are QEMU's own
+license explanations. Files under `linux-headers/` come from Linux and carry
+the Linux syscall note (`linux-headers/COPYING`, `linux-headers/LICENSES/`).
+
+Celeritas' own changes are under the GNU GPL, version 2 or (at your option)
+any later version, unless a file says otherwise.
+
+Firmware: the binary files in `pc-bios/` come unchanged from the QEMU
+release. Their source code is in this repository:
+
+| File | Source | License |
+| --- | --- | --- |
+| `efi-e1000.rom`, `efi-e1000e.rom`, `efi-rtl8139.rom` | `roms/ipxe` (iPXE) | GPL 2 or later (some files UBDL) |
+| `vgabios-ati.bin` | `roms/seabios` (SeaBIOS VGA BIOS, `roms/config.vga-ati`) | LGPL 3 |
+| `u-boot-sam460.bin` | `roms/u-boot-sam460ex` (U-Boot) | GPL 2 or later |
+| `vof.bin` | `pc-bios/vof` | GPL 2 or later |
+| `dtb/*.dtb` | `dtb/*.dts` next to them | as stated in each `.dts` file |
+
+`roms/Makefile` and `pc-bios/README` describe how QEMU builds these files.
+
+## Upstream
+
+QEMU: <https://www.qemu.org/>, source <https://gitlab.com/qemu-project/qemu>.
+Problems with Celeritas should be reported here, not to the QEMU project.
