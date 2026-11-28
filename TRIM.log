@@ -1,0 +1,2021 @@
+# tools/trim.py, 2026-11-28: edits made to upstream files
+hw/i386/kvm/meson.build: dropped 'clock.c'
+hw/i386/kvm/meson.build: dropped empty statement
+hw/i386/kvm/meson.build: dropped 'apic.c'
+hw/i386/kvm/meson.build: dropped empty statement
+hw/i386/kvm/meson.build: dropped 'i8254.c'
+hw/i386/kvm/meson.build: dropped empty statement
+hw/i386/kvm/meson.build: dropped 'i8259.c'
+hw/i386/kvm/meson.build: dropped empty statement
+hw/i386/kvm/meson.build: dropped 'ioapic.c'
+hw/i386/kvm/meson.build: dropped empty statement
+hw/i386/kvm/meson.build: dropped 'xen_overlay.c'
+hw/i386/kvm/meson.build: dropped 'xen_evtchn.c'
+hw/i386/kvm/meson.build: dropped 'xen_gnttab.c'
+hw/i386/kvm/meson.build: dropped 'xen_xenstore.c'
+hw/i386/kvm/meson.build: dropped 'xen_primary_console.c'
+hw/i386/kvm/meson.build: dropped 'xenstore_impl.c'
+hw/i386/kvm/meson.build: dropped empty statement
+hw/i2c/meson.build: dropped 'smbus_ich9.c'
+hw/i2c/meson.build: dropped empty statement
+hw/i2c/meson.build: dropped 'aspeed_i2c.c'
+hw/i2c/meson.build: dropped empty statement
+hw/i2c/meson.build: dropped 'exynos4210_i2c.c'
+hw/i2c/meson.build: dropped empty statement
+hw/i2c/meson.build: dropped 'imx_i2c.c'
+hw/i2c/meson.build: dropped empty statement
+hw/i2c/meson.build: dropped 'mpc_i2c.c'
+hw/i2c/meson.build: dropped empty statement
+hw/i2c/meson.build: dropped 'allwinner-i2c.c'
+hw/i2c/meson.build: dropped empty statement
+hw/i2c/meson.build: dropped 'microbit_i2c.c'
+hw/i2c/meson.build: dropped empty statement
+hw/i2c/meson.build: dropped 'npcm7xx_smbus.c'
+hw/i2c/meson.build: dropped empty statement
+hw/i2c/meson.build: dropped 'arm_sbcon_i2c.c'
+hw/i2c/meson.build: dropped empty statement
+hw/i2c/meson.build: dropped 'omap_i2c.c'
+hw/i2c/meson.build: dropped empty statement
+hw/i2c/meson.build: dropped 'i2c_mux_pca954x.c'
+hw/i2c/meson.build: dropped empty statement
+hw/i2c/meson.build: dropped 'pmbus_device.c'
+hw/i2c/meson.build: dropped empty statement
+hw/i2c/meson.build: dropped 'bcm2835_i2c.c'
+hw/i2c/meson.build: dropped empty statement
+hw/ppc/meson.build: dropped 'fw_cfg.c'
+hw/ppc/meson.build: dropped empty statement
+hw/ppc/meson.build: dropped 'spapr.c'
+hw/ppc/meson.build: dropped 'spapr_caps.c'
+hw/ppc/meson.build: dropped 'spapr_vio.c'
+hw/ppc/meson.build: dropped 'spapr_events.c'
+hw/ppc/meson.build: dropped 'spapr_hcall.c'
+hw/ppc/meson.build: dropped 'spapr_nested.c'
+hw/ppc/meson.build: dropped 'spapr_iommu.c'
+hw/ppc/meson.build: dropped 'spapr_rtas.c'
+hw/ppc/meson.build: dropped 'spapr_pci.c'
+hw/ppc/meson.build: dropped 'spapr_rtc.c'
+hw/ppc/meson.build: dropped 'spapr_drc.c'
+hw/ppc/meson.build: dropped 'spapr_cpu_core.c'
+hw/ppc/meson.build: dropped 'spapr_ovec.c'
+hw/ppc/meson.build: dropped 'spapr_irq.c'
+hw/ppc/meson.build: dropped 'spapr_tpm_proxy.c'
+hw/ppc/meson.build: dropped 'spapr_nvdimm.c'
+hw/ppc/meson.build: dropped 'spapr_rtas_ddw.c'
+hw/ppc/meson.build: dropped 'spapr_numa.c'
+hw/ppc/meson.build: dropped 'spapr_fadump.c'
+hw/ppc/meson.build: dropped 'pef.c'
+hw/ppc/meson.build: dropped empty statement
+hw/ppc/meson.build: dropped 'spapr_vhyp_mmu.c'
+hw/ppc/meson.build: dropped empty statement
+hw/ppc/meson.build: dropped 'spapr_rng.c'
+hw/ppc/meson.build: dropped empty statement
+hw/ppc/meson.build: dropped 'spapr_pci_vfio.c'
+hw/ppc/meson.build: dropped empty statement
+hw/ppc/meson.build: dropped 'pnv.c'
+hw/ppc/meson.build: dropped 'pnv_xscom.c'
+hw/ppc/meson.build: dropped 'pnv_adu.c'
+hw/ppc/meson.build: dropped 'pnv_core.c'
+hw/ppc/meson.build: dropped 'pnv_i2c.c'
+hw/ppc/meson.build: dropped 'pnv_lpc.c'
+hw/ppc/meson.build: dropped 'pnv_psi.c'
+hw/ppc/meson.build: dropped 'pnv_chiptod.c'
+hw/ppc/meson.build: dropped 'pnv_occ.c'
+hw/ppc/meson.build: dropped 'pnv_sbe.c'
+hw/ppc/meson.build: dropped 'pnv_bmc.c'
+hw/ppc/meson.build: dropped 'pnv_homer.c'
+hw/ppc/meson.build: dropped 'pnv_pnor.c'
+hw/ppc/meson.build: dropped 'pnv_nest_pervasive.c'
+hw/ppc/meson.build: dropped 'pnv_n1_chiplet.c'
+hw/ppc/meson.build: dropped empty statement
+hw/ppc/meson.build: dropped 'ppe42_machine.c'
+hw/ppc/meson.build: dropped empty statement
+hw/ppc/meson.build: dropped 'prep.c'
+hw/ppc/meson.build: dropped empty statement
+hw/ppc/meson.build: dropped 'prep_systemio.c'
+hw/ppc/meson.build: dropped empty statement
+hw/ppc/meson.build: dropped 'rs6000_mc.c'
+hw/ppc/meson.build: dropped empty statement
+hw/ppc/meson.build: dropped 'mac_oldworld.c'
+hw/ppc/meson.build: dropped empty statement
+hw/ppc/meson.build: dropped 'mac_newworld.c'
+hw/ppc/meson.build: dropped empty statement
+hw/ppc/meson.build: dropped 'e500plat.c'
+hw/ppc/meson.build: dropped empty statement
+hw/ppc/meson.build: dropped 'mpc8544ds.c'
+hw/ppc/meson.build: dropped empty statement
+hw/ppc/meson.build: dropped 'e500.c'
+hw/ppc/meson.build: dropped 'mpc8544_guts.c'
+hw/ppc/meson.build: dropped 'ppce500_spin.c'
+hw/ppc/meson.build: dropped empty statement
+hw/ppc/meson.build: dropped 'virtex_ml507.c'
+hw/ppc/meson.build: dropped empty statement
+hw/ppc/meson.build: dropped 'spapr_vof.c'
+hw/ppc/meson.build: dropped empty statement
+hw/uefi/meson.build: dropped 'var-service-core.c'
+hw/uefi/meson.build: dropped 'var-service-pcap.c'
+hw/uefi/meson.build: dropped 'var-service-json.c'
+hw/uefi/meson.build: dropped 'var-service-vars.c'
+hw/uefi/meson.build: dropped 'var-service-auth.c'
+hw/uefi/meson.build: dropped 'var-service-guid.c'
+hw/uefi/meson.build: dropped 'var-service-utils.c'
+hw/uefi/meson.build: dropped 'var-service-policy.c'
+hw/uefi/meson.build: dropped 'var-service-sysbus.c'
+hw/uefi/meson.build: dropped empty statement
+hw/uefi/meson.build: dropped 'var-service-pkcs7.c'
+hw/uefi/meson.build: dropped 'var-service-pkcs7-stub.c'
+hw/uefi/meson.build: dropped empty statement
+hw/uefi/meson.build: dropped 'var-service-siglist.c'
+hw/uefi/meson.build: dropped empty statement
+hw/mem/meson.build: dropped 'memory-device.c'
+hw/mem/meson.build: dropped empty statement
+hw/mem/meson.build: dropped 'pc-dimm.c'
+hw/mem/meson.build: dropped empty statement
+hw/mem/meson.build: dropped 'npcm7xx_mc.c'
+hw/mem/meson.build: dropped empty statement
+hw/mem/meson.build: dropped 'nvdimm.c'
+hw/mem/meson.build: dropped empty statement
+hw/mem/meson.build: dropped 'cxl_type3.c'
+hw/mem/meson.build: dropped empty statement
+hw/mem/meson.build: dropped 'sparse-mem.c'
+hw/mem/meson.build: dropped empty statement
+hw/vfio/meson.build: dropped 'listener.c'
+hw/vfio/meson.build: dropped 'container.c'
+hw/vfio/meson.build: dropped 'container-legacy.c'
+hw/vfio/meson.build: dropped 'helpers.c'
+hw/vfio/meson.build: dropped empty statement
+hw/vfio/meson.build: dropped 'spapr.c'
+hw/vfio/meson.build: dropped empty statement
+hw/vfio/meson.build: dropped 'pci-quirks.c'
+hw/vfio/meson.build: dropped 'pci.c'
+hw/vfio/meson.build: dropped empty statement
+hw/vfio/meson.build: dropped 'ccw.c'
+hw/vfio/meson.build: dropped empty statement
+hw/vfio/meson.build: dropped 'ap.c'
+hw/vfio/meson.build: dropped empty statement
+hw/vfio/meson.build: dropped 'igd.c'
+hw/vfio/meson.build: dropped empty statement
+hw/vfio/meson.build: dropped 'cpr.c'
+hw/vfio/meson.build: dropped 'cpr-legacy.c'
+hw/vfio/meson.build: dropped 'device.c'
+hw/vfio/meson.build: dropped 'migration.c'
+hw/vfio/meson.build: dropped 'migration-multifd.c'
+hw/vfio/meson.build: dropped 'region.c'
+hw/vfio/meson.build: dropped empty statement
+hw/vfio/meson.build: dropped 'iommufd.c'
+hw/vfio/meson.build: dropped 'cpr-iommufd.c'
+hw/vfio/meson.build: dropped empty statement
+hw/vfio/meson.build: dropped 'display.c'
+hw/vfio/meson.build: dropped empty statement
+hw/watchdog/meson.build: dropped 'allwinner-wdt.c'
+hw/watchdog/meson.build: dropped empty statement
+hw/watchdog/meson.build: dropped 'cmsdk-apb-watchdog.c'
+hw/watchdog/meson.build: dropped empty statement
+hw/watchdog/meson.build: dropped 'wdt_i6300esb.c'
+hw/watchdog/meson.build: dropped empty statement
+hw/watchdog/meson.build: dropped 'wdt_ib700.c'
+hw/watchdog/meson.build: dropped empty statement
+hw/watchdog/meson.build: dropped 'wdt_diag288.c'
+hw/watchdog/meson.build: dropped empty statement
+hw/watchdog/meson.build: dropped 'wdt_aspeed.c'
+hw/watchdog/meson.build: dropped empty statement
+hw/watchdog/meson.build: dropped 'wdt_imx2.c'
+hw/watchdog/meson.build: dropped empty statement
+hw/watchdog/meson.build: dropped 'sbsa_gwdt.c'
+hw/watchdog/meson.build: dropped empty statement
+hw/watchdog/meson.build: dropped 'spapr_watchdog.c'
+hw/watchdog/meson.build: dropped empty statement
+hw/block/meson.build: dropped 'fdc-sysbus.c'
+hw/block/meson.build: dropped empty statement
+hw/block/meson.build: dropped 'pflash_cfi02.c'
+hw/block/meson.build: dropped empty statement
+hw/block/meson.build: dropped 'm25p80.c'
+hw/block/meson.build: dropped empty statement
+hw/block/meson.build: dropped 'm25p80_sfdp.c'
+hw/block/meson.build: dropped empty statement
+hw/block/meson.build: dropped 'swim.c'
+hw/block/meson.build: dropped empty statement
+hw/block/meson.build: dropped 'xen-block.c'
+hw/block/meson.build: dropped empty statement
+hw/block/meson.build: dropped 'virtio-blk.c'
+hw/block/meson.build: dropped empty statement
+hw/block/meson.build: dropped 'virtio-blk-common.c'
+hw/block/meson.build: dropped empty statement
+hw/block/meson.build: dropped 'vhost-user-blk.c'
+hw/block/meson.build: dropped empty statement
+hw/block/meson.build: dropped 'virtio-blk-common.c'
+hw/block/meson.build: dropped empty statement
+hw/block/meson.build: dropped subdir(dataplane)
+hw/9pfs/meson.build: dropped '9p-util-darwin.c'
+hw/9pfs/meson.build: dropped empty statement
+hw/9pfs/meson.build: dropped '9p-util-freebsd.c'
+hw/9pfs/meson.build: dropped empty statement
+hw/9pfs/meson.build: dropped 'xen-9p-backend.c'
+hw/9pfs/meson.build: dropped empty statement
+hw/acpi/meson.build: dropped 'cpu.c'
+hw/acpi/meson.build: dropped empty statement
+hw/acpi/meson.build: dropped 'memory_hotplug.c'
+hw/acpi/meson.build: dropped empty statement
+hw/acpi/meson.build: dropped 'nvdimm.c'
+hw/acpi/meson.build: dropped empty statement
+hw/acpi/meson.build: dropped 'pci.c'
+hw/acpi/meson.build: dropped empty statement
+hw/acpi/meson.build: dropped 'cxl.c'
+hw/acpi/meson.build: dropped empty statement
+hw/acpi/meson.build: dropped 'vmgenid.c'
+hw/acpi/meson.build: dropped empty statement
+hw/acpi/meson.build: dropped 'vmclock.c'
+hw/acpi/meson.build: dropped empty statement
+hw/acpi/meson.build: dropped 'generic_event_device.c'
+hw/acpi/meson.build: dropped empty statement
+hw/acpi/meson.build: dropped 'hmat.c'
+hw/acpi/meson.build: dropped empty statement
+hw/acpi/meson.build: dropped 'ghes.c'
+hw/acpi/meson.build: dropped empty statement
+hw/acpi/meson.build: dropped 'piix4.c'
+hw/acpi/meson.build: dropped empty statement
+hw/acpi/meson.build: dropped 'pci-bridge.c'
+hw/acpi/meson.build: dropped empty statement
+hw/acpi/meson.build: dropped 'pcihp.c'
+hw/acpi/meson.build: dropped empty statement
+hw/acpi/meson.build: dropped 'viot.c'
+hw/acpi/meson.build: dropped empty statement
+hw/acpi/meson.build: dropped 'ich9.c'
+hw/acpi/meson.build: dropped 'ich9_tco.c'
+hw/acpi/meson.build: dropped 'ich9_timer.c'
+hw/acpi/meson.build: dropped empty statement
+hw/acpi/meson.build: dropped 'erst.c'
+hw/acpi/meson.build: dropped empty statement
+hw/acpi/meson.build: dropped 'ipmi.c'
+hw/acpi/meson.build: dropped empty statement
+hw/acpi/meson.build: dropped 'ghes_cper.c'
+hw/acpi/meson.build: dropped empty statement
+hw/dma/meson.build: dropped 'rc4030.c'
+hw/dma/meson.build: dropped empty statement
+hw/dma/meson.build: dropped 'pl080.c'
+hw/dma/meson.build: dropped empty statement
+hw/dma/meson.build: dropped 'pl330.c'
+hw/dma/meson.build: dropped empty statement
+hw/dma/meson.build: dropped 'i82374.c'
+hw/dma/meson.build: dropped empty statement
+hw/dma/meson.build: dropped 'xilinx_axidma.c'
+hw/dma/meson.build: dropped empty statement
+hw/dma/meson.build: dropped 'xlnx-zynq-devcfg.c'
+hw/dma/meson.build: dropped empty statement
+hw/dma/meson.build: dropped 'sparc32_dma.c'
+hw/dma/meson.build: dropped empty statement
+hw/dma/meson.build: dropped 'xlnx_dpdma.c'
+hw/dma/meson.build: dropped empty statement
+hw/dma/meson.build: dropped 'xlnx-zdma.c'
+hw/dma/meson.build: dropped empty statement
+hw/dma/meson.build: dropped 'omap_dma.c'
+hw/dma/meson.build: dropped 'soc_dma.c'
+hw/dma/meson.build: dropped empty statement
+hw/dma/meson.build: dropped 'bcm2835_dma.c'
+hw/dma/meson.build: dropped empty statement
+hw/dma/meson.build: dropped 'sifive_pdma.c'
+hw/dma/meson.build: dropped empty statement
+hw/dma/meson.build: dropped 'xlnx_csu_dma.c'
+hw/dma/meson.build: dropped empty statement
+hw/i386/meson.build: dropped 'fw_cfg.c'
+hw/i386/meson.build: dropped 'e820_memory_layout.c'
+hw/i386/meson.build: dropped 'monitor.c'
+hw/i386/meson.build: dropped 'multiboot.c'
+hw/i386/meson.build: dropped 'x86.c'
+hw/i386/meson.build: dropped 'x86-cpu.c'
+hw/i386/meson.build: dropped empty statement
+hw/i386/meson.build: dropped 'vapic.c'
+hw/i386/meson.build: dropped empty statement
+hw/i386/meson.build: dropped 'x86-iommu.c'
+hw/i386/meson.build: dropped 'x86-iommu-stub.c'
+hw/i386/meson.build: dropped empty statement
+hw/i386/meson.build: dropped 'amd_iommu.c'
+hw/i386/meson.build: dropped 'amd_iommu-stub.c'
+hw/i386/meson.build: dropped empty statement
+hw/i386/meson.build: dropped 'pc_piix.c'
+hw/i386/meson.build: dropped empty statement
+hw/i386/meson.build: dropped 'isapc.c'
+hw/i386/meson.build: dropped empty statement
+hw/i386/meson.build: dropped 'x86-common.c'
+hw/i386/meson.build: dropped 'microvm.c'
+hw/i386/meson.build: dropped 'acpi-microvm.c'
+hw/i386/meson.build: dropped 'microvm-dt.c'
+hw/i386/meson.build: dropped empty statement
+hw/i386/meson.build: dropped 'nitro_enclave.c'
+hw/i386/meson.build: dropped empty statement
+hw/i386/meson.build: dropped 'pc_q35.c'
+hw/i386/meson.build: dropped empty statement
+hw/i386/meson.build: dropped 'vmmouse.c'
+hw/i386/meson.build: dropped empty statement
+hw/i386/meson.build: dropped 'vmport.c'
+hw/i386/meson.build: dropped empty statement
+hw/i386/meson.build: dropped 'intel_iommu.c'
+hw/i386/meson.build: dropped empty statement
+hw/i386/meson.build: dropped 'intel_iommu_accel.c'
+hw/i386/meson.build: dropped empty statement
+hw/i386/meson.build: dropped 'sgx-epc.c'
+hw/i386/meson.build: dropped 'sgx.c'
+hw/i386/meson.build: dropped 'sgx-stub.c'
+hw/i386/meson.build: dropped empty statement
+hw/i386/meson.build: dropped 'acpi-common.c'
+hw/i386/meson.build: dropped empty statement
+hw/i386/meson.build: dropped 'x86-common.c'
+hw/i386/meson.build: dropped 'pc.c'
+hw/i386/meson.build: dropped 'pc_sysfw.c'
+hw/i386/meson.build: dropped 'acpi-build.c'
+hw/i386/meson.build: dropped 'port92.c'
+hw/i386/meson.build: dropped empty statement
+hw/i386/meson.build: dropped 'pc_sysfw_ovmf.c'
+hw/i386/meson.build: dropped 'pc_sysfw_ovmf-stubs.c'
+hw/i386/meson.build: dropped empty statement
+hw/i386/meson.build: dropped 'tdvf.c'
+hw/i386/meson.build: dropped 'tdvf-hob.c'
+hw/i386/meson.build: dropped empty statement
+hw/i386/meson.build: dropped subdir(xen)
+hw/core/meson.build: dropped 'loader-fit.c'
+hw/core/meson.build: dropped empty statement
+hw/core/meson.build: dropped 'or-irq.c'
+hw/core/meson.build: dropped empty statement
+hw/core/meson.build: dropped 'platform-bus.c'
+hw/core/meson.build: dropped empty statement
+hw/core/meson.build: dropped 'ptimer.c'
+hw/core/meson.build: dropped empty statement
+hw/core/meson.build: dropped 'register.c'
+hw/core/meson.build: dropped empty statement
+hw/core/meson.build: dropped 'split-irq.c'
+hw/core/meson.build: dropped empty statement
+hw/core/meson.build: dropped 'stream.c'
+hw/core/meson.build: dropped empty statement
+hw/core/meson.build: dropped 'sysbus-fdt.c'
+hw/core/meson.build: dropped empty statement
+hw/core/meson.build: dropped 'eif.c'
+hw/core/meson.build: dropped empty statement
+hw/core/meson.build: dropped 'cpu-user.c'
+hw/core/meson.build: dropped 'qdev-user.c'
+hw/core/meson.build: dropped empty statement
+hw/timer/meson.build: dropped 'a9gtimer.c'
+hw/timer/meson.build: dropped empty statement
+hw/timer/meson.build: dropped 'allwinner-a10-pit.c'
+hw/timer/meson.build: dropped empty statement
+hw/timer/meson.build: dropped 'arm_mptimer.c'
+hw/timer/meson.build: dropped empty statement
+hw/timer/meson.build: dropped 'arm_timer.c'
+hw/timer/meson.build: dropped empty statement
+hw/timer/meson.build: dropped 'armv7m_systick.c'
+hw/timer/meson.build: dropped empty statement
+hw/timer/meson.build: dropped 'aspeed_timer.c'
+hw/timer/meson.build: dropped empty statement
+hw/timer/meson.build: dropped 'cadence_ttc.c'
+hw/timer/meson.build: dropped empty statement
+hw/timer/meson.build: dropped 'cmsdk-apb-dualtimer.c'
+hw/timer/meson.build: dropped empty statement
+hw/timer/meson.build: dropped 'cmsdk-apb-timer.c'
+hw/timer/meson.build: dropped empty statement
+hw/timer/meson.build: dropped 'renesas_tmr.c'
+hw/timer/meson.build: dropped empty statement
+hw/timer/meson.build: dropped 'renesas_cmt.c'
+hw/timer/meson.build: dropped empty statement
+hw/timer/meson.build: dropped 'digic-timer.c'
+hw/timer/meson.build: dropped empty statement
+hw/timer/meson.build: dropped 'exynos4210_mct.c'
+hw/timer/meson.build: dropped empty statement
+hw/timer/meson.build: dropped 'exynos4210_pwm.c'
+hw/timer/meson.build: dropped empty statement
+hw/timer/meson.build: dropped 'grlib_gptimer.c'
+hw/timer/meson.build: dropped empty statement
+hw/timer/meson.build: dropped 'hpet.c'
+hw/timer/meson.build: dropped empty statement
+hw/timer/meson.build: dropped 'imx_epit.c'
+hw/timer/meson.build: dropped empty statement
+hw/timer/meson.build: dropped 'imx_gpt.c'
+hw/timer/meson.build: dropped empty statement
+hw/timer/meson.build: dropped 'mips_gictimer.c'
+hw/timer/meson.build: dropped empty statement
+hw/timer/meson.build: dropped 'mss-timer.c'
+hw/timer/meson.build: dropped empty statement
+hw/timer/meson.build: dropped 'npcm7xx_timer.c'
+hw/timer/meson.build: dropped empty statement
+hw/timer/meson.build: dropped 'nrf51_timer.c'
+hw/timer/meson.build: dropped empty statement
+hw/timer/meson.build: dropped 'pxa2xx_timer.c'
+hw/timer/meson.build: dropped empty statement
+hw/timer/meson.build: dropped 'bcm2835_systmr.c'
+hw/timer/meson.build: dropped empty statement
+hw/timer/meson.build: dropped 'sh_timer.c'
+hw/timer/meson.build: dropped empty statement
+hw/timer/meson.build: dropped 'slavio_timer.c'
+hw/timer/meson.build: dropped empty statement
+hw/timer/meson.build: dropped 'sse-counter.c'
+hw/timer/meson.build: dropped empty statement
+hw/timer/meson.build: dropped 'sse-timer.c'
+hw/timer/meson.build: dropped empty statement
+hw/timer/meson.build: dropped 'stellaris-gptm.c'
+hw/timer/meson.build: dropped empty statement
+hw/timer/meson.build: dropped 'stm32f2xx_timer.c'
+hw/timer/meson.build: dropped empty statement
+hw/timer/meson.build: dropped 'xilinx_timer.c'
+hw/timer/meson.build: dropped empty statement
+hw/timer/meson.build: dropped 'ibex_timer.c'
+hw/timer/meson.build: dropped empty statement
+hw/timer/meson.build: dropped 'sifive_pwm.c'
+hw/timer/meson.build: dropped empty statement
+hw/timer/meson.build: dropped 'avr_timer16.c'
+hw/timer/meson.build: dropped empty statement
+hw/ide/meson.build: dropped 'ahci.c'
+hw/ide/meson.build: dropped empty statement
+hw/ide/meson.build: dropped 'ich.c'
+hw/ide/meson.build: dropped empty statement
+hw/ide/meson.build: dropped 'ahci-sysbus.c'
+hw/ide/meson.build: dropped empty statement
+hw/ide/meson.build: dropped 'ahci-allwinner.c'
+hw/ide/meson.build: dropped empty statement
+hw/ide/meson.build: dropped 'cmd646.c'
+hw/ide/meson.build: dropped empty statement
+hw/ide/meson.build: dropped 'isa.c'
+hw/ide/meson.build: dropped 'ioport.c'
+hw/ide/meson.build: dropped empty statement
+hw/ide/meson.build: dropped 'macio.c'
+hw/ide/meson.build: dropped empty statement
+hw/ide/meson.build: dropped 'mmio.c'
+hw/ide/meson.build: dropped empty statement
+hw/ide/meson.build: dropped 'piix.c'
+hw/ide/meson.build: dropped 'ioport.c'
+hw/ide/meson.build: dropped empty statement
+hw/scsi/meson.build: dropped 'esp.c'
+hw/scsi/meson.build: dropped empty statement
+hw/scsi/meson.build: dropped 'esp-pci.c'
+hw/scsi/meson.build: dropped empty statement
+hw/scsi/meson.build: dropped 'lsi53c895a.c'
+hw/scsi/meson.build: dropped empty statement
+hw/scsi/meson.build: dropped 'ncr53c710.c'
+hw/scsi/meson.build: dropped 'lasi_ncr710.c'
+hw/scsi/meson.build: dropped empty statement
+hw/scsi/meson.build: dropped 'megasas.c'
+hw/scsi/meson.build: dropped empty statement
+hw/scsi/meson.build: dropped 'mptsas.c'
+hw/scsi/meson.build: dropped 'mptconfig.c'
+hw/scsi/meson.build: dropped 'mptendian.c'
+hw/scsi/meson.build: dropped empty statement
+hw/scsi/meson.build: dropped 'vmw_pvscsi.c'
+hw/scsi/meson.build: dropped empty statement
+hw/scsi/meson.build: dropped 'virtio-scsi-dataplane.c'
+hw/scsi/meson.build: dropped empty statement
+hw/scsi/meson.build: dropped 'vhost-scsi.c'
+hw/scsi/meson.build: dropped empty statement
+hw/scsi/meson.build: dropped 'vhost-user-scsi.c'
+hw/scsi/meson.build: dropped empty statement
+hw/scsi/meson.build: dropped 'virtio-scsi.c'
+hw/scsi/meson.build: dropped empty statement
+hw/scsi/meson.build: dropped 'vhost-scsi-common.c'
+hw/scsi/meson.build: dropped empty statement
+hw/scsi/meson.build: dropped 'spapr_vscsi.c'
+hw/scsi/meson.build: dropped empty statement
+hw/display/meson.build: dropped 'ramfb.c'
+hw/display/meson.build: dropped empty statement
+hw/display/meson.build: dropped 'ramfb-standalone.c'
+hw/display/meson.build: dropped empty statement
+hw/display/meson.build: dropped 'cirrus_vga.c'
+hw/display/meson.build: dropped empty statement
+hw/display/meson.build: dropped 'cirrus_vga_isa.c'
+hw/display/meson.build: dropped empty statement
+hw/display/meson.build: dropped 'g364fb.c'
+hw/display/meson.build: dropped empty statement
+hw/display/meson.build: dropped 'jazz_led.c'
+hw/display/meson.build: dropped empty statement
+hw/display/meson.build: dropped 'pl110.c'
+hw/display/meson.build: dropped empty statement
+hw/display/meson.build: dropped 'sii9022.c'
+hw/display/meson.build: dropped empty statement
+hw/display/meson.build: dropped 'ssd0303.c'
+hw/display/meson.build: dropped empty statement
+hw/display/meson.build: dropped 'ssd0323.c'
+hw/display/meson.build: dropped empty statement
+hw/display/meson.build: dropped 'xenfb.c'
+hw/display/meson.build: dropped empty statement
+hw/display/meson.build: dropped 'vga-pci.c'
+hw/display/meson.build: dropped empty statement
+hw/display/meson.build: dropped 'vga-isa.c'
+hw/display/meson.build: dropped empty statement
+hw/display/meson.build: dropped 'vga-mmio.c'
+hw/display/meson.build: dropped empty statement
+hw/display/meson.build: dropped 'vmware_vga.c'
+hw/display/meson.build: dropped empty statement
+hw/display/meson.build: dropped 'bochs-display.c'
+hw/display/meson.build: dropped empty statement
+hw/display/meson.build: dropped 'exynos4210_fimd.c'
+hw/display/meson.build: dropped empty statement
+hw/display/meson.build: dropped 'framebuffer.c'
+hw/display/meson.build: dropped empty statement
+hw/display/meson.build: dropped 'bcm2835_fb.c'
+hw/display/meson.build: dropped empty statement
+hw/display/meson.build: dropped 'tcx.c'
+hw/display/meson.build: dropped empty statement
+hw/display/meson.build: dropped 'cg3.c'
+hw/display/meson.build: dropped empty statement
+hw/display/meson.build: dropped 'macfb.c'
+hw/display/meson.build: dropped empty statement
+hw/display/meson.build: dropped 'next-fb.c'
+hw/display/meson.build: dropped empty statement
+hw/display/meson.build: dropped 'dm163.c'
+hw/display/meson.build: dropped empty statement
+hw/display/meson.build: dropped 'qxl.c'
+hw/display/meson.build: dropped 'qxl-logger.c'
+hw/display/meson.build: dropped 'qxl-render.c'
+hw/display/meson.build: dropped empty statement
+hw/display/meson.build: dropped 'dpcd.c'
+hw/display/meson.build: dropped empty statement
+hw/display/meson.build: dropped 'xlnx_dp.c'
+hw/display/meson.build: dropped empty statement
+hw/display/meson.build: dropped 'artist.c'
+hw/display/meson.build: dropped empty statement
+hw/display/meson.build: dropped 'apple-gfx.m'
+hw/display/meson.build: dropped 'apple-gfx-pci.m'
+hw/display/meson.build: dropped empty statement
+hw/display/meson.build: dropped 'apple-gfx.m'
+hw/display/meson.build: dropped 'apple-gfx-mmio.m'
+hw/display/meson.build: dropped empty statement
+hw/display/meson.build: dropped 'virtio-gpu-udmabuf-stubs.c'
+hw/display/meson.build: dropped empty statement
+hw/display/meson.build: dropped 'vhost-user-gpu.c'
+hw/display/meson.build: dropped empty statement
+hw/display/meson.build: dropped 'virtio-gpu-rutabaga.c'
+hw/display/meson.build: dropped empty statement
+hw/display/meson.build: dropped 'vhost-user-gpu-pci.c'
+hw/display/meson.build: dropped empty statement
+hw/display/meson.build: dropped 'virtio-gpu-pci-rutabaga.c'
+hw/display/meson.build: dropped empty statement
+hw/display/meson.build: dropped 'virtio-vga.c'
+hw/display/meson.build: dropped empty statement
+hw/display/meson.build: dropped 'vhost-user-vga.c'
+hw/display/meson.build: dropped empty statement
+hw/display/meson.build: dropped 'virtio-vga-gl.c'
+hw/display/meson.build: dropped empty statement
+hw/display/meson.build: dropped 'virtio-vga-rutabaga.c'
+hw/display/meson.build: dropped empty statement
+hw/display/meson.build: dropped 'omap_lcdc.c'
+hw/display/meson.build: dropped empty statement
+hw/cpu/meson.build: dropped 'cluster.c'
+hw/cpu/meson.build: dropped empty statement
+hw/cpu/meson.build: dropped 'arm11mpcore.c'
+hw/cpu/meson.build: dropped empty statement
+hw/cpu/meson.build: dropped 'realview_mpcore.c'
+hw/cpu/meson.build: dropped empty statement
+hw/cpu/meson.build: dropped 'a9mpcore.c'
+hw/cpu/meson.build: dropped empty statement
+hw/cpu/meson.build: dropped 'a15mpcore.c'
+hw/cpu/meson.build: dropped empty statement
+hw/virtio/meson.build: dropped 'virtio-mmio.c'
+hw/virtio/meson.build: dropped empty statement
+hw/virtio/meson.build: dropped 'virtio-crypto.c'
+hw/virtio/meson.build: dropped empty statement
+hw/virtio/meson.build: dropped 'virtio-iommu.c'
+hw/virtio/meson.build: dropped empty statement
+hw/virtio/meson.build: dropped 'vhost-user-test-device.c'
+hw/virtio/meson.build: dropped empty statement
+hw/virtio/meson.build: dropped 'vhost-user-gpio.c'
+hw/virtio/meson.build: dropped empty statement
+hw/virtio/meson.build: dropped 'vhost-user-i2c.c'
+hw/virtio/meson.build: dropped empty statement
+hw/virtio/meson.build: dropped 'vhost-user-rng.c'
+hw/virtio/meson.build: dropped empty statement
+hw/virtio/meson.build: dropped 'vhost-user-snd.c'
+hw/virtio/meson.build: dropped empty statement
+hw/virtio/meson.build: dropped 'vhost-user-input.c'
+hw/virtio/meson.build: dropped empty statement
+hw/virtio/meson.build: dropped 'vhost-user-spi.c'
+hw/virtio/meson.build: dropped empty statement
+hw/virtio/meson.build: dropped 'vhost-user-test-device-pci.c'
+hw/virtio/meson.build: dropped empty statement
+hw/virtio/meson.build: dropped 'vhost-user-gpio-pci.c'
+hw/virtio/meson.build: dropped empty statement
+hw/virtio/meson.build: dropped 'vhost-user-i2c-pci.c'
+hw/virtio/meson.build: dropped empty statement
+hw/virtio/meson.build: dropped 'vhost-user-rng-pci.c'
+hw/virtio/meson.build: dropped empty statement
+hw/virtio/meson.build: dropped 'vhost-user-snd-pci.c'
+hw/virtio/meson.build: dropped empty statement
+hw/virtio/meson.build: dropped 'vhost-user-input-pci.c'
+hw/virtio/meson.build: dropped empty statement
+hw/virtio/meson.build: dropped 'vhost-user-spi-pci.c'
+hw/virtio/meson.build: dropped empty statement
+hw/virtio/meson.build: dropped 'vhost-user-vsock.c'
+hw/virtio/meson.build: dropped empty statement
+hw/virtio/meson.build: dropped 'virtio-rng.c'
+hw/virtio/meson.build: dropped empty statement
+hw/virtio/meson.build: dropped 'virtio-balloon.c'
+hw/virtio/meson.build: dropped empty statement
+hw/virtio/meson.build: dropped 'vhost-user-fs.c'
+hw/virtio/meson.build: dropped empty statement
+hw/virtio/meson.build: dropped 'virtio-pmem.c'
+hw/virtio/meson.build: dropped empty statement
+hw/virtio/meson.build: dropped 'virtio-mem.c'
+hw/virtio/meson.build: dropped empty statement
+hw/virtio/meson.build: dropped 'virtio-nsm.c'
+hw/virtio/meson.build: dropped empty statement
+hw/virtio/meson.build: dropped 'cbor-helpers.c'
+hw/virtio/meson.build: dropped empty statement
+hw/virtio/meson.build: dropped 'vhost-user-scmi.c'
+hw/virtio/meson.build: dropped empty statement
+hw/virtio/meson.build: dropped 'vhost-user-vsock-pci.c'
+hw/virtio/meson.build: dropped empty statement
+hw/virtio/meson.build: dropped 'vhost-user-blk-pci.c'
+hw/virtio/meson.build: dropped empty statement
+hw/virtio/meson.build: dropped 'vhost-user-scsi-pci.c'
+hw/virtio/meson.build: dropped empty statement
+hw/virtio/meson.build: dropped 'vhost-user-fs-pci.c'
+hw/virtio/meson.build: dropped empty statement
+hw/virtio/meson.build: dropped 'vhost-user-scmi-pci.c'
+hw/virtio/meson.build: dropped empty statement
+hw/virtio/meson.build: dropped 'virtio-crypto-pci.c'
+hw/virtio/meson.build: dropped empty statement
+hw/virtio/meson.build: dropped 'virtio-input-host-pci.c'
+hw/virtio/meson.build: dropped empty statement
+hw/virtio/meson.build: dropped 'virtio-input-pci.c'
+hw/virtio/meson.build: dropped empty statement
+hw/virtio/meson.build: dropped 'virtio-rng-pci.c'
+hw/virtio/meson.build: dropped empty statement
+hw/virtio/meson.build: dropped 'virtio-nsm-pci.c'
+hw/virtio/meson.build: dropped 'cbor-helpers.c'
+hw/virtio/meson.build: dropped empty statement
+hw/virtio/meson.build: dropped 'virtio-balloon-pci.c'
+hw/virtio/meson.build: dropped empty statement
+hw/virtio/meson.build: dropped 'virtio-scsi-pci.c'
+hw/virtio/meson.build: dropped empty statement
+hw/virtio/meson.build: dropped 'virtio-blk-pci.c'
+hw/virtio/meson.build: dropped empty statement
+hw/virtio/meson.build: dropped 'virtio-net-pci.c'
+hw/virtio/meson.build: dropped empty statement
+hw/virtio/meson.build: dropped 'virtio-serial-pci.c'
+hw/virtio/meson.build: dropped empty statement
+hw/virtio/meson.build: dropped 'virtio-pmem-pci.c'
+hw/virtio/meson.build: dropped empty statement
+hw/virtio/meson.build: dropped 'virtio-iommu-pci.c'
+hw/virtio/meson.build: dropped empty statement
+hw/virtio/meson.build: dropped 'virtio-mem-pci.c'
+hw/virtio/meson.build: dropped empty statement
+hw/virtio/meson.build: dropped 'virtio-md-pci.c'
+hw/virtio/meson.build: dropped empty statement
+hw/rtc/meson.build: dropped 'ds1338.c'
+hw/rtc/meson.build: dropped empty statement
+hw/rtc/meson.build: dropped 'm48t59.c'
+hw/rtc/meson.build: dropped empty statement
+hw/rtc/meson.build: dropped 'pl031.c'
+hw/rtc/meson.build: dropped empty statement
+hw/rtc/meson.build: dropped 'm48t59-isa.c'
+hw/rtc/meson.build: dropped empty statement
+hw/rtc/meson.build: dropped 'xlnx-zynqmp-rtc.c'
+hw/rtc/meson.build: dropped empty statement
+hw/rtc/meson.build: dropped 'exynos4210_rtc.c'
+hw/rtc/meson.build: dropped empty statement
+hw/rtc/meson.build: dropped 'sun4v-rtc.c'
+hw/rtc/meson.build: dropped empty statement
+hw/rtc/meson.build: dropped 'aspeed_rtc.c'
+hw/rtc/meson.build: dropped empty statement
+hw/rtc/meson.build: dropped 'goldfish_rtc.c'
+hw/rtc/meson.build: dropped empty statement
+hw/rtc/meson.build: dropped 'ls7a_rtc.c'
+hw/rtc/meson.build: dropped empty statement
+hw/rtc/meson.build: dropped 'allwinner-rtc.c'
+hw/rtc/meson.build: dropped empty statement
+hw/rtc/meson.build: dropped 'rs5c372.c'
+hw/rtc/meson.build: dropped empty statement
+hw/s390x/meson.build: dropped 'ap-bridge.c'
+hw/s390x/meson.build: dropped 'ap-device.c'
+hw/s390x/meson.build: dropped 'ccw-device.c'
+hw/s390x/meson.build: dropped 'css-bridge.c'
+hw/s390x/meson.build: dropped 'css.c'
+hw/s390x/meson.build: dropped 'event-facility.c'
+hw/s390x/meson.build: dropped 'ipl.c'
+hw/s390x/meson.build: dropped 's390-ccw.c'
+hw/s390x/meson.build: dropped 's390-pci-bus.c'
+hw/s390x/meson.build: dropped 's390-pci-inst.c'
+hw/s390x/meson.build: dropped 's390-skeys.c'
+hw/s390x/meson.build: dropped 's390-stattrib.c'
+hw/s390x/meson.build: dropped 'sclp.c'
+hw/s390x/meson.build: dropped 'sclpcpi.c'
+hw/s390x/meson.build: dropped 'sclpcpu.c'
+hw/s390x/meson.build: dropped 'sclpquiesce.c'
+hw/s390x/meson.build: dropped 'tod.c'
+hw/s390x/meson.build: dropped empty statement
+hw/s390x/meson.build: dropped 'tod-kvm.c'
+hw/s390x/meson.build: dropped 's390-skeys-kvm.c'
+hw/s390x/meson.build: dropped 's390-stattrib-kvm.c'
+hw/s390x/meson.build: dropped 's390-pci-kvm.c'
+hw/s390x/meson.build: dropped 'cpu-topology.c'
+hw/s390x/meson.build: dropped empty statement
+hw/s390x/meson.build: dropped 'tod-tcg.c'
+hw/s390x/meson.build: dropped empty statement
+hw/s390x/meson.build: dropped 's390-virtio-ccw.c'
+hw/s390x/meson.build: dropped 's390-hypercall.c'
+hw/s390x/meson.build: dropped empty statement
+hw/s390x/meson.build: dropped '3270-ccw.c'
+hw/s390x/meson.build: dropped empty statement
+hw/s390x/meson.build: dropped 's390-pci-vfio.c'
+hw/s390x/meson.build: dropped empty statement
+hw/s390x/meson.build: dropped 'ap-stub.c'
+hw/s390x/meson.build: dropped empty statement
+hw/s390x/meson.build: dropped 'virtio-ccw.c'
+hw/s390x/meson.build: dropped empty statement
+hw/s390x/meson.build: dropped 'virtio-ccw-balloon.c'
+hw/s390x/meson.build: dropped empty statement
+hw/s390x/meson.build: dropped 'virtio-ccw-blk.c'
+hw/s390x/meson.build: dropped empty statement
+hw/s390x/meson.build: dropped 'virtio-ccw-crypto.c'
+hw/s390x/meson.build: dropped empty statement
+hw/s390x/meson.build: dropped 'virtio-ccw-input.c'
+hw/s390x/meson.build: dropped empty statement
+hw/s390x/meson.build: dropped 'virtio-ccw-net.c'
+hw/s390x/meson.build: dropped empty statement
+hw/s390x/meson.build: dropped 'virtio-ccw-rng.c'
+hw/s390x/meson.build: dropped empty statement
+hw/s390x/meson.build: dropped 'virtio-ccw-scsi.c'
+hw/s390x/meson.build: dropped empty statement
+hw/s390x/meson.build: dropped 'virtio-ccw-serial.c'
+hw/s390x/meson.build: dropped empty statement
+hw/s390x/meson.build: dropped 'virtio-ccw-9p.c'
+hw/s390x/meson.build: dropped empty statement
+hw/s390x/meson.build: dropped 'vhost-scsi-ccw.c'
+hw/s390x/meson.build: dropped empty statement
+hw/s390x/meson.build: dropped 'vhost-vsock-ccw.c'
+hw/s390x/meson.build: dropped empty statement
+hw/s390x/meson.build: dropped 'vhost-user-fs-ccw.c'
+hw/s390x/meson.build: dropped empty statement
+hw/s390x/meson.build: dropped 'virtio-ccw-md.c'
+hw/s390x/meson.build: dropped empty statement
+hw/s390x/meson.build: dropped 'virtio-ccw-mem.c'
+hw/s390x/meson.build: dropped empty statement
+hw/s390x/meson.build: dropped 'virtio-ccw-md-stubs.c'
+hw/s390x/meson.build: dropped empty statement
+hw/s390x/meson.build: dropped 'virtio-ccw-gpu.c'
+hw/s390x/meson.build: dropped empty statement
+hw/cxl/meson.build: dropped 'cxl-component-utils.c'
+hw/cxl/meson.build: dropped 'cxl-device-utils.c'
+hw/cxl/meson.build: dropped 'cxl-mailbox-utils.c'
+hw/cxl/meson.build: dropped 'cxl-host.c'
+hw/cxl/meson.build: dropped 'cxl-cdat.c'
+hw/cxl/meson.build: dropped 'cxl-events.c'
+hw/cxl/meson.build: dropped 'switch-mailbox-cci.c'
+hw/cxl/meson.build: dropped empty statement
+hw/smbios/meson.build: dropped 'smbios.c'
+hw/smbios/meson.build: dropped empty statement
+hw/smbios/meson.build: dropped 'smbios_type_38.c'
+hw/smbios/meson.build: dropped empty statement
+hw/smbios/meson.build: dropped 'smbios_legacy.c'
+hw/smbios/meson.build: dropped empty statement
+hw/nvram/meson.build: dropped 'bcm2835_otp.c'
+hw/nvram/meson.build: dropped empty statement
+hw/nvram/meson.build: dropped 'chrp_nvram.c'
+hw/nvram/meson.build: dropped empty statement
+hw/nvram/meson.build: dropped 'ds1225y.c'
+hw/nvram/meson.build: dropped empty statement
+hw/nvram/meson.build: dropped 'eeprom93xx.c'
+hw/nvram/meson.build: dropped empty statement
+hw/nvram/meson.build: dropped 'eeprom_at24c.c'
+hw/nvram/meson.build: dropped empty statement
+hw/nvram/meson.build: dropped 'mac_nvram.c'
+hw/nvram/meson.build: dropped empty statement
+hw/nvram/meson.build: dropped 'npcm7xx_otp.c'
+hw/nvram/meson.build: dropped empty statement
+hw/nvram/meson.build: dropped 'nrf51_nvm.c'
+hw/nvram/meson.build: dropped empty statement
+hw/nvram/meson.build: dropped 'xlnx-efuse-crc.c'
+hw/nvram/meson.build: dropped empty statement
+hw/nvram/meson.build: dropped 'xlnx-efuse.c'
+hw/nvram/meson.build: dropped empty statement
+hw/nvram/meson.build: dropped 'xlnx-versal-efuse-cache.c'
+hw/nvram/meson.build: dropped 'xlnx-versal-efuse-ctrl.c'
+hw/nvram/meson.build: dropped empty statement
+hw/nvram/meson.build: dropped 'xlnx-zynqmp-efuse.c'
+hw/nvram/meson.build: dropped empty statement
+hw/nvram/meson.build: dropped 'xlnx-bbram.c'
+hw/nvram/meson.build: dropped empty statement
+hw/nvram/meson.build: dropped 'spapr_nvram.c'
+hw/nvram/meson.build: dropped empty statement
+hw/nvram/meson.build: dropped 'aspeed_otp.c'
+hw/nvram/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 'arm_gic.c'
+hw/intc/meson.build: dropped 'arm_gic_common.c'
+hw/intc/meson.build: dropped 'arm_gicv2m.c'
+hw/intc/meson.build: dropped 'arm_gicv3_common.c'
+hw/intc/meson.build: dropped 'arm_gicv3_its_common.c'
+hw/intc/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 'arm_gicv3.c'
+hw/intc/meson.build: dropped 'arm_gicv3_dist.c'
+hw/intc/meson.build: dropped 'arm_gicv3_its.c'
+hw/intc/meson.build: dropped 'arm_gicv3_redist.c'
+hw/intc/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 'allwinner-a10-pic.c'
+hw/intc/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 'aspeed_vic.c'
+hw/intc/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 'aspeed_intc.c'
+hw/intc/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 'exynos4210_gic.c'
+hw/intc/meson.build: dropped 'exynos4210_combiner.c'
+hw/intc/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 'goldfish_pic.c'
+hw/intc/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 'heathrow_pic.c'
+hw/intc/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 'imx_avic.c'
+hw/intc/meson.build: dropped 'imx_gpcv2.c'
+hw/intc/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 'ioapic_common.c'
+hw/intc/meson.build: dropped 'omap_intc.c'
+hw/intc/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 'openpic.c'
+hw/intc/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 'pl190.c'
+hw/intc/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 'bcm2835_ic.c'
+hw/intc/meson.build: dropped 'bcm2836_control.c'
+hw/intc/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 'realview_gic.c'
+hw/intc/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 'slavio_intctl.c'
+hw/intc/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 'xilinx_intc.c'
+hw/intc/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 'xlnx-zynqmp-ipi.c'
+hw/intc/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 'xlnx-pmu-iomod-intc.c'
+hw/intc/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 'apic.c'
+hw/intc/meson.build: dropped 'apic_common.c'
+hw/intc/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 'arm_gicv3_cpuif_common.c'
+hw/intc/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 'arm_gicv3_cpuif.c'
+hw/intc/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 'arm_gic_kvm.c'
+hw/intc/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 'arm_gicv3_whpx.c'
+hw/intc/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 'arm_gicv3_kvm.c'
+hw/intc/meson.build: dropped 'arm_gicv3_its_kvm.c'
+hw/intc/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 'armv7m_nvic.c'
+hw/intc/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 'grlib_irqmp.c'
+hw/intc/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 'ioapic.c'
+hw/intc/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 'loongson_liointc.c'
+hw/intc/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 'mips_gic.c'
+hw/intc/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 'ompic.c'
+hw/intc/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 'openpic_kvm.c'
+hw/intc/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 'xics_pnv.c'
+hw/intc/meson.build: dropped 'pnv_xive.c'
+hw/intc/meson.build: dropped 'pnv_xive2.c'
+hw/intc/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 'rx_icu.c'
+hw/intc/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 's390_flic.c'
+hw/intc/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 's390_flic_kvm.c'
+hw/intc/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 'sh_intc.c'
+hw/intc/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 'riscv_aclint.c'
+hw/intc/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 'riscv_aplic.c'
+hw/intc/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 'riscv_imsic.c'
+hw/intc/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 'sifive_plic.c'
+hw/intc/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 'xics.c'
+hw/intc/meson.build: dropped 'xive2.c'
+hw/intc/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 'xics_kvm.c'
+hw/intc/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 'xics_spapr.c'
+hw/intc/meson.build: dropped 'spapr_xive.c'
+hw/intc/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 'xive.c'
+hw/intc/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 'spapr_xive_kvm.c'
+hw/intc/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 'm68k_irqc.c'
+hw/intc/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 'loongson_ipi_common.c'
+hw/intc/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 'loongson_ipi.c'
+hw/intc/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 'loongarch_ipi.c'
+hw/intc/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 'loongarch_ipi_kvm.c'
+hw/intc/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 'loongarch_pch_pic.c'
+hw/intc/meson.build: dropped 'loongarch_pic_common.c'
+hw/intc/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 'loongarch_pic_kvm.c'
+hw/intc/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 'loongarch_pch_msi.c'
+hw/intc/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 'loongarch_extioi.c'
+hw/intc/meson.build: dropped 'loongarch_extioi_common.c'
+hw/intc/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 'loongarch_extioi_kvm.c'
+hw/intc/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 'loongarch_dintc.c'
+hw/intc/meson.build: dropped empty statement
+hw/hyperv/meson.build: dropped 'hyperv.c'
+hw/hyperv/meson.build: dropped empty statement
+hw/hyperv/meson.build: dropped 'hyperv_testdev.c'
+hw/hyperv/meson.build: dropped empty statement
+hw/hyperv/meson.build: dropped 'vmbus.c'
+hw/hyperv/meson.build: dropped empty statement
+hw/hyperv/meson.build: dropped 'syndbg.c'
+hw/hyperv/meson.build: dropped empty statement
+hw/hyperv/meson.build: dropped 'hv-balloon.c'
+hw/hyperv/meson.build: dropped 'hv-balloon-page_range_tree.c'
+hw/hyperv/meson.build: dropped 'hv-balloon-our_range_memslots.c'
+hw/hyperv/meson.build: dropped empty statement
+hw/input/meson.build: dropped 'adb.c'
+hw/input/meson.build: dropped 'adb-mouse.c'
+hw/input/meson.build: dropped 'adb-kbd.c'
+hw/input/meson.build: dropped empty statement
+hw/input/meson.build: dropped 'pl050.c'
+hw/input/meson.build: dropped empty statement
+hw/input/meson.build: dropped 'stellaris_gamepad.c'
+hw/input/meson.build: dropped empty statement
+hw/input/meson.build: dropped 'virtio-input.c'
+hw/input/meson.build: dropped empty statement
+hw/input/meson.build: dropped 'virtio-input-hid.c'
+hw/input/meson.build: dropped empty statement
+hw/input/meson.build: dropped 'virtio-input-host.c'
+hw/input/meson.build: dropped empty statement
+hw/input/meson.build: dropped 'lasips2.c'
+hw/input/meson.build: dropped empty statement
+hw/pci-host/meson.build: dropped 'pam.c'
+hw/pci-host/meson.build: dropped empty statement
+hw/pci-host/meson.build: dropped 'bonito.c'
+hw/pci-host/meson.build: dropped empty statement
+hw/pci-host/meson.build: dropped 'gt64120.c'
+hw/pci-host/meson.build: dropped empty statement
+hw/pci-host/meson.build: dropped 'aspeed_pcie.c'
+hw/pci-host/meson.build: dropped empty statement
+hw/pci-host/meson.build: dropped 'designware.c'
+hw/pci-host/meson.build: dropped empty statement
+hw/pci-host/meson.build: dropped 'gpex.c'
+hw/pci-host/meson.build: dropped empty statement
+hw/pci-host/meson.build: dropped 'gpex-acpi.c'
+hw/pci-host/meson.build: dropped empty statement
+hw/pci-host/meson.build: dropped 'q35.c'
+hw/pci-host/meson.build: dropped empty statement
+hw/pci-host/meson.build: dropped 'xilinx-pcie.c'
+hw/pci-host/meson.build: dropped empty statement
+hw/pci-host/meson.build: dropped 'i440fx.c'
+hw/pci-host/meson.build: dropped empty statement
+hw/pci-host/meson.build: dropped 'sabre.c'
+hw/pci-host/meson.build: dropped empty statement
+hw/pci-host/meson.build: dropped 'xen_igd_pt.c'
+hw/pci-host/meson.build: dropped empty statement
+hw/pci-host/meson.build: dropped 'remote.c'
+hw/pci-host/meson.build: dropped empty statement
+hw/pci-host/meson.build: dropped 'sh_pci.c'
+hw/pci-host/meson.build: dropped empty statement
+hw/pci-host/meson.build: dropped 'raven.c'
+hw/pci-host/meson.build: dropped empty statement
+hw/pci-host/meson.build: dropped 'grackle.c'
+hw/pci-host/meson.build: dropped empty statement
+hw/pci-host/meson.build: dropped 'uninorth.c'
+hw/pci-host/meson.build: dropped empty statement
+hw/pci-host/meson.build: dropped 'ppce500.c'
+hw/pci-host/meson.build: dropped empty statement
+hw/pci-host/meson.build: dropped 'fsl_imx8m_phy.c'
+hw/pci-host/meson.build: dropped empty statement
+hw/pci-host/meson.build: dropped 'versatile.c'
+hw/pci-host/meson.build: dropped empty statement
+hw/pci-host/meson.build: dropped 'astro.c'
+hw/pci-host/meson.build: dropped empty statement
+hw/pci-host/meson.build: dropped 'dino.c'
+hw/pci-host/meson.build: dropped empty statement
+hw/pci-host/meson.build: dropped 'pnv_phb3.c'
+hw/pci-host/meson.build: dropped 'pnv_phb3_msi.c'
+hw/pci-host/meson.build: dropped 'pnv_phb3_pbcq.c'
+hw/pci-host/meson.build: dropped 'pnv_phb4.c'
+hw/pci-host/meson.build: dropped 'pnv_phb4_pec.c'
+hw/pci-host/meson.build: dropped 'pnv_phb.c'
+hw/pci-host/meson.build: dropped empty statement
+hw/misc/Kconfig: dropped source macio/Kconfig
+hw/misc/meson.build: dropped 'applesmc.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'edu.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'vmcoreinfo.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'debugexit.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'pc-testdev.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'pci-testdev.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'iommu-testdev.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'unimp.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'empty_slot.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'led.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'pvpanic.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'arm_l2x0.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'arm_integrator_debug.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'a9scu.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'arm11scu.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'armv7m_ras.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'mos6522.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'djmemc.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'iosb.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'virt_ctrl.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'mchp_pfsoc_dmc.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'mchp_pfsoc_ioscb.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'mchp_pfsoc_sysreg.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'sifive_test.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'sifive_e_prci.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'sifive_e_aon.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'sifive_u_otp.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'sifive_u_prci.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped subdir(macio)
+hw/misc/meson.build: dropped 'ivshmem-pci.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'allwinner-sramc.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'allwinner-a10-ccm.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'allwinner-a10-dramc.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'allwinner-h3-ccu.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'allwinner-cpucfg.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'allwinner-h3-dramc.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'allwinner-h3-sysctrl.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'allwinner-sid.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'allwinner-r40-ccu.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'allwinner-r40-dramc.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'axp2xx.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'arm_sysctl.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'eccmemctl.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'exynos4210_pmu.c'
+hw/misc/meson.build: dropped 'exynos4210_clk.c'
+hw/misc/meson.build: dropped 'exynos4210_rng.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'imx8mp_analog.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'imx8mp_ccm.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'imx25_ccm.c'
+hw/misc/meson.build: dropped 'imx31_ccm.c'
+hw/misc/meson.build: dropped 'imx6_ccm.c'
+hw/misc/meson.build: dropped 'imx6_src.c'
+hw/misc/meson.build: dropped 'imx6ul_ccm.c'
+hw/misc/meson.build: dropped 'imx7_ccm.c'
+hw/misc/meson.build: dropped 'imx7_src.c'
+hw/misc/meson.build: dropped 'imx7_gpr.c'
+hw/misc/meson.build: dropped 'imx7_snvs.c'
+hw/misc/meson.build: dropped 'imx_ccm.c'
+hw/misc/meson.build: dropped 'imx_rngc.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'max78000_aes.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'max78000_gcr.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'max78000_icc.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'max78000_trng.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'npcm_clk.c'
+hw/misc/meson.build: dropped 'npcm_gcr.c'
+hw/misc/meson.build: dropped 'npcm7xx_mft.c'
+hw/misc/meson.build: dropped 'npcm7xx_pwm.c'
+hw/misc/meson.build: dropped 'npcm7xx_rng.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'omap_clk.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'bcm2835_mbox.c'
+hw/misc/meson.build: dropped 'bcm2835_mphi.c'
+hw/misc/meson.build: dropped 'bcm2835_property.c'
+hw/misc/meson.build: dropped 'bcm2835_rng.c'
+hw/misc/meson.build: dropped 'bcm2835_thermal.c'
+hw/misc/meson.build: dropped 'bcm2835_cprman.c'
+hw/misc/meson.build: dropped 'bcm2835_powermgt.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'slavio_misc.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'zynq_slcr.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'xlnx-zynqmp-crf.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'xlnx-zynqmp-apu-ctrl.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'xlnx-versal-crl.c'
+hw/misc/meson.build: dropped 'xlnx-versal-xramc.c'
+hw/misc/meson.build: dropped 'xlnx-versal-pmc-iou-slcr.c'
+hw/misc/meson.build: dropped 'xlnx-versal-cfu.c'
+hw/misc/meson.build: dropped 'xlnx-cfi-if.c'
+hw/misc/meson.build: dropped 'xlnx-versal-cframe-reg.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'xlnx-versal-trng.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'stm32_rcc.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'stm32f2xx_syscfg.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'stm32f4xx_syscfg.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'stm32f4xx_exti.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'stm32l4x5_exti.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'stm32l4x5_syscfg.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'stm32l4x5_rcc.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'mps2-fpgaio.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'mps2-scc.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'tz-mpc.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'tz-msc.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'tz-ppc.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'iotkit-secctl.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'iotkit-sysctl.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'iotkit-sysinfo.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'armsse-cpu-pwrctrl.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'armsse-cpuid.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'armsse-mhu.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'pvpanic-isa.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'pvpanic-pci.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'pvpanic-mmio.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'auxbus.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'aspeed_hace.c'
+hw/misc/meson.build: dropped 'aspeed_lpc.c'
+hw/misc/meson.build: dropped 'aspeed_ltpi.c'
+hw/misc/meson.build: dropped 'aspeed_pwm.c'
+hw/misc/meson.build: dropped 'aspeed_scu.c'
+hw/misc/meson.build: dropped 'aspeed_sbc.c'
+hw/misc/meson.build: dropped 'aspeed_sdmc.c'
+hw/misc/meson.build: dropped 'aspeed_xdma.c'
+hw/misc/meson.build: dropped 'aspeed_peci.c'
+hw/misc/meson.build: dropped 'aspeed_sli.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'msf2-sysreg.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'nrf51_rng.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'grlib_ahb_apb_pnp.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'i2c-echo.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'avr_power.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'mac_via.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'mips_cmgcr.c'
+hw/misc/meson.build: dropped 'mips_cpc.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'mips_itu.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'riscv_cmgcr.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'riscv_cpc.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'sbsa_ec.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'lasi.c'
+hw/misc/meson.build: dropped empty statement
+hw/char/meson.build: dropped 'cadence_uart.c'
+hw/char/meson.build: dropped empty statement
+hw/char/meson.build: dropped 'cmsdk-apb-uart.c'
+hw/char/meson.build: dropped empty statement
+hw/char/meson.build: dropped 'escc.c'
+hw/char/meson.build: dropped empty statement
+hw/char/meson.build: dropped 'grlib_apbuart.c'
+hw/char/meson.build: dropped empty statement
+hw/char/meson.build: dropped 'ibex_uart.c'
+hw/char/meson.build: dropped empty statement
+hw/char/meson.build: dropped 'imx_serial.c'
+hw/char/meson.build: dropped empty statement
+hw/char/meson.build: dropped 'ipoctal232.c'
+hw/char/meson.build: dropped empty statement
+hw/char/meson.build: dropped 'debugcon.c'
+hw/char/meson.build: dropped empty statement
+hw/char/meson.build: dropped 'nrf51_uart.c'
+hw/char/meson.build: dropped empty statement
+hw/char/meson.build: dropped 'pl011.c'
+hw/char/meson.build: dropped empty statement
+hw/char/meson.build: dropped 'sclpconsole.c'
+hw/char/meson.build: dropped 'sclpconsole-lm.c'
+hw/char/meson.build: dropped empty statement
+hw/char/meson.build: dropped 'serial-pci.c'
+hw/char/meson.build: dropped empty statement
+hw/char/meson.build: dropped 'serial-pci-multi.c'
+hw/char/meson.build: dropped empty statement
+hw/char/meson.build: dropped 'shakti_uart.c'
+hw/char/meson.build: dropped empty statement
+hw/char/meson.build: dropped 'virtio-console.c'
+hw/char/meson.build: dropped empty statement
+hw/char/meson.build: dropped 'xen_console.c'
+hw/char/meson.build: dropped empty statement
+hw/char/meson.build: dropped 'xilinx_uartlite.c'
+hw/char/meson.build: dropped empty statement
+hw/char/meson.build: dropped 'diva-gsp.c'
+hw/char/meson.build: dropped empty statement
+hw/char/meson.build: dropped 'avr_usart.c'
+hw/char/meson.build: dropped empty statement
+hw/char/meson.build: dropped 'mcf_uart.c'
+hw/char/meson.build: dropped empty statement
+hw/char/meson.build: dropped 'digic-uart.c'
+hw/char/meson.build: dropped empty statement
+hw/char/meson.build: dropped 'exynos4210_uart.c'
+hw/char/meson.build: dropped empty statement
+hw/char/meson.build: dropped 'max78000_uart.c'
+hw/char/meson.build: dropped empty statement
+hw/char/meson.build: dropped 'omap_uart.c'
+hw/char/meson.build: dropped empty statement
+hw/char/meson.build: dropped 'bcm2835_aux.c'
+hw/char/meson.build: dropped empty statement
+hw/char/meson.build: dropped 'renesas_sci.c'
+hw/char/meson.build: dropped empty statement
+hw/char/meson.build: dropped 'sifive_uart.c'
+hw/char/meson.build: dropped empty statement
+hw/char/meson.build: dropped 'sh_serial.c'
+hw/char/meson.build: dropped empty statement
+hw/char/meson.build: dropped 'stm32f2xx_usart.c'
+hw/char/meson.build: dropped empty statement
+hw/char/meson.build: dropped 'stm32l4x5_usart.c'
+hw/char/meson.build: dropped empty statement
+hw/char/meson.build: dropped 'mchp_pfsoc_mmuart.c'
+hw/char/meson.build: dropped empty statement
+hw/char/meson.build: dropped 'riscv_htif.c'
+hw/char/meson.build: dropped empty statement
+hw/char/meson.build: dropped 'goldfish_tty.c'
+hw/char/meson.build: dropped empty statement
+hw/char/meson.build: dropped 'terminal3270.c'
+hw/char/meson.build: dropped empty statement
+hw/char/meson.build: dropped 'spapr_vty.c'
+hw/char/meson.build: dropped empty statement
+hw/xen/meson.build: dropped 'xen-backend.c'
+hw/xen/meson.build: dropped 'xen-bus-helper.c'
+hw/xen/meson.build: dropped 'xen-bus.c'
+hw/xen/meson.build: dropped 'xen-legacy-backend.c'
+hw/xen/meson.build: dropped 'xen_devconfig.c'
+hw/xen/meson.build: dropped 'xen_pvdev.c'
+hw/xen/meson.build: dropped empty statement
+hw/xen/meson.build: dropped 'xen-hvm-common.c'
+hw/xen/meson.build: dropped 'xen-mapcache.c'
+hw/xen/meson.build: dropped 'xen-operations.c'
+hw/xen/meson.build: dropped 'xen-pvh-common.c'
+hw/xen/meson.build: dropped empty statement
+hw/xen/meson.build: dropped 'xen-host-pci-device.c'
+hw/xen/meson.build: dropped 'xen_pt.c'
+hw/xen/meson.build: dropped 'xen_pt_config_init.c'
+hw/xen/meson.build: dropped 'xen_pt_graphics.c'
+hw/xen/meson.build: dropped 'xen_pt_load_rom.c'
+hw/xen/meson.build: dropped 'xen_pt_msi.c'
+hw/xen/meson.build: dropped empty statement
+hw/xen/meson.build: dropped 'xen_pt_stub.c'
+hw/xen/meson.build: dropped empty statement
+hw/pci-bridge/meson.build: dropped 'pci_bridge_dev.c'
+hw/pci-bridge/meson.build: dropped empty statement
+hw/pci-bridge/meson.build: dropped 'i82801b11.c'
+hw/pci-bridge/meson.build: dropped empty statement
+hw/pci-bridge/meson.build: dropped 'ioh3420.c'
+hw/pci-bridge/meson.build: dropped empty statement
+hw/pci-bridge/meson.build: dropped 'pcie_root_port.c'
+hw/pci-bridge/meson.build: dropped 'gen_pcie_root_port.c'
+hw/pci-bridge/meson.build: dropped empty statement
+hw/pci-bridge/meson.build: dropped 'pcie_pci_bridge.c'
+hw/pci-bridge/meson.build: dropped empty statement
+hw/pci-bridge/meson.build: dropped 'pci_expander_bridge.c'
+hw/pci-bridge/meson.build: dropped 'xio3130_upstream.c'
+hw/pci-bridge/meson.build: dropped 'xio3130_downstream.c'
+hw/pci-bridge/meson.build: dropped empty statement
+hw/pci-bridge/meson.build: dropped 'cxl_root_port.c'
+hw/pci-bridge/meson.build: dropped 'cxl_upstream.c'
+hw/pci-bridge/meson.build: dropped 'cxl_downstream.c'
+hw/pci-bridge/meson.build: dropped empty statement
+hw/pci-bridge/meson.build: dropped 'simba.c'
+hw/pci-bridge/meson.build: dropped empty statement
+hw/audio/meson.build: dropped 'ac97.c'
+hw/audio/meson.build: dropped empty statement
+hw/audio/meson.build: dropped 'fmopl.c'
+hw/audio/meson.build: dropped 'adlib.c'
+hw/audio/meson.build: dropped empty statement
+hw/audio/meson.build: dropped 'asc.c'
+hw/audio/meson.build: dropped empty statement
+hw/audio/meson.build: dropped 'cs4231.c'
+hw/audio/meson.build: dropped empty statement
+hw/audio/meson.build: dropped 'cs4231a.c'
+hw/audio/meson.build: dropped empty statement
+hw/audio/meson.build: dropped 'gus.c'
+hw/audio/meson.build: dropped 'gusemu_hal.c'
+hw/audio/meson.build: dropped 'gusemu_mixer.c'
+hw/audio/meson.build: dropped empty statement
+hw/audio/meson.build: dropped 'intel-hda.c'
+hw/audio/meson.build: dropped 'hda-codec.c'
+hw/audio/meson.build: dropped empty statement
+hw/audio/meson.build: dropped 'marvell_88w8618.c'
+hw/audio/meson.build: dropped empty statement
+hw/audio/meson.build: dropped 'pl041.c'
+hw/audio/meson.build: dropped 'lm4549.c'
+hw/audio/meson.build: dropped empty statement
+hw/audio/meson.build: dropped 'sb16.c'
+hw/audio/meson.build: dropped empty statement
+hw/audio/meson.build: dropped 'wm8750.c'
+hw/audio/meson.build: dropped empty statement
+hw/audio/meson.build: dropped 'virtio-snd.c'
+hw/audio/meson.build: dropped empty statement
+hw/audio/meson.build: dropped 'virtio-snd-pci.c'
+hw/audio/meson.build: dropped empty statement
+hw/net/meson.build: dropped 'dp8393x.c'
+hw/net/meson.build: dropped empty statement
+hw/net/meson.build: dropped 'xen_nic.c'
+hw/net/meson.build: dropped empty statement
+hw/net/meson.build: dropped 'ne2000.c'
+hw/net/meson.build: dropped empty statement
+hw/net/meson.build: dropped 'ne2000-pci.c'
+hw/net/meson.build: dropped empty statement
+hw/net/meson.build: dropped 'eepro100.c'
+hw/net/meson.build: dropped empty statement
+hw/net/meson.build: dropped 'pcnet-pci.c'
+hw/net/meson.build: dropped empty statement
+hw/net/meson.build: dropped 'pcnet.c'
+hw/net/meson.build: dropped empty statement
+hw/net/meson.build: dropped 'igb.c'
+hw/net/meson.build: dropped 'igbvf.c'
+hw/net/meson.build: dropped 'igb_core.c'
+hw/net/meson.build: dropped empty statement
+hw/net/meson.build: dropped 'tulip.c'
+hw/net/meson.build: dropped empty statement
+hw/net/meson.build: dropped 'vmxnet3.c'
+hw/net/meson.build: dropped empty statement
+hw/net/meson.build: dropped 'smc91c111.c'
+hw/net/meson.build: dropped empty statement
+hw/net/meson.build: dropped 'lan9118.c'
+hw/net/meson.build: dropped empty statement
+hw/net/meson.build: dropped 'lan9118_phy.c'
+hw/net/meson.build: dropped empty statement
+hw/net/meson.build: dropped 'ne2000-isa.c'
+hw/net/meson.build: dropped empty statement
+hw/net/meson.build: dropped 'opencores_eth.c'
+hw/net/meson.build: dropped empty statement
+hw/net/meson.build: dropped 'xilinx_axienet.c'
+hw/net/meson.build: dropped empty statement
+hw/net/meson.build: dropped 'allwinner_emac.c'
+hw/net/meson.build: dropped empty statement
+hw/net/meson.build: dropped 'allwinner-sun8i-emac.c'
+hw/net/meson.build: dropped empty statement
+hw/net/meson.build: dropped 'imx_fec.c'
+hw/net/meson.build: dropped empty statement
+hw/net/meson.build: dropped 'msf2-emac.c'
+hw/net/meson.build: dropped empty statement
+hw/net/meson.build: dropped 'mv88w8618_eth.c'
+hw/net/meson.build: dropped empty statement
+hw/net/meson.build: dropped 'cadence_gem.c'
+hw/net/meson.build: dropped empty statement
+hw/net/meson.build: dropped 'stellaris_enet.c'
+hw/net/meson.build: dropped empty statement
+hw/net/meson.build: dropped 'lance.c'
+hw/net/meson.build: dropped empty statement
+hw/net/meson.build: dropped 'lasi_i82596.c'
+hw/net/meson.build: dropped empty statement
+hw/net/meson.build: dropped 'i82596.c'
+hw/net/meson.build: dropped empty statement
+hw/net/meson.build: dropped 'sunhme.c'
+hw/net/meson.build: dropped empty statement
+hw/net/meson.build: dropped 'ftgmac100.c'
+hw/net/meson.build: dropped empty statement
+hw/net/meson.build: dropped 'sungem.c'
+hw/net/meson.build: dropped empty statement
+hw/net/meson.build: dropped 'npcm7xx_emc.c'
+hw/net/meson.build: dropped 'npcm_gmac.c'
+hw/net/meson.build: dropped empty statement
+hw/net/meson.build: dropped 'npcm_pcs.c'
+hw/net/meson.build: dropped empty statement
+hw/net/meson.build: dropped 'mcf_fec.c'
+hw/net/meson.build: dropped empty statement
+hw/net/meson.build: dropped 'spapr_llan.c'
+hw/net/meson.build: dropped empty statement
+hw/net/meson.build: dropped 'xilinx_ethlite.c'
+hw/net/meson.build: dropped empty statement
+hw/net/meson.build: dropped 'virtio-net.c'
+hw/net/meson.build: dropped empty statement
+hw/net/meson.build: dropped 'vhost_net.c'
+hw/net/meson.build: dropped 'fsl_etsec/etsec.c'
+hw/net/meson.build: dropped 'fsl_etsec/miim.c'
+hw/net/meson.build: dropped 'fsl_etsec/registers.c'
+hw/net/meson.build: dropped 'fsl_etsec/rings.c'
+hw/net/meson.build: dropped empty statement
+hw/net/meson.build: dropped 'rocker/rocker.c'
+hw/net/meson.build: dropped 'rocker/rocker_desc.c'
+hw/net/meson.build: dropped 'rocker/rocker_fp.c'
+hw/net/meson.build: dropped 'rocker/rocker_of_dpa.c'
+hw/net/meson.build: dropped 'rocker/rocker_world.c'
+hw/net/meson.build: dropped empty statement
+hw/net/meson.build: dropped subdir(can)
+hw/usb/meson.build: dropped 'hcd-ohci-pci.c'
+hw/usb/meson.build: dropped empty statement
+hw/usb/meson.build: dropped 'hcd-ehci-pci.c'
+hw/usb/meson.build: dropped empty statement
+hw/usb/meson.build: dropped 'hcd-xhci.c'
+hw/usb/meson.build: dropped empty statement
+hw/usb/meson.build: dropped 'hcd-xhci-pci.c'
+hw/usb/meson.build: dropped empty statement
+hw/usb/meson.build: dropped 'hcd-xhci-sysbus.c'
+hw/usb/meson.build: dropped empty statement
+hw/usb/meson.build: dropped 'hcd-xhci-nec.c'
+hw/usb/meson.build: dropped empty statement
+hw/usb/meson.build: dropped 'hcd-dwc2.c'
+hw/usb/meson.build: dropped empty statement
+hw/usb/meson.build: dropped 'hcd-dwc3.c'
+hw/usb/meson.build: dropped empty statement
+hw/usb/meson.build: dropped 'chipidea.c'
+hw/usb/meson.build: dropped empty statement
+hw/usb/meson.build: dropped 'imx-usb-phy.c'
+hw/usb/meson.build: dropped empty statement
+hw/usb/meson.build: dropped 'xlnx-versal-usb2-ctrl-regs.c'
+hw/usb/meson.build: dropped empty statement
+hw/usb/meson.build: dropped 'xlnx-usb-subsystem.c'
+hw/usb/meson.build: dropped empty statement
+hw/usb/meson.build: dropped 'dev-wacom.c'
+hw/usb/meson.build: dropped empty statement
+hw/usb/meson.build: dropped 'dev-uas.c'
+hw/usb/meson.build: dropped empty statement
+hw/usb/meson.build: dropped 'dev-audio.c'
+hw/usb/meson.build: dropped empty statement
+hw/usb/meson.build: dropped 'dev-serial.c'
+hw/usb/meson.build: dropped empty statement
+hw/usb/meson.build: dropped 'dev-network.c'
+hw/usb/meson.build: dropped empty statement
+hw/usb/meson.build: dropped 'dev-mtp.c'
+hw/usb/meson.build: dropped empty statement
+hw/usb/meson.build: dropped 'dev-smartcard-reader.c'
+hw/usb/meson.build: dropped empty statement
+hw/usb/meson.build: dropped 'ccid-card-emulated.c'
+hw/usb/meson.build: dropped 'ccid-card-passthru.c'
+hw/usb/meson.build: dropped empty statement
+hw/usb/meson.build: dropped 'u2f.c'
+hw/usb/meson.build: dropped empty statement
+hw/usb/meson.build: dropped 'u2f-passthru.c'
+hw/usb/meson.build: dropped empty statement
+hw/usb/meson.build: dropped 'u2f-emulated.c'
+hw/usb/meson.build: dropped empty statement
+hw/usb/meson.build: dropped 'canokey.c'
+hw/usb/meson.build: dropped empty statement
+hw/usb/meson.build: dropped 'redirect.c'
+hw/usb/meson.build: dropped 'quirks.c'
+hw/usb/meson.build: dropped empty statement
+hw/usb/meson.build: dropped 'host-libusb.c'
+hw/usb/meson.build: dropped empty statement
+hw/usb/meson.build: dropped 'xen-usb.c'
+hw/usb/meson.build: dropped empty statement
+hw/isa/meson.build: dropped 'fdc37m81x-superio.c'
+hw/isa/meson.build: dropped empty statement
+hw/isa/meson.build: dropped 'i82378.c'
+hw/isa/meson.build: dropped empty statement
+hw/isa/meson.build: dropped 'pc87312.c'
+hw/isa/meson.build: dropped empty statement
+hw/isa/meson.build: dropped 'piix.c'
+hw/isa/meson.build: dropped empty statement
+hw/isa/meson.build: dropped 'smc37c669-superio.c'
+hw/isa/meson.build: dropped empty statement
+hw/isa/meson.build: dropped 'lpc_ich9.c'
+hw/isa/meson.build: dropped empty statement
+backends/tpm/meson.build: dropped 'tpm_passthrough.c'
+backends/tpm/meson.build: dropped empty statement
+backends/tpm/meson.build: dropped 'tpm_emulator.c'
+backends/tpm/meson.build: dropped empty statement
+pc-bios/keymaps/meson.build: dropped 'sl'
+pc-bios/keymaps/meson.build: dropped 'sv'
+pc-bios/dtb/meson.build: dropped 'petalogix-ml605.dtb'
+pc-bios/dtb/meson.build: dropped 'petalogix-s3adsp1800.dtb'
+target/ppc/meson.build: dropped 'user_only_helper.c'
+target/ppc/meson.build: dropped empty statement
+target/ppc/meson.build: dropped 'tcg-stub.c'
+target/ppc/meson.build: dropped 'kvm.c'
+target/ppc/meson.build: dropped empty statement
+target/ppc/meson.build: dropped 'compat.c'
+target/ppc/meson.build: dropped 'mmu-book3s-v3.c'
+target/ppc/meson.build: dropped 'mmu-hash64.c'
+target/ppc/meson.build: dropped 'mmu-radix64.c'
+target/ppc/meson.build: dropped empty statement
+target/loongarch/meson.build: dropped 'cpu.c'
+target/loongarch/meson.build: dropped empty statement
+target/loongarch/meson.build: dropped 'gdbstub.c'
+target/loongarch/meson.build: dropped empty statement
+target/loongarch/meson.build: dropped 'gdbstub.c'
+target/loongarch/meson.build: dropped empty statement
+target/loongarch/meson.build: dropped 'arch_dump.c'
+target/loongarch/meson.build: dropped 'cpu_helper.c'
+target/loongarch/meson.build: dropped 'csr.c'
+target/loongarch/meson.build: dropped 'loongarch-qmp-cmds.c'
+target/loongarch/meson.build: dropped 'machine.c'
+target/loongarch/meson.build: dropped empty statement
+target/loongarch/meson.build: dropped 'disas.c'
+target/loongarch/meson.build: dropped empty statement
+target/loongarch/meson.build: dropped subdir(tcg)
+target/loongarch/meson.build: dropped subdir(kvm)
+accel/tcg/meson.build: dropped 'user-exec.c'
+accel/tcg/meson.build: dropped 'user-exec-stub.c'
+accel/tcg/meson.build: dropped empty statement
+block/meson.build: dropped 'file-win32.c'
+block/meson.build: dropped 'win32-aio.c'
+block/meson.build: dropped empty statement
+block/meson.build: dropped 'iscsi-opts.c'
+block/meson.build: dropped empty statement
+block/meson.build: dropped 'linux-aio.c'
+block/meson.build: dropped empty statement
+block/meson.build: dropped 'io_uring.c'
+block/meson.build: dropped empty statement
+block/meson.build: dropped 'blkio.c'
+block/meson.build: dropped 'gluster.c'
+block/meson.build: dropped 'iscsi.c'
+block/meson.build: dropped 'nfs.c'
+block/meson.build: dropped 'ssh.c'
+block/meson.build: dropped 'rbd.c'
+block/meson.build: dropped 'dmg-lzfse.c'
+gdbstub/meson.build: dropped 'gdb-xml-stub.c'
+gdbstub/meson.build: dropped 'user.c'
+gdbstub/meson.build: dropped 'user-target.c'
+gdbstub/meson.build: dropped empty statement
+authz/meson.build: dropped 'pamacct.c'
+authz/meson.build: dropped empty statement
+dump/meson.build: dropped 'win_dump-x86.c'
+dump/meson.build: dropped empty statement
+migration/meson.build: dropped 'colo-stubs.c'
+migration/meson.build: dropped empty statement
+migration/meson.build: dropped 'rdma.c'
+migration/meson.build: dropped empty statement
+migration/meson.build: dropped 'multifd-qpl.c'
+migration/meson.build: dropped empty statement
+migration/meson.build: dropped 'multifd-uadk.c'
+migration/meson.build: dropped empty statement
+migration/meson.build: dropped 'multifd-qatzip.c'
+migration/meson.build: dropped empty statement
+migration/meson.build: dropped 'vfio.c'
+crypto/meson.build: dropped 'hash-nettle.c'
+crypto/meson.build: dropped 'hmac-nettle.c'
+crypto/meson.build: dropped 'pbkdf-nettle.c'
+crypto/meson.build: dropped empty statement
+crypto/meson.build: dropped 'hash-gcrypt.c'
+crypto/meson.build: dropped 'hmac-gcrypt.c'
+crypto/meson.build: dropped 'pbkdf-gcrypt.c'
+crypto/meson.build: dropped empty statement
+crypto/meson.build: dropped 'hash-glib.c'
+crypto/meson.build: dropped 'hmac-glib.c'
+crypto/meson.build: dropped 'pbkdf-stub.c'
+crypto/meson.build: dropped empty statement
+crypto/meson.build: dropped 'afalg.c'
+crypto/meson.build: dropped 'cipher-afalg.c'
+crypto/meson.build: dropped 'hash-afalg.c'
+crypto/meson.build: dropped empty statement
+crypto/meson.build: dropped 'random-gcrypt.c'
+crypto/meson.build: dropped empty statement
+crypto/meson.build: dropped 'random-none.c'
+crypto/meson.build: dropped empty statement
+crypto/meson.build: dropped 'random-platform.c'
+crypto/meson.build: dropped empty statement
+scsi/meson.build: dropped 'pr-manager-stub.c'
+scsi/meson.build: dropped empty statement
+stubs/meson.build: dropped 'linux-aio.c'
+stubs/meson.build: dropped empty statement
+stubs/meson.build: dropped 'cpu-synchronize-state.c'
+stubs/meson.build: dropped empty statement
+stubs/meson.build: dropped 'cpu-destroy-address-spaces.c'
+stubs/meson.build: dropped empty statement
+stubs/meson.build: dropped 'qdev.c'
+stubs/meson.build: dropped empty statement
+stubs/meson.build: dropped 'igvm.c'
+stubs/meson.build: dropped empty statement
+hw/Kconfig: dropped source adc/Kconfig
+hw/Kconfig: dropped source fsi/Kconfig
+hw/Kconfig: dropped source gpio/Kconfig
+hw/Kconfig: dropped source i3c/Kconfig
+hw/Kconfig: dropped source ipack/Kconfig
+hw/Kconfig: dropped source ipmi/Kconfig
+hw/Kconfig: dropped source nitro/Kconfig
+hw/Kconfig: dropped source nubus/Kconfig
+hw/Kconfig: dropped source nvme/Kconfig
+hw/Kconfig: dropped source remote/Kconfig
+hw/Kconfig: dropped source sd/Kconfig
+hw/Kconfig: dropped source sensor/Kconfig
+hw/Kconfig: dropped source ssi/Kconfig
+hw/Kconfig: dropped source tpm/Kconfig
+hw/Kconfig: dropped source ufs/Kconfig
+hw/Kconfig: dropped source vfio-user/Kconfig
+hw/Kconfig: dropped source vmapple/Kconfig
+hw/Kconfig: dropped source arm/Kconfig
+hw/Kconfig: dropped source alpha/Kconfig
+hw/Kconfig: dropped source avr/Kconfig
+hw/Kconfig: dropped source hppa/Kconfig
+hw/Kconfig: dropped source loongarch/Kconfig
+hw/Kconfig: dropped source m68k/Kconfig
+hw/Kconfig: dropped source microblaze/Kconfig
+hw/Kconfig: dropped source mips/Kconfig
+hw/Kconfig: dropped source or1k/Kconfig
+hw/Kconfig: dropped source riscv/Kconfig
+hw/Kconfig: dropped source rx/Kconfig
+hw/Kconfig: dropped source sh4/Kconfig
+hw/Kconfig: dropped source sparc/Kconfig
+hw/Kconfig: dropped source sparc64/Kconfig
+hw/Kconfig: dropped source tricore/Kconfig
+hw/Kconfig: dropped source xtensa/Kconfig
+hw/meson.build: dropped subdir(alpha)
+hw/meson.build: dropped subdir(arm)
+hw/meson.build: dropped subdir(avr)
+hw/meson.build: dropped subdir(hppa)
+hw/meson.build: dropped subdir(xenpv)
+hw/meson.build: dropped subdir(loongarch)
+hw/meson.build: dropped subdir(m68k)
+hw/meson.build: dropped subdir(microblaze)
+hw/meson.build: dropped subdir(mips)
+hw/meson.build: dropped subdir(or1k)
+hw/meson.build: dropped subdir(remote)
+hw/meson.build: dropped subdir(riscv)
+hw/meson.build: dropped subdir(rx)
+hw/meson.build: dropped subdir(sh4)
+hw/meson.build: dropped subdir(sparc)
+hw/meson.build: dropped subdir(sparc64)
+hw/meson.build: dropped subdir(tricore)
+hw/meson.build: dropped subdir(xtensa)
+hw/meson.build: dropped subdir(adc)
+hw/meson.build: dropped subdir(gpio)
+hw/meson.build: dropped subdir(i3c)
+hw/meson.build: dropped subdir(ipack)
+hw/meson.build: dropped subdir(ipmi)
+hw/meson.build: dropped subdir(nitro)
+hw/meson.build: dropped subdir(nubus)
+hw/meson.build: dropped subdir(nvme)
+hw/meson.build: dropped subdir(sd)
+hw/meson.build: dropped subdir(sensor)
+hw/meson.build: dropped subdir(ssi)
+hw/meson.build: dropped subdir(tpm)
+hw/meson.build: dropped subdir(ufs)
+hw/meson.build: dropped subdir(vfio-user)
+hw/meson.build: dropped subdir(vmapple)
+hw/meson.build: dropped subdir(fsi)
+util/meson.build: dropped 'aio-win32.c'
+util/meson.build: dropped empty statement
+util/meson.build: dropped 'event_notifier-win32.c'
+util/meson.build: dropped empty statement
+util/meson.build: dropped 'oslib-win32.c'
+util/meson.build: dropped empty statement
+util/meson.build: dropped 'qemu-thread-win32.c'
+util/meson.build: dropped empty statement
+util/meson.build: dropped 'fdmon-io_uring.c'
+util/meson.build: dropped empty statement
+util/meson.build: dropped 'qtree.c'
+util/meson.build: dropped empty statement
+util/meson.build: dropped 'sys_membarrier.c'
+util/meson.build: dropped empty statement
+util/meson.build: dropped 'selfmap.c'
+util/meson.build: dropped empty statement
+util/meson.build: dropped 'filemonitor-stub.c'
+util/meson.build: dropped empty statement
+util/meson.build: dropped 's390x_pci_mmio.c'
+util/meson.build: dropped empty statement
+plugins/meson.build: dropped 'win32_linker.c'
+plugins/meson.build: dropped 'user.c'
+plugins/meson.build: dropped 'api-user.c'
+plugins/meson.build: dropped empty statement
+semihosting/meson.build: dropped 'user.c'
+semihosting/meson.build: dropped 'guestfd.c'
+semihosting/meson.build: dropped empty statement
+semihosting/meson.build: dropped 'config.c'
+semihosting/meson.build: dropped 'console.c'
+semihosting/meson.build: dropped 'guestfd.c'
+semihosting/meson.build: dropped 'uaccess.c'
+semihosting/meson.build: dropped 'syscalls.c'
+semihosting/meson.build: dropped empty statement
+semihosting/meson.build: dropped 'arm-compat-semi.c'
+semihosting/meson.build: dropped empty statement
+semihosting/meson.build: dropped 'syscalls.c'
+semihosting/meson.build: dropped empty statement
+semihosting/meson.build: dropped 'arm-compat-semi.c'
+semihosting/meson.build: dropped empty statement
+replay/meson.build: dropped 'stubs-system.c'
+ui/meson.build: dropped 'console-vc-stubs.c'
+ui/meson.build: dropped 'vdagent.c'
+ui/meson.build: dropped empty statement
+ui/meson.build: dropped 'cocoa.m'
+ui/meson.build: dropped empty statement
+ui/meson.build: dropped 'vnc-auth-sasl.c'
+ui/meson.build: dropped empty statement
+ui/meson.build: dropped 'vnc-stubs.c'
+ui/meson.build: dropped empty statement
+ui/meson.build: dropped 'win32-kbd-hook.c'
+ui/meson.build: dropped empty statement
+ui/meson.build: dropped 'gtk-clipboard.c'
+ui/meson.build: dropped empty statement
+ui/meson.build: dropped 'spice-core.c'
+ui/meson.build: dropped 'spice-input.c'
+ui/meson.build: dropped 'spice-display.c'
+ui/meson.build: dropped empty statement
+ui/meson.build: dropped 'spice-app.c'
+ui/meson.build: dropped empty statement
+backends/meson.build: dropped 'cryptodev-lkcf.c'
+backends/meson.build: dropped empty statement
+backends/meson.build: dropped 'cryptodev-vhost.c'
+backends/meson.build: dropped empty statement
+backends/meson.build: dropped 'iommufd.c'
+backends/meson.build: dropped empty statement
+backends/meson.build: dropped 'cryptodev-vhost-user.c'
+backends/meson.build: dropped empty statement
+backends/meson.build: dropped 'hostmem-epc.c'
+backends/meson.build: dropped empty statement
+backends/meson.build: dropped 'igvm-cfg.c'
+backends/meson.build: dropped empty statement
+backends/meson.build: dropped 'igvm.c'
+backends/meson.build: dropped empty statement
+backends/meson.build: dropped 'spdm-socket.c'
+backends/meson.build: dropped empty statement
+pc-bios/meson.build: dropped 'ast27x0_bootrom.bin'
+pc-bios/meson.build: dropped 'bios.bin'
+pc-bios/meson.build: dropped 'bios-256k.bin'
+pc-bios/meson.build: dropped 'bios-microvm.bin'
+pc-bios/meson.build: dropped 'qboot.rom'
+pc-bios/meson.build: dropped 'vgabios.bin'
+pc-bios/meson.build: dropped 'vgabios-cirrus.bin'
+pc-bios/meson.build: dropped 'vgabios-stdvga.bin'
+pc-bios/meson.build: dropped 'vgabios-vmware.bin'
+pc-bios/meson.build: dropped 'vgabios-qxl.bin'
+pc-bios/meson.build: dropped 'vgabios-virtio.bin'
+pc-bios/meson.build: dropped 'vgabios-ramfb.bin'
+pc-bios/meson.build: dropped 'vgabios-bochs-display.bin'
+pc-bios/meson.build: dropped 'openbios-sparc32'
+pc-bios/meson.build: dropped 'openbios-sparc64'
+pc-bios/meson.build: dropped 'openbios-ppc'
+pc-bios/meson.build: dropped 'QEMU,tcx.bin'
+pc-bios/meson.build: dropped 'QEMU,cgthree.bin'
+pc-bios/meson.build: dropped 'pxe-e1000.rom'
+pc-bios/meson.build: dropped 'pxe-eepro100.rom'
+pc-bios/meson.build: dropped 'pxe-ne2k_pci.rom'
+pc-bios/meson.build: dropped 'pxe-pcnet.rom'
+pc-bios/meson.build: dropped 'pxe-rtl8139.rom'
+pc-bios/meson.build: dropped 'pxe-virtio.rom'
+pc-bios/meson.build: dropped 'efi-eepro100.rom'
+pc-bios/meson.build: dropped 'efi-ne2k_pci.rom'
+pc-bios/meson.build: dropped 'efi-pcnet.rom'
+pc-bios/meson.build: dropped 'efi-virtio.rom'
+pc-bios/meson.build: dropped 'efi-vmxnet3.rom'
+pc-bios/meson.build: dropped 'qemu-nsis.bmp'
+pc-bios/meson.build: dropped 'multiboot_dma.bin'
+pc-bios/meson.build: dropped 'linuxboot_dma.bin'
+pc-bios/meson.build: dropped 'kvmvapic.bin'
+pc-bios/meson.build: dropped 'pvh.bin'
+pc-bios/meson.build: dropped 's390-ccw.img'
+pc-bios/meson.build: dropped 'slof.bin'
+pc-bios/meson.build: dropped 'skiboot.lid'
+pc-bios/meson.build: dropped 'pnv-pnor.bin'
+pc-bios/meson.build: dropped 'palcode-clipper'
+pc-bios/meson.build: dropped 'u-boot.e500'
+pc-bios/meson.build: dropped 'qemu_vga.ndrv'
+pc-bios/meson.build: dropped 'edk2-licenses.txt'
+pc-bios/meson.build: dropped 'hppa-firmware.img'
+pc-bios/meson.build: dropped 'hppa-firmware64.img'
+pc-bios/meson.build: dropped 'opensbi-riscv32-generic-fw_dynamic.bin'
+pc-bios/meson.build: dropped 'opensbi-riscv64-generic-fw_dynamic.bin'
+pc-bios/meson.build: dropped 'npcm7xx_bootrom.bin'
+pc-bios/meson.build: dropped 'npcm8xx_bootrom.bin'
+pc-bios/meson.build: dropped subdir(descriptors)
+disas/meson.build: dropped 'alpha.c'
+disas/meson.build: dropped empty statement
+disas/meson.build: dropped 'hexagon.c'
+disas/meson.build: dropped empty statement
+disas/meson.build: dropped 'hppa.c'
+disas/meson.build: dropped empty statement
+disas/meson.build: dropped 'm68k.c'
+disas/meson.build: dropped empty statement
+disas/meson.build: dropped 'microblaze.c'
+disas/meson.build: dropped empty statement
+disas/meson.build: dropped 'mips.c'
+disas/meson.build: dropped 'nanomips.c'
+disas/meson.build: dropped empty statement
+disas/meson.build: dropped 'riscv.c'
+disas/meson.build: dropped 'riscv-xthead.c'
+disas/meson.build: dropped 'riscv-xventana.c'
+disas/meson.build: dropped empty statement
+disas/meson.build: dropped 'sh4.c'
+disas/meson.build: dropped empty statement
+disas/meson.build: dropped 'sparc.c'
+disas/meson.build: dropped empty statement
+disas/meson.build: dropped 'xtensa.c'
+disas/meson.build: dropped empty statement
+disas/meson.build: dropped 'capstone.c'
+disas/meson.build: dropped empty statement
+chardev/meson.build: dropped 'char-console.c'
+chardev/meson.build: dropped 'char-win-stdio.c'
+chardev/meson.build: dropped 'char-win.c'
+chardev/meson.build: dropped empty statement
+chardev/meson.build: dropped 'baum.c'
+chardev/meson.build: dropped empty statement
+chardev/meson.build: dropped 'spice.c'
+chardev/meson.build: dropped empty statement
+ebpf/meson.build: dropped 'ebpf.c'
+ebpf/meson.build: dropped 'ebpf_rss.c'
+audio/meson.build: dropped 'coreaudio.m'
+audio/meson.build: dropped 'dsoundaudio.c'
+audio/meson.build: dropped 'audio_win_int.c'
+audio/meson.build: dropped 'jackaudio.c'
+audio/meson.build: dropped 'pwaudio.c'
+audio/meson.build: dropped 'spiceaudio.c'
+target/Kconfig: dropped source alpha/Kconfig
+target/Kconfig: dropped source arm/Kconfig
+target/Kconfig: dropped source avr/Kconfig
+target/Kconfig: dropped source hppa/Kconfig
+target/Kconfig: dropped source i386/Kconfig
+target/Kconfig: dropped source m68k/Kconfig
+target/Kconfig: dropped source microblaze/Kconfig
+target/Kconfig: dropped source mips/Kconfig
+target/Kconfig: dropped source or1k/Kconfig
+target/Kconfig: dropped source riscv/Kconfig
+target/Kconfig: dropped source rx/Kconfig
+target/Kconfig: dropped source s390x/Kconfig
+target/Kconfig: dropped source sh4/Kconfig
+target/Kconfig: dropped source sparc/Kconfig
+target/Kconfig: dropped source tricore/Kconfig
+target/Kconfig: dropped source xtensa/Kconfig
+target/meson.build: dropped subdir(alpha)
+target/meson.build: dropped subdir(arm)
+target/meson.build: dropped subdir(avr)
+target/meson.build: dropped subdir(hexagon)
+target/meson.build: dropped subdir(hppa)
+target/meson.build: dropped subdir(i386)
+target/meson.build: dropped subdir(m68k)
+target/meson.build: dropped subdir(microblaze)
+target/meson.build: dropped subdir(mips)
+target/meson.build: dropped subdir(or1k)
+target/meson.build: dropped subdir(riscv)
+target/meson.build: dropped subdir(rx)
+target/meson.build: dropped subdir(s390x)
+target/meson.build: dropped subdir(sh4)
+target/meson.build: dropped subdir(sparc)
+target/meson.build: dropped subdir(tricore)
+target/meson.build: dropped subdir(xtensa)
+net/meson.build: dropped 'colo-stubs.c'
+net/meson.build: dropped empty statement
+net/meson.build: dropped 'vde.c'
+net/meson.build: dropped empty statement
+net/meson.build: dropped 'netmap.c'
+net/meson.build: dropped empty statement
+net/meson.build: dropped 'af-xdp.c'
+net/meson.build: dropped empty statement
+net/meson.build: dropped 'vhost-user.c'
+net/meson.build: dropped 'tap-win32.c'
+net/meson.build: dropped empty statement
+net/meson.build: dropped 'tap-bsd.c'
+net/meson.build: dropped 'tap-solaris.c'
+net/meson.build: dropped 'tap-stub.c'
+net/meson.build: dropped 'vhost-vdpa.c'
+net/meson.build: dropped 'vmnet-common.m'
+net/meson.build: dropped 'vmnet-bridged.m'
+net/meson.build: dropped 'vmnet-host.c'
+net/meson.build: dropped 'vmnet-shared.c'
+net/meson.build: dropped subdir(can)
+trace/meson.build: dropped 'simple.c'
+trace/meson.build: dropped empty statement
+trace/meson.build: dropped 'ftrace.c'
+trace/meson.build: dropped empty statement
+system/meson.build: dropped 'device_tree-stub.c'
+accel/meson.build: dropped 'accel-user.c'
+accel/meson.build: dropped empty statement
+accel/meson.build: dropped subdir(hvf)
+accel/meson.build: dropped subdir(whpx)
+accel/meson.build: dropped subdir(kvm)
+accel/meson.build: dropped subdir(xen)
+accel/meson.build: dropped subdir(mshv)
+accel/meson.build: dropped subdir(nitro)
+Kconfig: dropped source rust/Kconfig
+meson.build: dropped 'rust'
+meson.build: dropped 'pc-bios/qemu-nsis.ico'
+meson.build: dropped 'linux-user'
+meson.build: dropped 'bsd-user'
+meson.build: dropped 'accel/hvf'
+meson.build: dropped 'accel/kvm'
+meson.build: dropped 'accel/mshv'
+meson.build: dropped 'accel/nitro'
+meson.build: dropped 'hw/adc'
+meson.build: dropped 'hw/alpha'
+meson.build: dropped 'hw/arm'
+meson.build: dropped 'hw/fsi'
+meson.build: dropped 'hw/i3c'
+meson.build: dropped 'hw/i386/xen'
+meson.build: dropped 'hw/mips'
+meson.build: dropped 'hw/misc/macio'
+meson.build: dropped 'hw/net/can'
+meson.build: dropped 'hw/nitro'
+meson.build: dropped 'hw/nubus'
+meson.build: dropped 'hw/nvme'
+meson.build: dropped 'hw/riscv'
+meson.build: dropped 'hw/sd'
+meson.build: dropped 'hw/sensor'
+meson.build: dropped 'hw/sh4'
+meson.build: dropped 'hw/sparc'
+meson.build: dropped 'hw/sparc64'
+meson.build: dropped 'hw/ssi'
+meson.build: dropped 'hw/tpm'
+meson.build: dropped 'hw/ufs'
+meson.build: dropped 'hw/vfio-user'
+meson.build: dropped 'hw/vmapple'
+meson.build: dropped 'hw/gpio'
+meson.build: dropped 'hw/remote'
+meson.build: dropped 'target/arm'
+meson.build: dropped 'target/arm/hvf'
+meson.build: dropped 'target/hppa'
+meson.build: dropped 'target/i386'
+meson.build: dropped 'target/i386/kvm'
+meson.build: dropped 'target/i386/whpx'
+meson.build: dropped 'target/mips/tcg'
+meson.build: dropped 'target/riscv'
+meson.build: dropped 'target/s390x'
+meson.build: dropped 'target/s390x/kvm'
+meson.build: dropped 'target/sparc'
+meson.build: dropped 'module-common.c'
+meson.build: dropped 'os-win32.c'
+meson.build: dropped empty statement
+meson.build: dropped 'os-wasm.c'
+meson.build: dropped empty statement
+meson.build: dropped subdir(contrib/plugins)
+meson.build: dropped subdir(common-user)
+meson.build: dropped subdir(bsd-user)
+meson.build: dropped subdir(linux-user)
+meson.build: dropped subdir(tests/qtest/libqos)
+meson.build: dropped subdir(tests/qtest/fuzz)
+meson.build: dropped subdir(rust)
+meson.build: dropped subdir(qga)
+meson.build: dropped 'qemu-img.c'
+meson.build: dropped 'qemu-io.c'
+meson.build: dropped 'qemu-nbd.c'
+meson.build: dropped subdir(storage-daemon)
+meson.build: dropped subdir(contrib/elf2dmp)
+meson.build: dropped 'qemu-edid.c'
+meson.build: dropped subdir(contrib/vhost-user-blk)
+meson.build: dropped subdir(contrib/vhost-user-bridge)
+meson.build: dropped subdir(contrib/vhost-user-gpu)
+meson.build: dropped subdir(contrib/vhost-user-input)
+meson.build: dropped subdir(contrib/vhost-user-scsi)
+meson.build: dropped 'qemu-bridge-helper.c'
+meson.build: dropped 'scsi/qemu-pr-helper.c'
+meson.build: dropped 'tools/i386/qemu-vmsr-helper.c'
+meson.build: dropped subdir(contrib/ivshmem-client)
+meson.build: dropped subdir(contrib/ivshmem-server)
+meson.build: dropped subdir(tools)
+meson.build: dropped subdir(docs)
+meson.build: dropped subdir(tests)
+meson.build: dropped subdir(po)
+meson.build: dropped 'qemu.nsi'
+hw/i386/meson.build: fixup 'i386_ss.add_all(xenpv_ss)' -> ''
+meson.build: fixup "summary_info += {'sphinx-build':      sphinx_build}" -> ''
+meson.build: fixup "subdir('pc-bios')" -> "subdir('pc-bios')\nbuild_docs = false  # Celeritas: docs/ is not part of Celeritas"
+Makefile: fixup 'include $(SRC_PATH)/tests/Makefile.include' -> '-include $(SRC_PATH)/tests/Makefile.include'
+Makefile: fixup 'include $(SRC_PATH)/tests/lcitool/Makefile.include' -> '-include $(SRC_PATH)/tests/lcitool/Makefile.include'
+Makefile: fixup 'include $(SRC_PATH)/tests/docker/Makefile.include' -> '-include $(SRC_PATH)/tests/docker/Makefile.include'
+Makefile: fixup 'include $(SRC_PATH)/tests/vm/Makefile.include' -> '-include $(SRC_PATH)/tests/vm/Makefile.include'
+configs/targets/meson.build: fixup "'arm-softmmu', 'aarch64-softmmu'," -> ''
+Kconfig.trimmed: 207 symbols declared

@@ -1,0 +1,10 @@
+# Celeritas: entries for files that are not part of Celeritas were
+# removed by tools/trim.py (2026-11-28); see TRIM.log.
+source Kconfig.host
+source backends/Kconfig
+source accel/Kconfig
+source dump/Kconfig
+source target/Kconfig
+source hw/Kconfig
+source semihosting/Kconfig
+source Kconfig.trimmed

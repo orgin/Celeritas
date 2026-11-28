@@ -1,0 +1,625 @@
+# Celeritas: symbols of Kconfig files that are not part of Celeritas
+# (written by tools/trim.py, 2026-11-28). Declared here without defaults
+# so that the remaining Kconfig files still resolve; all are "n".
+
+config AARCH64
+    bool
+
+config ADM1266
+    bool
+
+config ADM1272
+    bool
+
+config ALLWINNER_A10
+    bool
+
+config ALLWINNER_A10_SPI
+    bool
+
+config ALLWINNER_H3
+    bool
+
+config ALLWINNER_R40
+    bool
+
+config ALPHA
+    bool
+
+config AN5206
+    bool
+
+config ARDUINO
+    bool
+
+config ARM
+    bool
+
+config ARMSSE
+    bool
+
+config ARM_SMMUV3
+    bool
+
+config ARM_SMMUV3_ACCEL
+    bool
+
+config ARM_V7M
+    bool
+
+config ARM_VIRT
+    bool
+
+config ASPEED_SOC
+    bool
+
+config AVR
+    bool
+
+config AVR_ATMEGA_MCU
+    bool
+
+config BCM2835_SPI
+    bool
+
+config B_L475E_IOT01A
+    bool
+
+config CADENCE_SDHCI
+    bool
+
+config COLLIE
+    bool
+
+config CUBIEBOARD
+    bool
+
+config CUDA
+    bool
+
+config DIGIC
+    bool
+
+config DP264
+    bool
+
+config DPS310
+    bool
+
+config DW_I3C
+    bool
+
+config EMC141X
+    bool
+
+config EMCRAFT_SF2
+    bool
+
+config EXYNOS4
+    bool
+
+config FSI
+    bool
+
+config FSI_APB2OPB_ASPEED
+    bool
+
+config FSL_IMX25
+    bool
+
+config FSL_IMX31
+    bool
+
+config FSL_IMX6
+    bool
+
+config FSL_IMX6UL
+    bool
+
+config FSL_IMX7
+    bool
+
+config FSL_IMX8MP
+    bool
+
+config FSL_IMX8MP_EVK
+    bool
+
+config FULOONG
+    bool
+
+config FW_CFG_MIPS
+    bool
+
+config GPIO_KEY
+    bool
+
+config GPIO_MPC8XXX
+    bool
+
+config GPIO_PWR
+    bool
+
+config GRLIB
+    bool
+
+config HPPA
+    bool
+
+config HPPA_B160L
+    bool
+
+config I386
+    bool
+
+config I3C
+    bool
+
+config I3C_DEVICES
+    bool
+
+config IBEX
+    bool
+
+config INTEGRATOR
+    bool
+
+config IPACK
+    bool
+
+config IPMI
+    bool
+
+config IPMI_EXTERN
+    bool
+
+config IPMI_LOCAL
+    bool
+
+config IPMI_SSIF
+    bool
+
+config ISA_IPMI_BT
+    bool
+
+config ISA_IPMI_KCS
+    bool
+
+config ISL_PMBUS_VR
+    bool
+
+config JAZZ
+    bool
+
+config LEON3
+    bool
+
+config LOONGARCH_VIRT
+    bool
+
+config LOONGSON3V
+    bool
+
+config LSM303DLHC_MAG
+    bool
+
+config M68K
+    bool
+
+config M68K_VIRT
+    bool
+
+config MACIO_GPIO
+    bool
+
+config MAC_DBDMA
+    bool
+
+config MAC_PMU
+    bool
+
+config MALTA
+    bool
+
+config MARVELL_88W8618
+    bool
+
+config MAX31785
+    bool
+
+config MAX34451
+    bool
+
+config MAX78000FTHR
+    bool
+
+config MAX78000_SOC
+    bool
+
+config MCF5208
+    bool
+
+config MICROBIT
+    bool
+
+config MICROBLAZE
+    bool
+
+config MICROBLAZE_V
+    bool
+
+config MICROCHIP_PFSOC
+    bool
+
+config MIPS
+    bool
+
+config MIPS64
+    bool
+
+config MIPS_BOSTON
+    bool
+
+config MIPS_CPS
+    bool
+
+config MOCK_I3C_TARGET
+    bool
+
+config MPS2
+    bool
+
+config MPS3R
+    bool
+
+config MSF2
+    bool
+
+config MULTIPROCESS
+    bool
+
+config MUSCA
+    bool
+
+config MUSICPAL
+    bool
+
+config NETDUINO2
+    bool
+
+config NETDUINOPLUS2
+    bool
+
+config NEXTCUBE
+    bool
+
+config NIAGARA
+    bool
+
+config NITRO_HEARTBEAT
+    bool
+
+config NITRO_MACHINE
+    bool
+
+config NITRO_SERIAL_VSOCK
+    bool
+
+config NITRO_VSOCK_BUS
+    bool
+
+config NPCM7XX
+    bool
+
+config NPCM8XX
+    bool
+
+config NRF51_SOC
+    bool
+
+config NUBUS
+    bool
+
+config NVME_PCI
+    bool
+
+config OLIMEX_STM32_H405
+    bool
+
+config OMAP
+    bool
+
+config OPENTITAN
+    bool
+
+config OR1K
+    bool
+
+config OR1K_SIM
+    bool
+
+config OR1K_VIRT
+    bool
+
+config PCA9552
+    bool
+
+config PCA9554
+    bool
+
+config PCF8574
+    bool
+
+config PCI_IPMI_BT
+    bool
+
+config PCI_IPMI_KCS
+    bool
+
+config PETALOGIX_ML605
+    bool
+
+config PETALOGIX_S3ADSP1800
+    bool
+
+config PL022
+    bool
+
+config PL061
+    bool
+
+config PL181
+    bool
+
+config PNV_SPI
+    bool
+
+config Q800
+    bool
+
+config R2D
+    bool
+
+config RASPI
+    bool
+
+config REALVIEW
+    bool
+
+config RISCV32
+    bool
+
+config RISCV64
+    bool
+
+config RISCV_IOMMU
+    bool
+
+config RISCV_NUMA
+    bool
+
+config RISCV_VIRT
+    bool
+
+config RX
+    bool
+
+config RX62N_MCU
+    bool
+
+config RX_GDBSIM
+    bool
+
+config S390X
+    bool
+
+config S390X_LEGACY_CPUS
+    bool
+
+config SABRELITE
+    bool
+
+config SBSA_REF
+    bool
+
+config SD
+    bool
+
+config SDHCI
+    bool
+
+config SDHCI_PCI
+    bool
+
+config SH4
+    bool
+
+config SH7750
+    bool
+
+config SHAKTI_C
+    bool
+
+config SIFIVE_E
+    bool
+
+config SIFIVE_GPIO
+    bool
+
+config SIFIVE_SPI
+    bool
+
+config SIFIVE_U
+    bool
+
+config SLAVIO
+    bool
+
+config SPARC
+    bool
+
+config SPARC64
+    bool
+
+config SPIKE
+    bool
+
+config SSI
+    bool
+
+config SSI_SD
+    bool
+
+config STELLARIS
+    bool
+
+config STM32F100_SOC
+    bool
+
+config STM32F205_SOC
+    bool
+
+config STM32F2XX_ADC
+    bool
+
+config STM32F2XX_SPI
+    bool
+
+config STM32F405_SOC
+    bool
+
+config STM32L4X5_GPIO
+    bool
+
+config STM32L4X5_SOC
+    bool
+
+config STM32VLDISCOVERY
+    bool
+
+config STRONGARM
+    bool
+
+config SUN4M
+    bool
+
+config SUN4U
+    bool
+
+config SX1
+    bool
+
+config TC27X_SOC
+    bool
+
+config TMP105
+    bool
+
+config TMP421
+    bool
+
+config TPCI200
+    bool
+
+config TPM_CRB
+    bool
+
+config TPM_SPAPR
+    bool
+
+config TPM_TIS
+    bool
+
+config TPM_TIS_I2C
+    bool
+
+config TPM_TIS_ISA
+    bool
+
+config TPM_TIS_SYSBUS
+    bool
+
+config TRIBOARD
+    bool
+
+config TRICORE
+    bool
+
+config TRICORE_TESTBOARD
+    bool
+
+config UFS_PCI
+    bool
+
+config VERSATILE
+    bool
+
+config VEXPRESS
+    bool
+
+config VFIO_USER
+    bool
+
+config VFIO_USER_SERVER
+    bool
+
+config VMAPPLE
+    bool
+
+config VMAPPLE_AES
+    bool
+
+config VMAPPLE_BDIF
+    bool
+
+config VMAPPLE_CFG
+    bool
+
+config VMAPPLE_VIRTIO_BLK
+    bool
+
+config X86_64
+    bool
+
+config XIANGSHAN_KUNMINGHU
+    bool
+
+config XILINX_SPI
+    bool
+
+config XILINX_SPIPS
+    bool
+
+config XLNX_VERSAL
+    bool
+
+config XLNX_ZYNQMP_ARM
+    bool
+
+config XLNX_ZYNQMP_PMU
+    bool
+
+config XTENSA
+    bool
+
+config XTENSA_SIM
+    bool
+
+config XTENSA_VIRT
+    bool
+
+config XTENSA_XTFPGA
+    bool
+
+config X_HPET_RUST
+    bool
+
+config X_PL011_RUST
+    bool
+
+config ZAURUS_SCOOP
+    bool
+
+config ZYNQ
+    bool
+
