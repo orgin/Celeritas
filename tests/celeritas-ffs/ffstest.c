@@ -5,6 +5,11 @@
  *   ffstest IMAGE[:N] ls PATH
  *   ffstest IMAGE[:N] tree [PATH]     every entry: type size prot date crc32 path
  *   ffstest IMAGE[:N] cat FILE
+ *   writing (each one call of the engine):
+ *   ffstest IMAGE mkdir PATH | put HOSTFILE PATH | putat HOSTFILE PATH POS
+ *           | trunc PATH SIZE | rm PATH | mv PATH NEWPATH | comment PATH TEXT
+ *           | prot PATH HEXBITS | date PATH DAYS MINS TICKS
+ *           | link PATH TARGETPATH | slink PATH TEXT | relabel NAME
  *
  * IMAGE is a raw disk with a Rigid Disk Block (partition N, default 0) or
  * a bare FFS partition (no RDB; IMAGE@BS gives its block size, default
@@ -158,6 +163,142 @@ static void tree(uint32_t dir, const char *prefix, int depth)
     }
 }
 
+/* "dir/name" -> key of dir, name */
+static int split(const char *path, uint32_t *dir, const char **name)
+{
+    static char buf[4096];
+    snprintf(buf, sizeof buf, "%s", path);
+    char *slash = strrchr(buf, '/');
+    *dir = 0;
+    if (!slash) {
+        *name = path;
+        return 0;
+    }
+    *slash = 0;
+    *name = path + (slash - buf) + 1;
+    return ffs_locate(vol, 0, buf, dir);
+}
+
+static uint8_t *slurp(const char *f, size_t *n)
+{
+    FILE *fp = fopen(f, "rb");
+    if (!fp) {
+        return NULL;
+    }
+    fseek(fp, 0, SEEK_END);
+    *n = ftell(fp);
+    rewind(fp);
+    uint8_t *b = malloc(*n ? *n : 1);
+    if (fread(b, 1, *n, fp) != *n) {
+        *n = 0;
+    }
+    fclose(fp);
+    return b;
+}
+
+static int do_write(int argc, char **argv)
+{
+    static const FFSDate now = { 17865, 600, 0 };
+    const char *cmd = argv[0], *name;
+    uint32_t dir, key;
+    int e;
+    if (!ffs_writable(vol)) {
+        return FFS_ERR_DISK_WRITE_PROTECTED;
+    }
+    if (!strcmp(cmd, "relabel") && argc > 1) {
+        return ffs_relabel(vol, argv[1], &now);
+    }
+    if (argc < 2) {
+        return FFS_ERR_ACTION_NOT_KNOWN;
+    }
+    if (!strcmp(cmd, "mkdir")) {
+        return (e = split(argv[1], &dir, &name)) ? e : ffs_create(vol, dir, name, FFS_ST_USERDIR, &now, &key);
+    }
+    if (!strcmp(cmd, "put") || !strcmp(cmd, "putat")) {
+        size_t n;
+        uint8_t *data = slurp(argv[1], &n);
+        if (!data || argc < 3) {
+            return FFS_ERR_OBJECT_NOT_FOUND;
+        }
+        uint64_t pos = 0;
+        if (!strcmp(cmd, "putat")) {
+            if (argc < 4 || (e = ffs_locate(vol, 0, argv[2], &key))) {
+                return argc < 4 ? FFS_ERR_ACTION_NOT_KNOWN : e;
+            }
+            pos = strtoull(argv[3], NULL, 0);
+        } else {
+            if ((e = split(argv[2], &dir, &name))) {
+                return e;
+            }
+            e = ffs_create(vol, dir, name, FFS_ST_FILE, &now, &key);
+            if (e == FFS_ERR_OBJECT_EXISTS) {
+                /* replace: truncate the existing file */
+                if ((e = ffs_locate(vol, 0, argv[2], &key)) || (e = ffs_set_size(vol, key, 0, &now))) {
+                    return e;
+                }
+            } else if (e) {
+                return e;
+            }
+        }
+        /* in uneven pieces, to exercise partial blocks */
+        size_t at = 0;
+        uint32_t piece = 1000;
+        while (at < n) {
+            uint32_t m = n - at < piece ? (uint32_t)(n - at) : piece, done;
+            if ((e = ffs_write(vol, key, pos + at, data + at, m, &now, &done))) {
+                return e;
+            }
+            at += done;
+            piece = piece * 7 % 65521 + 300;
+        }
+        free(data);
+        return 0;
+    }
+    if ((e = ffs_locate(vol, 0, argv[1], &key)) && strcmp(cmd, "link") && strcmp(cmd, "slink")) {
+        return e;
+    }
+    if (!strcmp(cmd, "trunc") && argc > 2) {
+        return ffs_set_size(vol, key, strtoull(argv[2], NULL, 0), &now);
+    }
+    if (!strcmp(cmd, "rm")) {
+        return (e = split(argv[1], &dir, &name)) ? e : ffs_delete(vol, dir, name, &now);
+    }
+    if (!strcmp(cmd, "mv") && argc > 2) {
+        uint32_t dir2;
+        const char *name2;
+        if ((e = split(argv[1], &dir, &name))) {
+            return e;
+        }
+        static char n1[4096];
+        snprintf(n1, sizeof n1, "%s", name);
+        if ((e = split(argv[2], &dir2, &name2))) {
+            return e;
+        }
+        return ffs_rename(vol, dir, n1, dir2, name2, &now);
+    }
+    if (!strcmp(cmd, "comment") && argc > 2) {
+        return ffs_set_comment(vol, key, argv[2]);
+    }
+    if (!strcmp(cmd, "prot") && argc > 2) {
+        return ffs_set_protect(vol, key, strtoul(argv[2], NULL, 16));
+    }
+    if (!strcmp(cmd, "date") && argc > 4) {
+        FFSDate d = { strtoul(argv[2], NULL, 0), strtoul(argv[3], NULL, 0), strtoul(argv[4], NULL, 0) };
+        return ffs_set_date(vol, key, &d);
+    }
+    if (!strcmp(cmd, "link") && argc > 2) {
+        uint32_t target;
+        if ((e = ffs_locate(vol, 0, argv[2], &target)) || (e = split(argv[1], &dir, &name))) {
+            return e;
+        }
+        return ffs_make_link(vol, dir, name, target, NULL, &now, &key);
+    }
+    if (!strcmp(cmd, "slink") && argc > 2) {
+        return (e = split(argv[1], &dir, &name)) ? e : ffs_make_link(vol, dir, name, 0, argv[2], &now, &key);
+    }
+    return FFS_ERR_ACTION_NOT_KNOWN;
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 3) {
@@ -177,7 +318,9 @@ int main(int argc, char **argv)
         part = atoi(colon + 1);
         *colon = 0;
     }
-    fd = open(img, O_RDONLY);
+    bool wr = strcmp(argv[2], "info") && strcmp(argv[2], "ls") && strcmp(argv[2], "tree") &&
+              strcmp(argv[2], "cat");
+    fd = open(img, wr ? O_RDWR : O_RDONLY);
     if (fd < 0) {
         perror(img);
         return 1;
@@ -189,7 +332,7 @@ int main(int argc, char **argv)
         return 1;
     }
     int e;
-    vol = ffs_mount(io, NULL, off, blocks, bsize, res, true, &e);
+    vol = ffs_mount(io, NULL, off, blocks, bsize, res, !wr, &e);
     if (!vol) {
         fprintf(stderr, "mount failed: error %d\n", e);
         return 1;
@@ -239,6 +382,14 @@ int main(int argc, char **argv)
             }
             fwrite(buf, 1, done, stdout);
             pos += done;
+        }
+    }
+    else if (wr) {
+        e = do_write(argc - 2, argv + 2);
+        if (e) {
+            fprintf(stderr, "%s: error %d\n", cmd, e);
+            ffs_unmount(vol);
+            return 1;
         }
     }
     ffs_unmount(vol);

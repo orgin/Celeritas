@@ -23,7 +23,7 @@
 #include <interfaces/expansion.h>
 #include "celeritas_fs.h"
 
-#define VSTRING "celfs-handler 0.1 (29.11.2026) Celeritas"
+#define VSTRING "celfs-handler 0.2 (30.11.2026) Celeritas"
 static const char USED verstag[] = "$VER: " VSTRING;
 
 struct ExecIFace *IExec;
@@ -32,6 +32,7 @@ static volatile uint32 *regs;
 static struct MsgPort *port;
 static struct DosList *volnode;
 static uint32 vol, dostype, rootkey, blocksize, blocks_total, blocks_used;
+static BOOL writable;
 
 /* ---- small helpers (no C library) ---- */
 
@@ -388,7 +389,7 @@ static int32 startup(struct DosPacket *pkt)
     rq.w[CF_RQ_A0 + 2] = (uint32)(bytes / blocksize);
     rq.w[CF_RQ_A0 + 3] = blocksize;
     rq.w[CF_RQ_A0 + 4] = de->de_Reserved;
-    rq.w[CF_RQ_A0 + 5] = CF_MOUNT_READONLY;
+    rq.w[CF_RQ_A0 + 5] = 0;
     int32 e = call(&rq, CF_OP_MOUNT);
     if (e) {
         IExec->DebugPrintF("[celfs] mount failed: %ld\n", e);
@@ -407,6 +408,7 @@ static int32 startup(struct DosPacket *pkt)
     }
     blocks_total = in.w[CF_IN_SIZELO];
     blocks_used = in.w[CF_IN_BLOCKS];
+    writable = rq.w[CF_RQ_R0 + 1] != 0;
 
     volnode = IDOS->MakeDosEntry(in.name, DLT_VOLUME);
     if (!volnode) {
@@ -428,13 +430,125 @@ static int32 startup(struct DosPacket *pkt)
 
 /* ---- packets ---- */
 
+/* protection bits that deny (FFS stores rwed inverted) */
+#define PROT_NO_WRITE (1 << 2)
+#define PROT_NO_READ  (1 << 3)
+
+static struct OpenFile *open_file(uint32 key, int32 mode, int32 *err);
+static void close_file(struct OpenFile *f);
+
+/* the guest's current date into a3..a5 */
+static void stamp(struct Req *rq)
+{
+    struct DateStamp ds;
+    IDOS->DateStamp(&ds);
+    rq->w[CF_RQ_A0 + 3] = ds.ds_Days;
+    rq->w[CF_RQ_A0 + 4] = ds.ds_Minute;
+    rq->w[CF_RQ_A0 + 5] = ds.ds_Tick;
+}
+
+static uint32 volume_used(void)
+{
+    struct Req rq;
+    struct Info in;
+    clear(&rq);
+    rq.w[CF_RQ_BUF] = (uint32)&in;
+    if (call(&rq, CF_OP_VOLINFO) == 0) {
+        blocks_used = in.w[CF_IN_BLOCKS];
+    }
+    return blocks_used;
+}
+
+static int64 file_size(uint32 key)
+{
+    struct Info in;
+    if (h_examine(key, &in)) {
+        return -1;
+    }
+    return (int64)in.w[CF_IN_SIZEHI] << 32 | in.w[CF_IN_SIZELO];
+}
+
+/* a host call with a name (path) relative to dir */
+static int32 name_call(uint32 op, uint32 dir, const char *name, uint32 a1, uint32 *r0)
+{
+    struct Req rq;
+    clear(&rq);
+    rq.w[CF_RQ_A0] = dir;
+    rq.w[CF_RQ_A0 + 1] = a1;
+    rq.w[CF_RQ_NAME] = (uint32)name;
+    stamp(&rq);
+    int32 e = call(&rq, op);
+    if (r0) {
+        *r0 = rq.w[CF_RQ_R0];
+    }
+    return e;
+}
+
+static int32 key_call(uint32 op, uint32 key, uint32 a1, const char *name)
+{
+    struct Req rq;
+    clear(&rq);
+    rq.w[CF_RQ_A0] = key;
+    rq.w[CF_RQ_A0 + 1] = a1;
+    rq.w[CF_RQ_NAME] = (uint32)name;
+    stamp(&rq);
+    return call(&rq, op);
+}
+
+/* opens (and creates) a file for MODE_NEWFILE / MODE_READWRITE */
+static struct OpenFile *open_write(uint32 dir, const char *name, BOOL truncate, int32 *err)
+{
+    uint32 key;
+    int32 e = h_locate(dir, name, &key);
+    if (e == ERROR_OBJECT_NOT_FOUND) {
+        e = name_call(CF_OP_CREATE, dir, name, (uint32)ST_FILE, &key);
+        if (e) {
+            *err = e;
+            return NULL;
+        }
+    } else if (e) {
+        *err = e;
+        return NULL;
+    } else {
+        struct Info in;
+        e = h_examine(key, &in);
+        if (!e && (int32)in.w[CF_IN_TYPE] >= 0) {
+            e = ERROR_OBJECT_WRONG_TYPE;
+        }
+        if (!e && (in.w[CF_IN_PROTECT] & PROT_NO_WRITE)) {
+            e = ERROR_WRITE_PROTECTED;
+        }
+        if (!e && truncate && key_in_use(in.w[CF_IN_REALKEY], FALSE, 0)) {
+            e = ERROR_OBJECT_IN_USE;
+        }
+        if (e) {
+            *err = e;
+            return NULL;
+        }
+    }
+    struct OpenFile *f = open_file(key, truncate ? EXCLUSIVE_LOCK : SHARED_LOCK, err);
+    if (f && truncate && f->size) {
+        struct Req rq;
+        clear(&rq);
+        rq.w[CF_RQ_A0] = f->key;
+        stamp(&rq);
+        *err = call(&rq, CF_OP_SETSIZE);
+        if (*err) {
+            close_file(f);
+            return NULL;
+        }
+        f->size = 0;
+    }
+    return f;
+}
+
 static void fill_info(struct InfoData *id)
 {
     id->id_Reserved1 = 0;
     id->id_Reserved2 = 0;
-    id->id_DiskState = ID_DISKSTATE_WRITE_PROTECTED;
+    id->id_DiskState = writable ? ID_DISKSTATE_VALIDATED : ID_DISKSTATE_WRITE_PROTECTED;
     id->id_NumBlocks = blocks_total;
-    id->id_NumBlocksUsed = blocks_used;
+    id->id_NumBlocksUsed = volume_used();
     id->id_BytesPerBlock = blocksize;
     id->id_DOSType = dostype;
     id->id_VolumeNode = MKBADDR(volnode);
@@ -622,6 +736,10 @@ static void handle(struct DosPacket *pkt)
         struct FileHandle *fh = BADDR(pkt->dp_Arg1);
         bstr(pkt->dp_Arg3, name, sizeof name);
         r2 = h_locate(lock_key(pkt->dp_Arg2), name, &key);
+        if (!r2 && h_examine(key, &in) == 0 && (in.w[CF_IN_PROTECT] & PROT_NO_READ) &&
+            (int32)in.w[CF_IN_TYPE] < 0) {
+            r2 = ERROR_READ_PROTECTED;
+        }
         if (!r2) {
             struct OpenFile *f = open_file(key, SHARED_LOCK, &r2);
             if (f) {
@@ -680,8 +798,12 @@ static void handle(struct DosPacket *pkt)
             np += f->pos;
             break;
         case OFFSET_END:
+            f->size = file_size(f->key);
             np += f->size;
             break;
+        }
+        if (np > f->size) {
+            f->size = file_size(f->key);
         }
         if (np < 0 || np > f->size) {
             reply64(p64, 0, ERROR_SEEK_ERROR);
@@ -695,7 +817,7 @@ static void handle(struct DosPacket *pkt)
     case ACTION_GET_FILE_SIZE64: {
         struct DosPacket64 *p64 = (struct DosPacket64 *)pkt;
         struct OpenFile *f = (struct OpenFile *)p64->dp_Arg1;
-        reply64(p64, pkt->dp_Type == ACTION_GET_FILE_POSITION64 ? f->pos : f->size, 0);
+        reply64(p64, pkt->dp_Type == ACTION_GET_FILE_POSITION64 ? f->pos : file_size(f->key), 0);
         return;
     }
     case ACTION_COPY_LOCK_FH: {
@@ -746,18 +868,231 @@ static void handle(struct DosPacket *pkt)
         r1 = DOSFALSE;
         break;
     case ACTION_FINDOUTPUT:
-    case ACTION_FINDUPDATE:
-    case ACTION_WRITE:
-    case ACTION_DELETE_OBJECT:
-    case ACTION_RENAME_OBJECT:
-    case ACTION_CREATE_DIR:
+    case ACTION_FINDUPDATE: {
+        struct FileHandle *fh = BADDR(pkt->dp_Arg1);
+        if (!writable) {
+            r2 = ERROR_DISK_WRITE_PROTECTED;
+            break;
+        }
+        bstr(pkt->dp_Arg3, name, sizeof name);
+        struct OpenFile *f = open_write(lock_key(pkt->dp_Arg2), name, pkt->dp_Type == ACTION_FINDOUTPUT, &r2);
+        if (f) {
+            fh->fh_Arg1 = (BPTR)f;
+            fh->fh_Interactive = 0;
+            r1 = DOSTRUE;
+        }
+        break;
+    }
+    case ACTION_WRITE: {
+        struct OpenFile *f = (struct OpenFile *)pkt->dp_Arg1;
+        if (!writable) {
+            r1 = -1;
+            r2 = ERROR_DISK_WRITE_PROTECTED;
+            break;
+        }
+        struct Req rq;
+        clear(&rq);
+        rq.w[CF_RQ_A0] = f->key;
+        rq.w[CF_RQ_A0 + 1] = (uint32)(f->pos >> 32);
+        rq.w[CF_RQ_A0 + 2] = (uint32)f->pos;
+        rq.w[CF_RQ_BUF] = (uint32)pkt->dp_Arg2;
+        rq.w[CF_RQ_LEN] = pkt->dp_Arg3 > 0 ? pkt->dp_Arg3 : 0;
+        stamp(&rq);
+        r2 = call(&rq, CF_OP_WRITE);
+        r1 = rq.w[CF_RQ_R0];
+        f->pos += r1;
+        if (f->pos > f->size) {
+            f->size = f->pos;
+        }
+        if (r2 && r1 == 0) {
+            r1 = -1;
+        }
+        break;
+    }
+    case ACTION_CHANGE_FILE_SIZE64: {
+        struct DosPacket64 *p64 = (struct DosPacket64 *)pkt;
+        struct OpenFile *f = (struct OpenFile *)p64->dp_Arg1;
+        int64 ns = p64->dp_Arg2, cur = file_size(f->key);
+        if (p64->dp_Arg3 == OFFSET_CURRENT) {
+            ns += f->pos;
+        } else if (p64->dp_Arg3 == OFFSET_END) {
+            ns += cur;
+        }
+        if (!writable || ns < 0) {
+            reply64(p64, 0, writable ? ERROR_SEEK_ERROR : ERROR_DISK_WRITE_PROTECTED);
+            return;
+        }
+        struct Req rq;
+        clear(&rq);
+        rq.w[CF_RQ_A0] = f->key;
+        rq.w[CF_RQ_A0 + 1] = (uint32)(ns >> 32);
+        rq.w[CF_RQ_A0 + 2] = (uint32)ns;
+        stamp(&rq);
+        int32 e = call(&rq, CF_OP_SETSIZE);
+        if (e) {
+            reply64(p64, 0, e);
+            return;
+        }
+        f->size = ns;
+        if (f->pos > ns) {
+            f->pos = ns;
+        }
+        reply64(p64, -1LL, 0);
+        return;
+    }
+    case ACTION_DELETE_OBJECT: {
+        uint32 key;
+        bstr(pkt->dp_Arg2, name, sizeof name);
+        uint32 dir = lock_key(pkt->dp_Arg1);
+        if (!writable) {
+            r2 = ERROR_DISK_WRITE_PROTECTED;
+        } else if ((r2 = h_locate(dir, name, &key)) == 0) {
+            if (key_in_use(key, FALSE, 0)) {
+                r2 = ERROR_OBJECT_IN_USE;
+            } else {
+                r2 = name_call(CF_OP_DELETE, dir, name, 0, NULL);
+            }
+        }
+        r1 = r2 ? DOSFALSE : DOSTRUE;
+        break;
+    }
+    case ACTION_RENAME_OBJECT: {
+        char name2[512];
+        bstr(pkt->dp_Arg2, name, sizeof name);
+        bstr(pkt->dp_Arg4, name2, sizeof name2);
+        if (!writable) {
+            r2 = ERROR_DISK_WRITE_PROTECTED;
+        } else {
+            struct Req rq;
+            clear(&rq);
+            rq.w[CF_RQ_A0] = lock_key(pkt->dp_Arg1);
+            rq.w[CF_RQ_A0 + 1] = lock_key(pkt->dp_Arg3);
+            rq.w[CF_RQ_NAME] = (uint32)name;
+            rq.w[CF_RQ_NAME2] = (uint32)name2;
+            stamp(&rq);
+            r2 = call(&rq, CF_OP_RENAME);
+        }
+        r1 = r2 ? DOSFALSE : DOSTRUE;
+        break;
+    }
+    case ACTION_CREATE_DIR: {
+        uint32 key;
+        bstr(pkt->dp_Arg2, name, sizeof name);
+        if (!writable) {
+            r2 = ERROR_DISK_WRITE_PROTECTED;
+        } else if ((r2 = name_call(CF_OP_CREATE, lock_key(pkt->dp_Arg1), name, (uint32)ST_USERDIR, &key)) == 0) {
+            r1 = new_lock(key, EXCLUSIVE_LOCK, &r2);
+        }
+        break;
+    }
     case ACTION_SET_PROTECT:
     case ACTION_SET_COMMENT:
-    case ACTION_SET_DATE:
-    case ACTION_CHANGE_FILE_SIZE64:
-    case ACTION_MAKE_LINK:
+    case ACTION_SET_DATE: {
+        uint32 key;
+        bstr(pkt->dp_Arg3, name, sizeof name);
+        if (!writable) {
+            r2 = ERROR_DISK_WRITE_PROTECTED;
+        } else if ((r2 = h_locate(lock_key(pkt->dp_Arg2), name, &key)) == 0) {
+            if (pkt->dp_Type == ACTION_SET_PROTECT) {
+                r2 = key_call(CF_OP_SETPROT, key, (uint32)pkt->dp_Arg4, NULL);
+            } else if (pkt->dp_Type == ACTION_SET_COMMENT) {
+                char c[256];
+                bstr(pkt->dp_Arg4, c, sizeof c);
+                r2 = key_call(CF_OP_SETCOMMENT, key, 0, c);
+            } else {
+                const struct DateStamp *ds = (const struct DateStamp *)pkt->dp_Arg4;
+                struct Req rq;
+                clear(&rq);
+                rq.w[CF_RQ_A0] = key;
+                rq.w[CF_RQ_A0 + 3] = ds->ds_Days;
+                rq.w[CF_RQ_A0 + 4] = ds->ds_Minute;
+                rq.w[CF_RQ_A0 + 5] = ds->ds_Tick;
+                r2 = call(&rq, CF_OP_SETDATE);
+            }
+        }
+        r1 = r2 ? DOSFALSE : DOSTRUE;
+        break;
+    }
+    case ACTION_MAKE_LINK: {
+        bstr(pkt->dp_Arg2, name, sizeof name);
+        if (!writable) {
+            r2 = ERROR_DISK_WRITE_PROTECTED;
+        } else {
+            struct Req rq;
+            clear(&rq);
+            rq.w[CF_RQ_A0] = lock_key(pkt->dp_Arg1);
+            rq.w[CF_RQ_NAME] = (uint32)name;
+            if (pkt->dp_Arg4) {
+                rq.w[CF_RQ_A0 + 2] = 1;
+                rq.w[CF_RQ_NAME2] = (uint32)pkt->dp_Arg3; /* C string */
+            } else {
+                struct Lock *t = BADDR(pkt->dp_Arg3);
+                if (!t || t->fl_Port != port) {
+                    r2 = ERROR_RENAME_ACROSS_DEVICES;
+                    break;
+                }
+                rq.w[CF_RQ_A0 + 1] = (uint32)t->fl_Key;
+            }
+            stamp(&rq);
+            r2 = call(&rq, CF_OP_MAKELINK);
+        }
+        r1 = r2 ? DOSFALSE : DOSTRUE;
+        break;
+    }
     case ACTION_RENAME_DISK:
-        r2 = ERROR_DISK_WRITE_PROTECTED;
+        bstr(pkt->dp_Arg1, name, sizeof name);
+        if (!writable) {
+            r2 = ERROR_DISK_WRITE_PROTECTED;
+        } else if ((r2 = key_call(CF_OP_RELABEL, 0, 0, name)) == 0) {
+            /* the volume node's name follows */
+            IDOS->LockDosList(LDF_VOLUMES | LDF_WRITE);
+            IDOS->RemDosEntry(volnode);
+            struct DosList *nv = IDOS->MakeDosEntry(name, DLT_VOLUME);
+            if (nv) {
+                nv->dol_Port = volnode->dol_Port;
+                nv->dol_misc.dol_volume = volnode->dol_misc.dol_volume;
+                IDOS->FreeDosEntry(volnode);
+                volnode = nv;
+            }
+            IDOS->AddDosEntry(volnode);
+            IDOS->UnLockDosList(LDF_VOLUMES | LDF_WRITE);
+            for (BPTR b = locklist; b; b = ((struct Lock *)BADDR(b))->fl_Link) {
+                ((struct Lock *)BADDR(b))->fl_Volume = MKBADDR(volnode);
+            }
+        }
+        r1 = r2 ? DOSFALSE : DOSTRUE;
+        break;
+    case ACTION_CHANGE_MODE: {
+        int32 newmode = pkt->dp_Arg3 == EXCLUSIVE_LOCK ? EXCLUSIVE_LOCK : SHARED_LOCK;
+        if (pkt->dp_Arg1 == CHANGE_FH) {
+            struct FileHandle *fh = BADDR(pkt->dp_Arg2);
+            struct OpenFile *f = (struct OpenFile *)fh->fh_Arg1;
+            /* exclusive: nobody else may use the object */
+            f->mode = SHARED_LOCK;
+            if (newmode == EXCLUSIVE_LOCK) {
+                IExec->Remove((struct Node *)f);
+                BOOL busy = key_in_use(f->key, FALSE, 0);
+                IExec->AddTail((struct List *)&files, (struct Node *)f);
+                if (busy) {
+                    r2 = ERROR_OBJECT_IN_USE;
+                    break;
+                }
+            }
+            f->mode = newmode;
+        } else {
+            struct Lock *l = BADDR(pkt->dp_Arg2);
+            if (newmode == EXCLUSIVE_LOCK && key_in_use((uint32)l->fl_Key, FALSE, pkt->dp_Arg2)) {
+                r2 = ERROR_OBJECT_IN_USE;
+                break;
+            }
+            l->fl_Access = newmode;
+        }
+        r1 = DOSTRUE;
+        break;
+    }
+    case ACTION_SET_OWNER_INFO:
+        /* FFS keeps no owners */
+        r1 = DOSTRUE;
         break;
     default:
         /* deprecated packets too: DOS then emulates them */

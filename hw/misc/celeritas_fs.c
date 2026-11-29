@@ -139,7 +139,7 @@ static int cf_call(CFState *s, CPUState *cpu, uint32_t *rq)
             return FFS_ERR_NO_FREE_STORE;
         }
         uint64_t off = ((uint64_t)a[0] << 32) | a[1];
-        FFSVol *v = ffs_mount(disk_io, s, off, a[2], a[3], a[4], true, &e);
+        FFSVol *v = ffs_mount(disk_io, s, off, a[2], a[3], a[4], (a[5] & CF_MOUNT_READONLY) != 0, &e);
         if (!v) {
             return e;
         }
@@ -170,6 +170,7 @@ static int cf_call(CFState *s, CPUState *cpu, uint32_t *rq)
         fi.size = tot;
         fi.blocks = used;
         r[0] = bs;
+        r[1] = ffs_writable(v);
         put_info(cpu, rq[CF_RQ_BUF], &fi);
         return FFS_OK;
     }
@@ -234,6 +235,88 @@ static int cf_call(CFState *s, CPUState *cpu, uint32_t *rq)
         guest_rw(cpu, rq[CF_RQ_BUF], link, n, true);
         return FFS_OK;
     }
+    }
+
+    /* ---- writing ---- */
+    FFSDate now = { a[3], a[4], a[5] };
+    uint32_t parent;
+    const char *leaf;
+    switch (op) {
+    case CF_OP_CREATE:
+        if (!guest_string(cpu, rq[CF_RQ_NAME], name, sizeof name)) {
+            return FFS_ERR_INVALID_COMPONENT_NAME;
+        }
+        e = ffs_split_path(v, a[0], name, &parent, &leaf);
+        return e ? e : ffs_create(v, parent, leaf, (int32_t)a[1], &now, &r[0]);
+    case CF_OP_WRITE: {
+        uint64_t pos = ((uint64_t)a[1] << 32) | a[2];
+        uint32_t len = rq[CF_RQ_LEN], va = rq[CF_RQ_BUF], total = 0;
+        uint8_t chunk[65536];
+        r[0] = 0;
+        while (len > 0) {
+            uint32_t n = MIN(len, (uint32_t)sizeof chunk), done;
+            if (!guest_rw(cpu, va, chunk, n, false)) {
+                return FFS_ERR_NO_FREE_STORE;
+            }
+            e = ffs_write(v, a[0], pos, chunk, n, &now, &done);
+            total += done;
+            r[0] = total;
+            if (e) {
+                return e;
+            }
+            pos += done;
+            va += done;
+            len -= done;
+        }
+        return FFS_OK;
+    }
+    case CF_OP_SETSIZE:
+        return ffs_set_size(v, a[0], ((uint64_t)a[1] << 32) | a[2], &now);
+    case CF_OP_DELETE:
+        if (!guest_string(cpu, rq[CF_RQ_NAME], name, sizeof name)) {
+            return FFS_ERR_INVALID_COMPONENT_NAME;
+        }
+        e = ffs_split_path(v, a[0], name, &parent, &leaf);
+        return e ? e : ffs_delete(v, parent, leaf, &now);
+    case CF_OP_RENAME: {
+        char name2[512];
+        uint32_t parent2;
+        const char *leaf2;
+        if (!guest_string(cpu, rq[CF_RQ_NAME], name, sizeof name) ||
+            !guest_string(cpu, rq[CF_RQ_NAME2], name2, sizeof name2)) {
+            return FFS_ERR_INVALID_COMPONENT_NAME;
+        }
+        e = ffs_split_path(v, a[0], name, &parent, &leaf);
+        if (!e) {
+            e = ffs_split_path(v, a[1], name2, &parent2, &leaf2);
+        }
+        return e ? e : ffs_rename(v, parent, leaf, parent2, leaf2, &now);
+    }
+    case CF_OP_SETPROT:
+        return ffs_set_protect(v, a[0], a[1]);
+    case CF_OP_SETCOMMENT:
+        if (!guest_string(cpu, rq[CF_RQ_NAME], name, sizeof name)) {
+            return FFS_ERR_OBJECT_TOO_LARGE;
+        }
+        return ffs_set_comment(v, a[0], name);
+    case CF_OP_SETDATE:
+        return ffs_set_date(v, a[0], &now);
+    case CF_OP_MAKELINK: {
+        char text[512];
+        if (!guest_string(cpu, rq[CF_RQ_NAME], name, sizeof name)) {
+            return FFS_ERR_INVALID_COMPONENT_NAME;
+        }
+        if (a[2] && !guest_string(cpu, rq[CF_RQ_NAME2], text, sizeof text)) {
+            return FFS_ERR_OBJECT_TOO_LARGE;
+        }
+        e = ffs_split_path(v, a[0], name, &parent, &leaf);
+        return e ? e : ffs_make_link(v, parent, leaf, a[1], a[2] ? text : NULL, &now, &r[0]);
+    }
+    case CF_OP_RELABEL:
+        if (!guest_string(cpu, rq[CF_RQ_NAME], name, sizeof name)) {
+            return FFS_ERR_INVALID_COMPONENT_NAME;
+        }
+        return ffs_relabel(v, name, &now);
     }
     return FFS_ERR_ACTION_NOT_KNOWN;
 }

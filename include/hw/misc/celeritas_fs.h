@@ -38,8 +38,8 @@
                              (CF_MOUNT_*) -> r0 volume, r1 dostype, r2 root */
 #define CF_OP_UNMOUNT  2
 #define CF_OP_VOLINFO  3  /* buf: struct CFInfo (name, date = creation,
-                             size = blocks total, blocks = used, a0 = block
-                             size in r0) */
+                             size = blocks total, blocks = used); r0 block
+                             size, r1 = 1 if writable */
 #define CF_OP_LOCATE   4  /* a0 dir key (0 = root), name -> r0 key */
 #define CF_OP_EXAMINE  5  /* a0 key, buf: CFInfo */
 #define CF_OP_DIRNEXT  6  /* a0 dir, a1/a2 cursor in -> r0/r1 cursor out,
@@ -47,6 +47,20 @@
 #define CF_OP_PARENT   7  /* a0 key -> r0 parent key */
 #define CF_OP_READ     8  /* a0 key, a1/a2 position hi/lo, buf, len -> r0 */
 #define CF_OP_READLINK 9  /* a0 key, buf, len */
+
+/* writing: names may contain a path; dates in a3..a5 (days, minutes,
+   ticks) are the guest's current time */
+#define CF_OP_CREATE     10 /* a0 dir, name, a1 type (-3 file, 2 dir) -> r0 key */
+#define CF_OP_WRITE      11 /* a0 key, a1/a2 position, buf, len -> r0 written */
+#define CF_OP_SETSIZE    12 /* a0 key, a1/a2 size */
+#define CF_OP_DELETE     13 /* a0 dir, name */
+#define CF_OP_RENAME     14 /* a0 dir, name, a1 dir2, name2 */
+#define CF_OP_SETPROT    15 /* a0 key, a1 protection */
+#define CF_OP_SETCOMMENT 16 /* a0 key, name = comment */
+#define CF_OP_SETDATE    17 /* a0 key, a3..a5 date */
+#define CF_OP_MAKELINK   18 /* a0 dir, name, a1 target key (hard link) or
+                               a2 = 1 and name2 = soft link text -> r0 key */
+#define CF_OP_RELABEL    19 /* name */
 
 #define CF_MOUNT_READONLY 1
 
