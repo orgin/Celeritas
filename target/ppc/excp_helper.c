@@ -2298,6 +2298,23 @@ static int ppc_next_unmasked_interrupt(CPUPPCState *env)
 void ppc_maybe_interrupt(CPUPPCState *env)
 {
     CPUState *cs = env_cpu(env);
+
+    /*
+     * Fast path without the BQL: nothing pending and no hard interrupt
+     * requested, so there is nothing to raise or clear. This runs on every
+     * exception entry, rfi and mtmsr; AmigaOS 4 does well over 100,000 of
+     * those a second. Every change to pending_interrupts goes through
+     * ppc_set_irq, which runs this check again under the BQL after a full
+     * barrier; the barrier here pairs with it, so a new interrupt is never
+     * missed (the MSR store before this call and the pending store there
+     * are both ordered before the other side's load).
+     */
+    smp_mb();
+    if (!qatomic_read(&env->pending_interrupts) &&
+        !cpu_test_interrupt(cs, CPU_INTERRUPT_HARD)) {
+        return;
+    }
+
     BQL_LOCK_GUARD();
 
     if (ppc_next_unmasked_interrupt(env)) {
