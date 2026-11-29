@@ -578,16 +578,31 @@ static size_t tlb_class_min_entries(void)
     return min;
 }
 
-/* a new, larger table for @mmu_idx (empty: a full flush of that index) */
+/* CELERITAS_TLB_MAX_BITS: largest table while class flushes are used
+   (default 12: 4096 entries, 64 per class to clear) */
+static size_t tlb_class_max_entries(void)
+{
+    static size_t max;
+    if (!max) {
+        const char *e = getenv("CELERITAS_TLB_MAX_BITS");
+        int bits = e ? atoi(e) : 12;
+        bits = MAX(MIN(bits, CPU_TLB_DYN_MAX_BITS), CPU_TLB_DYN_MIN_BITS);
+        max = MAX((size_t)1 << bits, tlb_class_min_entries());
+    }
+    return max;
+}
+
+/* a new table for @mmu_idx between the class minimum and maximum, larger
+   when it was used above 70% (empty: a full flush of that index) */
 static void tlb_class_grow_locked(CPUState *cpu, int mmu_idx, int64_t now)
 {
     CPUTLBDesc *desc = &cpu->neg.tlb.d[mmu_idx];
     CPUTLBDescFast *fast = cpu_tlb_fast(cpu, mmu_idx);
     size_t old_size = tlb_n_entries(fast);
-    size_t new_size = MAX(old_size, tlb_class_min_entries());
+    size_t new_size = MIN(MAX(old_size, tlb_class_min_entries()), tlb_class_max_entries());
 
     if (desc->window_max_entries * 100 / new_size > 70) {
-        new_size = MIN(new_size << 1, (size_t)1 << CPU_TLB_DYN_MAX_BITS);
+        new_size = MIN(new_size << 1, tlb_class_max_entries());
     }
     if (new_size != old_size) {
         CPUTLBEntry *t = g_try_new(CPUTLBEntry, new_size);
@@ -617,7 +632,12 @@ void tlb_flush_page_classes(CPUState *cpu, uint64_t classes)
         return;
     }
     qemu_spin_lock(&cpu->neg.tlb.c.lock);
+    /* only the MMU indexes that hold entries (PPC has 22; a few are used) */
+    MMUIdxMap in_use = cpu->neg.tlb.c.dirty;
     for (int midx = 0; midx < NB_MMU_MODES; midx++) {
+        if (!(in_use & (1 << midx))) {
+            continue;
+        }
         CPUTLBDesc *d = &cpu->neg.tlb.d[midx];
         CPUTLBDescFast *f = cpu_tlb_fast(cpu, midx);
         size_t n = tlb_n_entries(f);
@@ -649,8 +669,8 @@ void tlb_flush_page_classes(CPUState *cpu, uint64_t classes)
         if (d->n_used_entries > d->window_max_entries) {
             d->window_max_entries = d->n_used_entries;
         }
-        if (n < tlb_class_min_entries() ||
-            (d->window_max_entries * 100 / n > 70 && n < ((size_t)1 << CPU_TLB_DYN_MAX_BITS))) {
+        if (n < tlb_class_min_entries() || n > tlb_class_max_entries() ||
+            (d->window_max_entries * 100 / n > 70 && n < tlb_class_max_entries())) {
             tlb_class_grow_locked(cpu, midx, now);
             continue;
         }
