@@ -480,7 +480,7 @@ void helper_pminsn(CPUPPCState *env, uint32_t insn)
 #endif /* TARGET_PPC64 */
 void helper_store_msr(CPUPPCState *env, target_ulong val)
 {
-    uint32_t excp = hreg_store_msr(env, val, 0);
+    uint32_t excp = hreg_store_msr_tb_exits(env, val, 0);
 
     if (excp != 0) {
         cpu_interrupt_exittb(env_cpu(env));
@@ -491,6 +491,22 @@ void helper_store_msr(CPUPPCState *env, target_ulong val)
 void helper_ppc_maybe_interrupt(CPUPPCState *env)
 {
     ppc_maybe_interrupt(env);
+}
+
+/*
+ * sc delivered from translated code (see gen_sc): exactly the state change
+ * of the exception path (powerpc_excp for POWERPC_EXCP_SYSCALL), without
+ * leaving the TB by longjmp and without the BQL the CPU loop takes to
+ * deliver an exception. AmigaOS 4 uses sc as a kernel primitive, over
+ * 100,000 times a second during file I/O.
+ */
+void helper_sc_fast(CPUPPCState *env, uint32_t lev)
+{
+    CPUState *cs = env_cpu(env);
+
+    cs->exception_index = POWERPC_EXCP_SYSCALL;
+    env->error_code = lev;
+    ppc_cpu_do_interrupt(cs);
 }
 
 static void do_rfi(CPUPPCState *env, target_ulong nip, target_ulong msr)
@@ -513,13 +529,15 @@ static void do_rfi(CPUPPCState *env, target_ulong nip, target_ulong msr)
 #endif
     /* XXX: beware: this is false if VLE is supported */
     env->nip = nip & ~((target_ulong)0x00000003);
-    hreg_store_msr(env, msr, 1);
+    hreg_store_msr_tb_exits(env, msr, 1);
     trace_ppc_excp_rfi(env->nip, env->msr);
     /*
      * No need to raise an exception here, as rfi is always the last
-     * insn of a TB
+     * insn of a TB. No exit request either: every rfi form is translated
+     * with DISAS_EXIT (exit_tb(NULL, 0)), so the CPU loop checks for
+     * interrupts and looks up the next TB with the new MSR anyway; the
+     * request only cost the BQL twice per rfi.
      */
-    cpu_interrupt_exittb(env_cpu(env));
     /* Reset the reservation */
     env->reserve_addr = -1;
 

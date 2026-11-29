@@ -292,7 +292,28 @@ void cpu_interrupt_exittb(CPUState *cs)
 }
 #endif
 
+static int do_store_msr(CPUPPCState *env, target_ulong value, int alter_hv,
+                        bool tb_exits);
+
 int hreg_store_msr(CPUPPCState *env, target_ulong value, int alter_hv)
+{
+    return do_store_msr(env, value, alter_hv, false);
+}
+
+/*
+ * For mtmsr and rfi from translated code: the translator ends the TB after
+ * them (DISAS_EXIT_UPDATE / DISAS_EXIT), so the next TB is looked up with
+ * the new MMU mode anyway, and the exit request for an IR/DR change (which
+ * takes the BQL and makes the CPU loop take it again) is not needed.
+ * AmigaOS 4 switches IR/DR on every system call.
+ */
+int hreg_store_msr_tb_exits(CPUPPCState *env, target_ulong value, int alter_hv)
+{
+    return do_store_msr(env, value, alter_hv, true);
+}
+
+static int do_store_msr(CPUPPCState *env, target_ulong value, int alter_hv,
+                        bool tb_exits)
 {
     int excp;
 #if !defined(CONFIG_USER_ONLY)
@@ -324,7 +345,7 @@ int hreg_store_msr(CPUPPCState *env, target_ulong value, int alter_hv)
     }
     /* PPE42 uses IR, DR and EP MSR bits for other purposes */
     if (likely(!(env->flags & POWERPC_FLAG_PPE42))) {
-        if ((value ^ env->msr) & (R_MSR_IR_MASK | R_MSR_DR_MASK)) {
+        if (!tb_exits && ((value ^ env->msr) & (R_MSR_IR_MASK | R_MSR_DR_MASK))) {
             cpu_interrupt_exittb(cs);
         }
         if (unlikely((value ^ env->msr) & R_MSR_EP_MASK)) {
