@@ -264,3 +264,12 @@ config IOSB
 config XLNX_VERSAL_TRNG
     bool
 
+
+config CELERITAS_NET
+    bool
+    default y if PCI_DEVICES
+    depends on PCI
+
+config CELERITAS_ACCEL
+    bool
+    depends on PCI

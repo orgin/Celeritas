@@ -85,3 +85,10 @@ CONFIG_VIRTIO_RNG=n
 CONFIG_VIRTIO_SCSI=n
 CONFIG_VIRTIO_SERIAL=n
 CONFIG_VIRTIO_SND=n
+
+# Celeritas socket device (hw/misc/celeritas_net.c): guest sockets as host
+# sockets, for the Celeritas bsdsocket.library
+CONFIG_CELERITAS_NET=y
+# Celeritas accelerator (hw/misc/celeritas_accel.c): memory copies done by
+# the host, for the Celeritas celaccel.library
+CONFIG_CELERITAS_ACCEL=y
