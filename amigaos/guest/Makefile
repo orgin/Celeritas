@@ -1,0 +1,53 @@
+# Built inside walkero's os4-gcc15 Docker image (../build_guest.sh).
+# SPDX-License-Identifier: GPL-2.0-or-later
+CC = ppc-amigaos-gcc
+SDK = /opt/ppc-amigaos/ppc-amigaos/SDK/include
+LIBFLAGS = -O2 -Wall -Wno-unused-parameter -fno-builtin -nostdlib -nostartfiles \
+	-I../../include/hw/misc -I$(SDK)/netinclude
+
+all: build/bsdsocket.library build/celaccel.library build/CelProbe build/timeit build/crc32 build/memtest build/ifprobe build/copybench build/memtest4
+
+build/bsdsocket.library: bsdsocket.c vectors.h ../../include/hw/misc/celeritas_net.h
+	@mkdir -p build
+	$(CC) $(LIBFLAGS) -o $@.debug bsdsocket.c -lgcc
+	ppc-amigaos-strip --strip-all -R .comment -o $@ $@.debug
+
+build/CelProbe: celprobe.c
+	@mkdir -p build
+	$(CC) -mcrt=newlib -O2 -Wall -o $@ celprobe.c
+	ppc-amigaos-strip $@
+
+build/timeit: timeit.c
+	@mkdir -p build
+	$(CC) -mcrt=newlib -O2 -Wall -o $@ timeit.c
+	ppc-amigaos-strip $@
+
+build/crc32: crc32.c
+	@mkdir -p build
+	$(CC) -mcrt=newlib -O2 -Wall -o $@ crc32.c
+	ppc-amigaos-strip $@
+
+build/celaccel.library: celaccel.c ../../include/hw/misc/celeritas_accel.h
+	@mkdir -p build
+	$(CC) $(LIBFLAGS) -o $@.debug celaccel.c -lgcc
+	ppc-amigaos-strip --strip-all -R .comment -o $@ $@.debug
+
+build/memtest: memtest.c
+	@mkdir -p build
+	$(CC) -mcrt=newlib -O2 -Wall -fno-builtin -o $@ memtest.c
+	ppc-amigaos-strip $@
+
+build/memtest4: memtest.c
+	@mkdir -p build
+	$(CC) -mcrt=clib4 -O2 -Wall -fno-builtin -o $@ memtest.c
+	ppc-amigaos-strip $@
+
+build/ifprobe: ifprobe.c
+	@mkdir -p build
+	$(CC) -mcrt=newlib -O2 -Wall -o $@ ifprobe.c
+	ppc-amigaos-strip $@
+
+build/copybench: copybench.c eclock.h ../../include/hw/misc/celeritas_accel.h
+	@mkdir -p build
+	$(CC) -mcrt=newlib -O2 -Wall -fno-builtin -I../../include/hw/misc -o $@ copybench.c
+	ppc-amigaos-strip $@

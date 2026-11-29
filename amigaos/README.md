@@ -1,0 +1,41 @@
+# AmigaOS 4 side of Celeritas
+
+Programs and libraries that run inside the AmigaOS 4 guest and use the
+Celeritas devices (`hw/misc/celeritas_net.c`, `hw/misc/celeritas_accel.c`).
+Without those devices they do nothing, so the same system disk boots on
+stock QEMU and on Celeritas.
+
+## Libraries
+
+| File | What |
+| --- | --- |
+| `guest/bsdsocket.c` | `bsdsocket.library` 4.900: the socket API passed through to the host (device `celeritas-net`, PCI 1b36:00ce). Same "main" interface as Roadshow; the vector table (`vectors.h`) is generated from the SDK's `bsdsocket.xml` by `guest/gen_vectors.py`. |
+| `guest/celaccel.c` | `celaccel.library` 1.1: memory copies done by the host (device `celeritas-accel`, PCI 1b36:00cf). It replaces exec's `CopyMem`/`CopyMemQuick` and the `memcpy`, `memmove` and `bcopy` of newlib.library and clib4.library (their shared "main" interfaces) with `SetMethod`. Copies from 320 bytes up go to the host (newlib's `memmove`/`bcopy`: 512); smaller ones stay with the original functions. |
+| `guest/celprobe.c` | `CelProbe`: run from the startup script. Loads `SYS:Celeritas/bsdsocket.library` when the socket device is there (return code 0; 5 means start Roadshow as usual), then `SYS:Celeritas/celaccel.library` when the accelerator is there. |
+
+## Tests and measurements
+
+| File | What |
+| --- | --- |
+| `guest/memtest.c` | checks CopyMem, CopyMemQuick, memcpy, memmove and bcopy against a byte loop (sizes, alignments, overlaps); built for newlib (`memtest`) and clib4 (`memtest4`) |
+| `guest/copybench.c` | time per copy by size: the guest's own copy functions against the host copy. Run it without celaccel.library loaded. |
+| `guest/ifprobe.c` | shows whether newlib's and clib4's interfaces are shared and where their copy slots point |
+| `guest/timeit.c` | runs a command and prints its time (timer.device E-clock) to the debug output |
+| `guest/crc32.c` | prints a file's size and CRC-32 to the debug output |
+| `guest/celaddr.c`, `guest/sptest.c` | small probes used while profiling |
+| `bench/netbench.c` | network benchmark; one source for AmigaOS 4 and Linux |
+| `bench/netserv.c` | its server, for the host (Linux) |
+
+## Building
+
+`sh build.sh` builds everything in walkero's AmigaOS 4 cross-compiler image
+(`walkero/amigagccondocker:os4-gcc15-3.7.0`). Output goes to
+`guest/build/` and `bench/build/`. The server is built on the host:
+`gcc -O2 -o netserv bench/netserv.c`.
+
+## Installing
+
+Copy `bsdsocket.library` and `celaccel.library` to `SYS:Celeritas/` and
+`CelProbe` to `C:`. In the startup script, run `C:CelProbe` where Roadshow
+would be started, and start Roadshow only when CelProbe returns 5. Start QEMU
+with `-nic none -device celeritas-net -device celeritas-accel`.
