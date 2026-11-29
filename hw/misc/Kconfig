@@ -273,3 +273,7 @@ config CELERITAS_NET
 config CELERITAS_ACCEL
     bool
     depends on PCI
+
+config CELERITAS_FS
+    bool
+    depends on PCI

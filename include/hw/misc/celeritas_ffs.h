@@ -1,0 +1,122 @@
+/*
+ * Celeritas host FFS engine: the AmigaDOS Fast File System (DOS\1, \3, \7
+ * and their OFS-free variants) on a partition of a disk image, done on the
+ * host. Plain C without QEMU types, so it can also be tested on its own
+ * (tools/ffstest.c). Blocks are read and written through a callback.
+ *
+ * Copyright (c) 2026 Celeritas contributors
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#ifndef CELERITAS_FFS_H
+#define CELERITAS_FFS_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+/* AmigaDOS error codes (dos/dos.h) */
+enum {
+    FFS_OK = 0,
+    FFS_ERR_NO_FREE_STORE = 103,
+    FFS_ERR_OBJECT_IN_USE = 202,
+    FFS_ERR_OBJECT_EXISTS = 203,
+    FFS_ERR_DIR_NOT_FOUND = 204,
+    FFS_ERR_OBJECT_NOT_FOUND = 205,
+    FFS_ERR_BAD_STREAM_NAME = 206,
+    FFS_ERR_OBJECT_TOO_LARGE = 207,
+    FFS_ERR_ACTION_NOT_KNOWN = 209,
+    FFS_ERR_INVALID_COMPONENT_NAME = 210,
+    FFS_ERR_INVALID_LOCK = 211,
+    FFS_ERR_OBJECT_WRONG_TYPE = 212,
+    FFS_ERR_DISK_NOT_VALIDATED = 213,
+    FFS_ERR_DISK_WRITE_PROTECTED = 214,
+    FFS_ERR_RENAME_ACROSS_DEVICES = 215,
+    FFS_ERR_DIRECTORY_NOT_EMPTY = 216,
+    FFS_ERR_SEEK_ERROR = 219,
+    FFS_ERR_DISK_FULL = 221,
+    FFS_ERR_DELETE_PROTECTED = 222,
+    FFS_ERR_WRITE_PROTECTED = 223,
+    FFS_ERR_READ_PROTECTED = 224,
+    FFS_ERR_NOT_A_DOS_DISK = 225,
+    FFS_ERR_NO_MORE_ENTRIES = 232,
+    FFS_ERR_IS_SOFT_LINK = 233,
+    FFS_ERR_OBJECT_LINKED = 234,
+    FFS_ERR_NOT_IMPLEMENTED = 236,
+};
+
+/* entry types (fib_DirEntryType / secondary type) */
+enum {
+    FFS_ST_ROOT = 1,
+    FFS_ST_USERDIR = 2,
+    FFS_ST_SOFTLINK = 3,
+    FFS_ST_LINKDIR = 4,
+    FFS_ST_FILE = -3,
+    FFS_ST_LINKFILE = -4,
+};
+
+/* protection bits that deny (set = not allowed) */
+#define FFS_PROT_DELETE  (1u << 0)
+#define FFS_PROT_EXECUTE (1u << 1)
+#define FFS_PROT_WRITE   (1u << 2)
+#define FFS_PROT_READ    (1u << 3)
+
+typedef struct FFSDate {
+    uint32_t days, mins, ticks;
+} FFSDate;
+
+/* everything an Examine reports about an entry */
+typedef struct FFSInfo {
+    uint32_t key;           /* header block (for links: the link's own header) */
+    int32_t type;           /* FFS_ST_* (links resolved: see real_key) */
+    uint32_t real_key;      /* the object a hard link points to (else key) */
+    uint32_t protect;
+    uint64_t size;
+    uint32_t blocks;        /* data blocks */
+    FFSDate date;
+    uint32_t parent;
+    char name[112];         /* up to 107 characters (long names) */
+    char comment[256];      /* up to 79 (or 220 with long names) */
+} FFSInfo;
+
+typedef int (*FFSBlockIO)(void *opaque, uint64_t byte_offset, void *buf,
+                          uint32_t len, bool write);
+
+typedef struct FFSVol FFSVol;
+
+/*
+ * Mounts the partition [part_offset, part_offset + num_blocks * block_size)
+ * of the disk. reserved: blocks before the bitmap range (DosEnvec
+ * de_Reserved, normally 2). On error returns NULL and sets *err.
+ */
+FFSVol *ffs_mount(FFSBlockIO io, void *opaque, uint64_t part_offset,
+                  uint32_t num_blocks, uint32_t block_size, uint32_t reserved,
+                  bool read_only, int *err);
+void ffs_unmount(FFSVol *v);
+
+uint32_t ffs_dostype(FFSVol *v);
+uint32_t ffs_root_key(FFSVol *v);
+int ffs_volume_info(FFSVol *v, char *name, uint32_t name_size, FFSDate *created,
+                    uint32_t *blocks_total, uint32_t *blocks_used,
+                    uint32_t *block_size);
+
+/*
+ * Looks up an Amiga path relative to directory dir (0 = root): "a/b",
+ * "/" for the parent, "vol:" or ":" prefixes for the root. On success
+ * *key is the header of the object (a hard link resolves to its target).
+ * A soft link inside the path gives FFS_ERR_IS_SOFT_LINK.
+ */
+int ffs_locate(FFSVol *v, uint32_t dir, const char *path, uint32_t *key);
+int ffs_examine(FFSVol *v, uint32_t key, FFSInfo *info);
+int ffs_parent(FFSVol *v, uint32_t key, uint32_t *parent);
+
+/*
+ * Directory listing: *cursor starts at 0; each call returns the next entry
+ * and advances it; FFS_ERR_NO_MORE_ENTRIES at the end.
+ */
+int ffs_dir_next(FFSVol *v, uint32_t dir, uint64_t *cursor, FFSInfo *info);
+
+/* reads up to len bytes of file key at pos; *done = bytes read */
+int ffs_read(FFSVol *v, uint32_t key, uint64_t pos, void *buf, uint32_t len,
+             uint32_t *done);
+int ffs_read_softlink(FFSVol *v, uint32_t key, char *buf, uint32_t size);
+
+#endif

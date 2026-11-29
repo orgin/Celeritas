@@ -92,3 +92,6 @@ CONFIG_CELERITAS_NET=y
 # Celeritas accelerator (hw/misc/celeritas_accel.c): memory copies done by
 # the host, for the Celeritas celaccel.library
 CONFIG_CELERITAS_ACCEL=y
+# Celeritas file system (hw/misc/celeritas_fs.c): AmigaDOS file systems
+# done by the host on the same disk image, for the Celeritas celfs handler
+CONFIG_CELERITAS_FS=y

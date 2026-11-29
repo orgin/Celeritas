@@ -30,3 +30,4 @@ system_ss.add(when: 'CONFIG_IVSHMEM_FLAT_DEVICE', if_true: files('ivshmem-flat.c
 
 
 # HPPA devices
+system_ss.add(when: 'CONFIG_CELERITAS_FS', if_true: files('celeritas_fs.c', 'celeritas_ffs.c'))
