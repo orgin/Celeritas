@@ -199,6 +199,7 @@ struct DisasContext {
     bool bhrb_enable;
     ppc_spr_t *spr_cb; /* Needed to check rights for mfspr/mtspr */
     int singlestep_enabled;
+    bool sc_fast_model;     /* G3/G4 exception model: sc_fast_ok() */
     uint32_t flags;
     uint64_t insns_flags;
     uint64_t insns_flags2;
@@ -3990,6 +3991,26 @@ static void gen_hrfid(DisasContext *ctx)
 #else
 #define POWERPC_SYSCALL POWERPC_EXCP_SYSCALL
 #endif
+#if !defined(CONFIG_USER_ONLY)
+/*
+ * sc without the exception round trip: for the 7xx and 74xx exception
+ * models (G3, G4), sc 0 only (sc 1 is the pegasos2 VOF hypercall), and not
+ * under icount/replay or single-stepping. CELERITAS_FAST_SC=0 turns it off.
+ */
+static bool sc_fast_ok(DisasContext *ctx)
+{
+    static int on = -1;
+
+    if (on < 0) {
+        const char *e = getenv("CELERITAS_FAST_SC");
+        on = !(e && *e == '0');
+    }
+    return on && ctx->sc_fast_model &&
+           !(tb_cflags(ctx->base.tb) & CF_USE_ICOUNT) &&
+           !ctx->singlestep_enabled;
+}
+#endif
+
 static void gen_sc(DisasContext *ctx)
 {
     uint32_t lev;
@@ -4000,6 +4021,15 @@ static void gen_sc(DisasContext *ctx)
      * for Ultravisor which TCG does not support, so just ignore the top 6.
      */
     lev = (ctx->opcode >> 5) & 0x1;
+#if !defined(CONFIG_USER_ONLY)
+    if (lev == 0 && sc_fast_ok(ctx)) {
+        /* deliver it here and go on at the vector (helper_sc_fast) */
+        gen_update_nip(ctx, ctx->cia);
+        gen_helper_sc_fast(tcg_env, tcg_constant_i32(lev));
+        ctx->base.is_jmp = DISAS_CHAIN;
+        return;
+    }
+#endif
     gen_exception_err(ctx, POWERPC_SYSCALL, lev);
 }
 
@@ -6530,6 +6560,8 @@ static void ppc_tr_init_disas_context(DisasContextBase *dcbase, CPUState *cs)
     ctx->dr = (hflags >> HFLAGS_DR) & 1;
     ctx->hv = (hflags >> HFLAGS_HV) & 1;
     ctx->insns_flags = env->insns_flags;
+    ctx->sc_fast_model = env->excp_model == POWERPC_EXCP_7xx ||
+                         env->excp_model == POWERPC_EXCP_74xx;
     ctx->insns_flags2 = env->insns_flags2;
     ctx->access_type = -1;
     ctx->need_access_type = !mmu_is_64bit(env->mmu_model);
