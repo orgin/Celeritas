@@ -37,6 +37,7 @@ enum {
     FFS_ERR_WRITE_PROTECTED = 223,
     FFS_ERR_READ_PROTECTED = 224,
     FFS_ERR_NOT_A_DOS_DISK = 225,
+    FFS_ERR_NO_DISK = 226,
     FFS_ERR_NO_MORE_ENTRIES = 232,
     FFS_ERR_IS_SOFT_LINK = 233,
     FFS_ERR_OBJECT_LINKED = 234,
@@ -100,7 +101,8 @@ int ffs_volume_info(FFSVol *v, char *name, uint32_t name_size, FFSDate *created,
 
 /*
  * Looks up an Amiga path relative to directory dir (0 = root): "a/b",
- * "/" for the parent, "vol:" or ":" prefixes for the root. On success
+ * "/" for the parent. A "name:" prefix (device, volume or assign, which
+ * DOS has already turned into 'dir') is skipped. On success
  * *key is the header of the object (a hard link resolves to its target).
  * A soft link inside the path gives FFS_ERR_IS_SOFT_LINK.
  */

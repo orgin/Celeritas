@@ -5,7 +5,7 @@ SDK = /opt/ppc-amigaos/ppc-amigaos/SDK/include
 LIBFLAGS = -O2 -Wall -Wno-unused-parameter -fno-builtin -nostdlib -nostartfiles \
 	-I../../include/hw/misc -I$(SDK)/netinclude
 
-all: build/bsdsocket.library build/celaccel.library build/CelProbe build/timeit build/crc32 build/memtest build/ifprobe build/copybench build/memtest4 build/celfs-handler build/treecrc
+all: build/bsdsocket.library build/celaccel.library build/CelProbe build/timeit build/crc32 build/memtest build/ifprobe build/copybench build/memtest4 build/celfs-handler build/treecrc build/fsinfo
 
 build/bsdsocket.library: bsdsocket.c vectors.h ../../include/hw/misc/celeritas_net.h
 	@mkdir -p build
@@ -60,4 +60,9 @@ build/celfs-handler: celfs.c ../../include/hw/misc/celeritas_fs.h
 build/treecrc: treecrc.c eclock.h
 	@mkdir -p build
 	$(CC) -mcrt=newlib -O2 -Wall -o $@ treecrc.c
+	ppc-amigaos-strip $@
+
+build/fsinfo: fsinfo.c
+	@mkdir -p build
+	$(CC) -mcrt=newlib -O2 -Wall -o $@ fsinfo.c
 	ppc-amigaos-strip $@

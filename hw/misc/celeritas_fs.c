@@ -34,6 +34,8 @@ struct CFState {
     PCIDevice parent_obj;
     MemoryRegion mmio;
     char *drive;
+    char *devname;      /* the AmigaOS device and unit the drive is */
+    uint32_t unit;
     BlockBackend *blk;
     FFSVol *vol[CF_MAX_VOLUMES];
     uint64_t calls;
@@ -132,6 +134,12 @@ static int cf_call(CFState *s, CPUState *cpu, uint32_t *rq)
                 error_report("celeritas-fs: no drive '%s'", s->drive ? s->drive : "");
                 return FFS_ERR_NOT_A_DOS_DISK;
             }
+        }
+        /* only partitions of our drive: the guest's device name and unit */
+        char dev[64];
+        if (!guest_string(cpu, rq[CF_RQ_NAME], dev, sizeof dev) ||
+            strcasecmp(dev, s->devname ? s->devname : "a1ide.device") || (a[5] >> 8) != s->unit) {
+            return FFS_ERR_NO_DISK;
         }
         for (vi = 0; vi < CF_MAX_VOLUMES && s->vol[vi]; vi++) {
         }
@@ -382,6 +390,8 @@ static void cf_exit(PCIDevice *dev)
 
 static const Property cf_props[] = {
     DEFINE_PROP_STRING("drive", CFState, drive),
+    DEFINE_PROP_STRING("devname", CFState, devname),
+    DEFINE_PROP_UINT32("unit", CFState, unit, 0),
 };
 
 static void cf_class_init(ObjectClass *klass, const void *data)

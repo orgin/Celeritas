@@ -448,10 +448,11 @@ static int resolve_link(FFSVol *v, uint32_t key, uint32_t *out)
 int ffs_locate(FFSVol *v, uint32_t dir, const char *path, uint32_t *key)
 {
     int e;
+    /* anything up to a colon (device, volume or assign name) was already
+       resolved by DOS into the reference 'dir' (0 = root): skip it */
     uint32_t cur = dir ? dir : v->root;
     const char *p = strchr(path, ':');
     if (p) {
-        cur = v->root;
         path = p + 1;
     }
     while (*path) {
@@ -1763,9 +1764,9 @@ int ffs_relabel(FFSVol *v, const char *name, const FFSDate *now)
 
 int ffs_split_path(FFSVol *v, uint32_t dir, const char *path, uint32_t *parent, const char **leaf)
 {
-    const char *colon = strrchr(path, ':');
+    const char *colon = strchr(path, ':');
     if (colon) {
-        dir = v->root;
+        /* resolved by DOS into 'dir' already (see ffs_locate) */
         path = colon + 1;
     }
     if (!dir) {

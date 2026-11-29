@@ -35,7 +35,10 @@
 /* operations (CFReq.op) */
 #define CF_OP_MOUNT    1  /* a0/a1 partition byte offset hi/lo, a2 blocks,
                              a3 block size, a4 reserved blocks, a5 flags
-                             (CF_MOUNT_*) -> r0 volume, r1 dostype, r2 root */
+                             (CF_MOUNT_*) | unit << 8, name = exec device
+                             name -> r0 volume, r1 dostype, r2 root;
+                             ERROR_NO_DISK (226) for a partition that is not
+                             on the device's drive (properties devname, unit) */
 #define CF_OP_UNMOUNT  2
 #define CF_OP_VOLINFO  3  /* buf: struct CFInfo (name, date = creation,
                              size = blocks total, blocks = used); r0 block

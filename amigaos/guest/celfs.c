@@ -5,9 +5,14 @@
  * of the same disk image the emulated drive uses. Locks, open files and
  * access modes are kept here; the host only deals with block numbers.
  *
- * Mount it like a file system (DOSDriver): Handler = L:celfs-handler,
- * Device/Unit/geometry of the partition, GlobVec = -1. Without the device
- * the handler fails its startup and the partition is left alone.
+ * Two ways to use it:
+ *  - as a Kickstart module (MODULE Kickstart/celfs.kmod in the Kicklayout):
+ *    when the device is there, its resident becomes the DOS\7 file system
+ *    in FileSystem.resource, so the partitions of the device's drive (the
+ *    boot partition too) are served by the host. Partitions elsewhere get
+ *    the FastFileSystem it replaced: the handler passes them on. Without
+ *    the device nothing changes.
+ *  - from disk: a DOSDriver with FileSystem = L:celfs-handler.
  *
  * Copyright (c) 2026 Celeritas contributors
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -18,12 +23,14 @@
 #include <dos/filehandler.h>
 #include <dos/dostags.h>
 #include <expansion/pci.h>
+#include <exec/resident.h>
+#include <resources/filesysres.h>
 #include <interfaces/exec.h>
 #include <interfaces/dos.h>
 #include <interfaces/expansion.h>
 #include "celeritas_fs.h"
 
-#define VSTRING "celfs-handler 0.2 (30.11.2026) Celeritas"
+#define VSTRING "celfs-handler 0.3 (30.11.2026) Celeritas"
 static const char USED verstag[] = "$VER: " VSTRING;
 
 struct ExecIFace *IExec;
@@ -33,6 +40,12 @@ static struct MsgPort *port;
 static struct DosList *volnode;
 static uint32 vol, dostype, rootkey, blocksize, blocks_total, blocks_used;
 static BOOL writable;
+static BPTR ffs_seglist;   /* the FastFileSystem we stand in for (module use) */
+/* the handler's hand-made segment (module use; see libInit) */
+static struct {
+    uint32 size; /* the segment size, at offset -4 */
+    struct PseudoSegList ps;
+} __attribute__((aligned(8))) handler_seg;
 
 /* ---- small helpers (no C library) ---- */
 
@@ -367,7 +380,7 @@ static int32 startup(struct DosPacket *pkt)
 {
     struct FileSysStartupMsg *fssm = BADDR(pkt->dp_Arg2);
     struct DeviceNode *dn = BADDR(pkt->dp_Arg3);
-    IExec->DebugPrintF("[celfs] startup: fssm %p devnode %p\n", fssm, dn);
+
     if (!fssm) {
         return ERROR_REQUIRED_ARG_MISSING;
     }
@@ -389,10 +402,15 @@ static int32 startup(struct DosPacket *pkt)
     rq.w[CF_RQ_A0 + 2] = (uint32)(bytes / blocksize);
     rq.w[CF_RQ_A0 + 3] = blocksize;
     rq.w[CF_RQ_A0 + 4] = de->de_Reserved;
-    rq.w[CF_RQ_A0 + 5] = 0;
+    rq.w[CF_RQ_A0 + 5] = fssm->fssm_Unit << 8;
+    char devname[64];
+    bstr(fssm->fssm_Device, devname, sizeof devname);
+    rq.w[CF_RQ_NAME] = (uint32)devname;
     int32 e = call(&rq, CF_OP_MOUNT);
     if (e) {
-        IExec->DebugPrintF("[celfs] mount failed: %ld\n", e);
+        if (e != ERROR_NO_DISK) {
+            IExec->DebugPrintF("[celfs] mount failed: %ld\n", e);
+        }
         return e;
     }
     vol = rq.w[CF_RQ_R0];
@@ -602,7 +620,7 @@ static int32 read_link(uint32 dir, const char *path, char *buf, int32 size)
         }
     }
     if (colon) {
-        dir = rootkey;
+        /* the part before the colon is resolved by DOS into 'dir' */
         start = (uint32)(colon - path) + 1;
     }
     /* try each prefix until one is a soft link */
@@ -1100,13 +1118,25 @@ static void handle(struct DosPacket *pkt)
         break;
     }
     (void)in;
+    if (r2 == ERROR_ACTION_NOT_KNOWN && pkt->dp_Type != ACTION_EXAMINE_OBJECT &&
+        pkt->dp_Type != ACTION_EXAMINE_NEXT && pkt->dp_Type != ACTION_SEEK && pkt->dp_Type != ACTION_EXAMINE_FH &&
+        pkt->dp_Type != ACTION_EXAMINE_ALL && pkt->dp_Type != ACTION_EXAMINE_ALL_END &&
+        pkt->dp_Type != ACTION_SET_FILE_SIZE && pkt->dp_Type != ACTION_FILESYSTEM_ATTR &&
+        pkt->dp_Type != ACTION_CHANGE_SIGNAL) {
+        IExec->DebugPrintF("[celfs] packet %ld not supported\n", pkt->dp_Type);
+    }
     IDOS->ReplyPkt(pkt, r1, r2);
 }
 
+/*
+ * The entry point is the first code of the module: DOS starts a handler
+ * from a Kickstart module's seglist at the start of its code (as with the
+ * FastFileSystem), not at the ELF entry address.
+ */
+int32 _start(STRPTR args, int32 len, struct ExecBase *sysbase) __attribute__((section(".text.startup")));
 int32 _start(STRPTR args, int32 len, struct ExecBase *sysbase)
 {
     IExec = (struct ExecIFace *)sysbase->MainInterface;
-    IExec->DebugPrintF("[celfs] %s starting\n", VSTRING);
     struct Library *DOSBase = IExec->OpenLibrary("dos.library", 53);
     if (!DOSBase) {
         return RETURN_FAIL;
@@ -1118,6 +1148,12 @@ int32 _start(STRPTR args, int32 len, struct ExecBase *sysbase)
 
     struct DosPacket *pkt = IDOS->WaitPkt(port);
     int32 e = startup(pkt);
+    if (e && ffs_seglist) {
+        /* not ours: the FastFileSystem takes this partition, startup
+           packet and all */
+        IExec->PutMsg(port, pkt->dp_Link);
+        return IDOS->RunCommand(ffs_seglist, 65536, "", 0);
+    }
     if (e) {
         IDOS->ReplyPkt(pkt, DOSFALSE, e);
         return RETURN_FAIL;
@@ -1128,3 +1164,95 @@ int32 _start(STRPTR args, int32 len, struct ExecBase *sysbase)
     }
     return RETURN_OK;
 }
+
+/* ---- Kickstart module: the DOS\7 file system when the device is there ---- */
+
+static uint32 APICALL lm_Obtain(struct LibraryManagerInterface *Self) { return ++Self->Data.RefCount; }
+static uint32 APICALL lm_Release(struct LibraryManagerInterface *Self) { return --Self->Data.RefCount; }
+
+static struct Library *APICALL lm_Open(struct LibraryManagerInterface *Self, uint32 version)
+{
+    struct Library *lib = Self->Data.LibBase;
+    lib->lib_OpenCnt++;
+    return lib;
+}
+
+static BPTR APICALL lm_Close(struct LibraryManagerInterface *Self)
+{
+    Self->Data.LibBase->lib_OpenCnt--;
+    return 0;
+}
+
+/* never unloaded: the file system runs from this code */
+static BPTR APICALL lm_Expunge(struct LibraryManagerInterface *Self) { return 0; }
+
+static const APTR lib_manager_vectors[] = { (APTR)lm_Obtain, (APTR)lm_Release, NULL, NULL, (APTR)lm_Open,
+                                            (APTR)lm_Close, (APTR)lm_Expunge, NULL, (APTR)-1 };
+static const struct TagItem lib_managerTags[] = { { MIT_Name, (Tag) "__library" },
+                                                  { MIT_VectorTable, (Tag)lib_manager_vectors },
+                                                  { MIT_Version, 1 },
+                                                  { TAG_DONE, 0 } };
+static const CONST_APTR libInterfaces[] = { lib_managerTags, NULL };
+
+/*
+ * The handler's segment: a Kickstart module gets no seglist of its own, so
+ * a hand-made one (dos/dosextens.h, PSIKEY_NFSYS: made by a file system
+ * while DOS is not there yet, kept in the module's data) whose entry is
+ * _start.
+ */
+
+static struct Library *libInit(struct Library *lib, BPTR seglist, struct ExecIFace *iexec)
+{
+    IExec = iexec;
+    lib->lib_Node.ln_Type = NT_LIBRARY;
+    lib->lib_Node.ln_Name = (STRPTR) "celfs.library";
+    lib->lib_Flags = LIBF_SUMUSED | LIBF_CHANGED;
+    lib->lib_Version = 0;
+    lib->lib_Revision = 3;
+    lib->lib_IdString = (STRPTR)VSTRING;
+    if (!find_device()) {
+        return NULL;
+    }
+    struct FileSysResource *fsr = IExec->OpenResource(FSRNAME);
+    if (!fsr) {
+        return NULL;
+    }
+    handler_seg.size = sizeof handler_seg.ps;
+    handler_seg.ps.ps_Next = 0;
+    handler_seg.ps.ps_Jump = PSJUMP_MAGIC;
+    handler_seg.ps.ps_Entry = (APTR)_start;
+    handler_seg.ps.ps_Ikey = PSIKEY_NFSYS;
+    handler_seg.ps.ps_DosPrivate = 0;
+    handler_seg.ps.ps_Reserved1 = 0;
+    handler_seg.ps.ps_Reserved2 = 0;
+    seglist = MKBADDR(&handler_seg.ps);
+    struct FileSysEntry *ffs = NULL;
+    IExec->Forbid();
+    for (struct Node *n = fsr->fsr_FileSysEntries.lh_Head; n->ln_Succ; n = n->ln_Succ) {
+        struct FileSysEntry *fse = (struct FileSysEntry *)n;
+        if (fse->fse_DosType == 0x444f5307 && (fse->fse_PatchFlags & FSEF_SEGLIST) && fse->fse_SegList) {
+            ffs = fse;
+            ffs_seglist = fse->fse_SegList;
+            fse->fse_SegList = seglist;
+            break;
+        }
+    }
+    IExec->Permit();
+    if (!ffs) {
+        IExec->DebugPrintF("[celfs] no DOS\\7 file system in FileSystem.resource: nothing changed\n");
+        return NULL;
+    }
+    IExec->DebugPrintF("[celfs] %s: DOS\\7 partitions of the Celeritas drive are done by the host\n", VSTRING);
+    return lib;
+}
+
+static const struct TagItem libCreateTags[] = { { CLT_DataSize, sizeof(struct Library) },
+                                                { CLT_InitFunc, (Tag)libInit },
+                                                { CLT_Interfaces, (Tag)libInterfaces },
+                                                { TAG_DONE, 0 } };
+
+/* after FileSystem.resource (80), well before the boot partitions are mounted */
+static const struct Resident lib_res __attribute__((used)) = {
+    RTC_MATCHWORD, (struct Resident *)&lib_res, (APTR)(&lib_res + 1),
+    RTF_NATIVE | RTF_AUTOINIT | RTF_COLDSTART, 0, NT_LIBRARY, 70, (STRPTR) "celfs.library",
+    (STRPTR)VSTRING, (APTR)libCreateTags };
