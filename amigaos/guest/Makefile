@@ -1,4 +1,4 @@
-# Built inside walkero's os4-gcc15 Docker image (../build_guest.sh).
+# Built inside walkero's os4-gcc15 Docker image (../build.sh).
 # SPDX-License-Identifier: GPL-2.0-or-later
 CC = ppc-amigaos-gcc
 SDK = /opt/ppc-amigaos/ppc-amigaos/SDK/include
