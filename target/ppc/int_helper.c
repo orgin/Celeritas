@@ -1234,23 +1234,68 @@ void helper_VMODUQ(ppc_avr_t *t, ppc_avr_t *a, ppc_avr_t *b)
     }
 }
 
-void helper_VPERM(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, ppc_avr_t *c)
+/*
+ * vperm: byte i of the result is byte (c[i] & 31) of the 32 bytes a:b.
+ * OpenSSL's AltiVec AES (vpaes), which AmiSSL uses on a G4, is built almost
+ * entirely from vperm, so it must be cheap: a table lookup without branches
+ * on every host, and a byte shuffle on x86 hosts with SSSE3 (checked at run
+ * time, so the binary still runs on any x86-64).
+ */
+static void vperm_generic(ppc_avr_t *r, const ppc_avr_t *a, const ppc_avr_t *b, const ppc_avr_t *c)
 {
+    uint8_t t[32];
     ppc_avr_t result;
     int i;
 
-    for (i = 0; i < ARRAY_SIZE(r->u8); i++) {
-        int s = c->VsrB(i) & 0x1f;
-        int index = s & 0xf;
-
-        if (s & 0x10) {
-            result.VsrB(i) = b->VsrB(index);
-        } else {
-            result.VsrB(i) = a->VsrB(index);
-        }
+    for (i = 0; i < 16; i++) {
+        t[i] = a->VsrB(i);
+        t[16 + i] = b->VsrB(i);
+    }
+    for (i = 0; i < 16; i++) {
+        result.VsrB(i) = t[c->VsrB(i) & 0x1f];
     }
     *r = result;
 }
+
+#if defined(__x86_64__) && !HOST_BIG_ENDIAN
+#include <immintrin.h>
+
+/* little-endian host: VsrB(i) is u8[15 - i] */
+static void __attribute__((target("ssse3")))
+vperm_ssse3(ppc_avr_t *r, const ppc_avr_t *a, const ppc_avr_t *b, const ppc_avr_t *c)
+{
+    __m128i va = _mm_loadu_si128((const __m128i *)a);
+    __m128i vb = _mm_loadu_si128((const __m128i *)b);
+    __m128i vc = _mm_loadu_si128((const __m128i *)c);
+    /* host byte 15 - (c & 15) of a and of b */
+    __m128i idx = _mm_andnot_si128(vc, _mm_set1_epi8(0x0f));
+    __m128i ra = _mm_shuffle_epi8(va, idx);
+    __m128i rb = _mm_shuffle_epi8(vb, idx);
+    /* bit 4 of c chooses b */
+    __m128i sel = _mm_cmpeq_epi8(_mm_and_si128(vc, _mm_set1_epi8(0x10)), _mm_set1_epi8(0x10));
+    _mm_storeu_si128((__m128i *)r, _mm_or_si128(_mm_and_si128(sel, rb), _mm_andnot_si128(sel, ra)));
+}
+
+void helper_VPERM(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, ppc_avr_t *c)
+{
+    static int ssse3 = -1;
+
+    if (unlikely(ssse3 < 0)) {
+        __builtin_cpu_init();
+        ssse3 = __builtin_cpu_supports("ssse3");
+    }
+    if (ssse3) {
+        vperm_ssse3(r, a, b, c);
+    } else {
+        vperm_generic(r, a, b, c);
+    }
+}
+#else
+void helper_VPERM(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, ppc_avr_t *c)
+{
+    vperm_generic(r, a, b, c);
+}
+#endif
 
 void helper_VPERMR(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, ppc_avr_t *c)
 {
