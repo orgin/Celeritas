@@ -16,6 +16,10 @@
 #include "hw/core/cpu.h"
 #include "exec/target_page.h"
 #include "system/memory.h"
+#include "system/tcg.h"
+#include "accel/tcg/probe.h"
+#include "accel/tcg/cpu-mmu-index.h"
+#include "exec/tlb-flags.h"
 #include "hw/misc/celeritas_accel.h"
 
 #define TYPE_CELERITAS_ACCEL "celeritas-accel"
@@ -24,8 +28,73 @@ OBJECT_DECLARE_SIMPLE_TYPE(CAState, CELERITAS_ACCEL)
 struct CAState {
     PCIDevice parent_obj;
     MemoryRegion mmio;
-    uint64_t copies, refused, bytes;
+    uint64_t copies, refused, bytes, slow;
 };
+
+/*
+ * Fast path: the guest addresses go through the CPU's own soft TLB, as the
+ * guest's loads and stores would (filled from the page tables on a miss,
+ * never raising an exception). A write probe also marks the bytes dirty and
+ * drops translated code there. Only plain RAM (no flags left) is used;
+ * anything else goes the slow way below, or is refused.
+ */
+static void *tlb_host(CPUState *cpu, int mmu_idx, uint32_t va, int len, bool is_write)
+{
+    void *host = NULL;
+    CPUTLBEntryFull *full;
+    int flags = probe_access_full_mmu(cpu_env(cpu), va, len, is_write ? MMU_DATA_STORE : MMU_DATA_LOAD,
+                                      mmu_idx, &host, &full);
+    return flags == 0 ? host : NULL;
+}
+
+/* every page of [va, va+len) is RAM in the soft TLB */
+static bool tlb_all_ram(CPUState *cpu, int mmu_idx, uint32_t va, uint32_t len, bool is_write)
+{
+    size_t page = qemu_target_page_size();
+    while (len > 0) {
+        uint32_t l = MIN(len, page - (va & (page - 1)));
+        if (!tlb_host(cpu, mmu_idx, va, l, is_write)) {
+            return false;
+        }
+        va += l;
+        len -= l;
+    }
+    return true;
+}
+
+/* the whole copy through the soft TLB; false (nothing written) when some
+   page is not plain RAM there */
+static bool tlb_copy(CPUState *cpu, uint32_t dest, uint32_t src, uint32_t len)
+{
+    size_t page = qemu_target_page_size();
+    int mmu_idx = cpu_mmu_index(cpu, false);
+    if (!tlb_all_ram(cpu, mmu_idx, src, len, false) || !tlb_all_ram(cpu, mmu_idx, dest, len, true)) {
+        return false;
+    }
+    bool back = dest > src && dest < src + len;
+    uint32_t done = 0;
+    while (done < len) {
+        uint32_t left = len - done, l, s, d;
+        if (!back) {
+            s = src + done;
+            d = dest + done;
+            l = MIN(left, MIN(page - (s & (page - 1)), page - (d & (page - 1))));
+        } else {
+            uint32_t se = src + left, de = dest + left;
+            l = MIN(left, MIN(((se - 1) & (page - 1)) + 1, ((de - 1) & (page - 1)) + 1));
+            s = se - l;
+            d = de - l;
+        }
+        void *ps = tlb_host(cpu, mmu_idx, s, l, false);
+        void *pd = tlb_host(cpu, mmu_idx, d, l, true);
+        if (!ps || !pd) {
+            return false; /* cannot happen after tlb_all_ram() */
+        }
+        memmove(pd, ps, l);
+        done += l;
+    }
+    return true;
+}
 
 /* One page-sized (or smaller) piece of guest virtual memory as host memory;
    NULL when it is not plain RAM. */
@@ -71,7 +140,9 @@ static bool all_ram(CPUState *cpu, uint32_t va, uint32_t len, bool is_write)
     return true;
 }
 
-static bool ca_copy(CPUState *cpu, uint32_t dest, uint32_t src, uint32_t len)
+/* slow path: page tables walked by the debug translation, memory mapped
+   through the address space */
+static bool slow_copy(CPUState *cpu, uint32_t dest, uint32_t src, uint32_t len)
 {
     size_t page = qemu_target_page_size();
     if (len == 0) {
@@ -121,6 +192,32 @@ static bool ca_copy(CPUState *cpu, uint32_t dest, uint32_t src, uint32_t len)
     return true;
 }
 
+/* CELERITAS_ACCEL_TLB=0: always the slow path (for comparisons) */
+static bool use_tlb(void)
+{
+    static int on = -1;
+    if (on < 0) {
+        const char *e = getenv("CELERITAS_ACCEL_TLB");
+        on = tcg_enabled() && !(e && *e == '0');
+    }
+    return on;
+}
+
+static bool ca_copy(CAState *s, CPUState *cpu, uint32_t dest, uint32_t src, uint32_t len)
+{
+    if (len == 0) {
+        return true;
+    }
+    if ((uint64_t)dest + len > 0x100000000ull || (uint64_t)src + len > 0x100000000ull) {
+        return false;
+    }
+    if (use_tlb() && tlb_copy(cpu, dest, src, len)) {
+        return true;
+    }
+    s->slow++;
+    return slow_copy(cpu, dest, src, len);
+}
+
 static uint64_t ca_read(void *opaque, hwaddr addr, unsigned size)
 {
     switch (addr) {
@@ -139,16 +236,37 @@ static void ca_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
     if (addr != CA_REG_COPY || !cpu) {
         return;
     }
-    uint32_t w[CA_CP_WORDS];
-    if (cpu_memory_rw_debug(cpu, val, w, sizeof w, false)) {
-        return;
+    uint32_t w[CA_CP_WORDS], dest, src, len;
+    /* the request block (on the guest's stack): through the soft TLB when
+       it is RAM within one page, else the debug way */
+    uint8_t *blk = NULL;
+    int mmu_idx = cpu_mmu_index(cpu, false);
+    if (use_tlb() && (val & (qemu_target_page_size() - 1)) + sizeof w <= qemu_target_page_size()) {
+        blk = tlb_host(cpu, mmu_idx, val, sizeof w, true);
     }
-    bool ok = ca_copy(cpu, be32_to_cpu(w[CA_CP_DEST]), be32_to_cpu(w[CA_CP_SRC]), be32_to_cpu(w[CA_CP_LEN]));
-    uint32_t st = cpu_to_be32(ok ? CA_DONE : CA_REFUSED);
-    cpu_memory_rw_debug(cpu, val + 4 * CA_CP_STATUS, &st, 4, true);
+    if (blk) {
+        dest = ldl_be_p(blk + 4 * CA_CP_DEST);
+        src = ldl_be_p(blk + 4 * CA_CP_SRC);
+        len = ldl_be_p(blk + 4 * CA_CP_LEN);
+    } else {
+        if (cpu_memory_rw_debug(cpu, val, w, sizeof w, false)) {
+            return;
+        }
+        dest = be32_to_cpu(w[CA_CP_DEST]);
+        src = be32_to_cpu(w[CA_CP_SRC]);
+        len = be32_to_cpu(w[CA_CP_LEN]);
+    }
+    bool ok = ca_copy(s, cpu, dest, src, len);
+    uint32_t st = ok ? CA_DONE : CA_REFUSED;
+    if (blk) {
+        stl_be_p(blk + 4 * CA_CP_STATUS, st);
+    } else {
+        st = cpu_to_be32(st);
+        cpu_memory_rw_debug(cpu, val + 4 * CA_CP_STATUS, &st, 4, true);
+    }
     if (ok) {
         s->copies++;
-        s->bytes += be32_to_cpu(w[CA_CP_LEN]);
+        s->bytes += len;
     } else {
         s->refused++;
     }
