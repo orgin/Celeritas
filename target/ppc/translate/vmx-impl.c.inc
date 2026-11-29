@@ -101,7 +101,39 @@ TRANS(LVEBX, do_ldst_ve_X, 1, gen_helper_LVEBX);
 TRANS(LVEHX, do_ldst_ve_X, 2, gen_helper_LVEHX);
 TRANS(LVEWX, do_ldst_ve_X, 4, gen_helper_LVEWX);
 
-TRANS(STVEBX, do_ldst_ve_X, 1, gen_helper_STVEBX);
+/*
+ * stvebx inline: one byte store through the normal (fast) memory path
+ * instead of a helper call per byte. OpenSSL's AltiVec code stores
+ * unaligned output with it.
+ */
+static bool trans_STVEBX(DisasContext *ctx, arg_STVEBX *a)
+{
+    TCGv EA;
+    TCGv_i32 idx, val;
+    TCGv_ptr p;
+    REQUIRE_INSNS_FLAGS(ctx, ALTIVEC);
+    REQUIRE_VECTOR(ctx);
+    gen_set_access_type(ctx, ACCESS_INT);
+    EA = do_ea_calc(ctx, a->ra, cpu_gpr[a->rb]);
+    /*
+     * The byte of VR[rt] at EA & 15. In the host's array that is byte
+     * EA & 15 on a big-endian host and 15 - (EA & 15) on a little-endian
+     * one; little-endian guest mode mirrors it (as helper_STVEBX does).
+     */
+    idx = tcg_temp_new_i32();
+    tcg_gen_trunc_tl_i32(idx, EA);
+    tcg_gen_andi_i32(idx, idx, 0xf);
+    if (!(HOST_BIG_ENDIAN ^ ctx->le_mode)) {
+        tcg_gen_xori_i32(idx, idx, 0xf);
+    }
+    p = tcg_temp_new_ptr();
+    tcg_gen_ext_i32_ptr(p, idx);
+    tcg_gen_add_ptr(p, p, tcg_env);
+    val = tcg_temp_new_i32();
+    tcg_gen_ld8u_i32(val, p, avr_full_offset(a->rt));
+    tcg_gen_qemu_st_i32(val, EA, ctx->mem_idx, MO_UB);
+    return true;
+}
 TRANS(STVEHX, do_ldst_ve_X, 2, gen_helper_STVEHX);
 TRANS(STVEWX, do_ldst_ve_X, 4, gen_helper_STVEWX);
 

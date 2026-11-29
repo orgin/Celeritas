@@ -827,6 +827,29 @@ void HELPER(gvec_shr8v)(void *d, void *a, void *b, uint32_t desc)
     intptr_t oprsz = simd_oprsz(desc);
     intptr_t i;
 
+    /*
+     * Fast path: every byte shifted by the same count (a splatted count,
+     * as in PPC AltiVec's vsrb in OpenSSL's AES): 8 bytes at a time.
+     */
+    if ((oprsz & 7) == 0) {
+        uint64_t b0 = *(uint8_t *)b & 7;
+        uint64_t same = b0 * 0x0101010101010101ull;
+        bool uniform = true;
+        for (i = 0; i < oprsz; i += 8) {
+            if (((*(uint64_t *)(b + i)) & 0x0707070707070707ull) != same) {
+                uniform = false;
+                break;
+            }
+        }
+        if (uniform) {
+            uint64_t mask = (0xffull >> b0) * 0x0101010101010101ull;
+            for (i = 0; i < oprsz; i += 8) {
+                *(uint64_t *)(d + i) = (*(uint64_t *)(a + i) >> b0) & mask;
+            }
+            clear_high(d, oprsz, desc);
+            return;
+        }
+    }
     for (i = 0; i < oprsz; i += sizeof(uint8_t)) {
         uint8_t sh = *(uint8_t *)(b + i) & 7;
         *(uint8_t *)(d + i) = *(uint8_t *)(a + i) >> sh;

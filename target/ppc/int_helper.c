@@ -1276,6 +1276,17 @@ vperm_ssse3(ppc_avr_t *r, const ppc_avr_t *a, const ppc_avr_t *b, const ppc_avr_
     _mm_storeu_si128((__m128i *)r, _mm_or_si128(_mm_and_si128(sel, rb), _mm_andnot_si128(sel, ra)));
 }
 
+#if defined(__linux__) && defined(__GNUC__)
+/* the version is chosen once, when QEMU is loaded (GNU ifunc) */
+typedef void VpermFn(ppc_avr_t *, ppc_avr_t *, ppc_avr_t *, ppc_avr_t *);
+static VpermFn *vperm_resolve(void)
+{
+    __builtin_cpu_init();
+    return __builtin_cpu_supports("ssse3") ? (VpermFn *)vperm_ssse3 : (VpermFn *)vperm_generic;
+}
+void helper_VPERM(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, ppc_avr_t *c)
+    __attribute__((ifunc("vperm_resolve")));
+#else
 void helper_VPERM(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, ppc_avr_t *c)
 {
     static int ssse3 = -1;
@@ -1290,6 +1301,7 @@ void helper_VPERM(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, ppc_avr_t *c)
         vperm_generic(r, a, b, c);
     }
 }
+#endif
 #else
 void helper_VPERM(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, ppc_avr_t *c)
 {
