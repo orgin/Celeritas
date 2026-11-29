@@ -376,6 +376,31 @@ void check_tlb_flush(CPUPPCState *env, bool global)
 {
     CPUState *cs = env_cpu(env);
 
+    /*
+     * Celeritas: tlbie of the 32-bit hash MMU asks for its congruence class
+     * only. On a machine with one CPU nothing more is needed, also for a
+     * "global" tlbie; with more CPUs, or when a full flush is wanted for
+     * another reason, everything is flushed as before.
+     */
+    if (env->tlb_need_flush & TLB_NEED_CLASS_FLUSH) {
+        static int classes_on = -1; /* CELERITAS_TLB_CLASSES=0: full flushes */
+        if (classes_on < 0) {
+            const char *e = getenv("CELERITAS_TLB_CLASSES");
+            classes_on = !e || atoi(e) != 0;
+        }
+        bool one_cpu = first_cpu == cs && !CPU_NEXT(cs);
+        if (classes_on && one_cpu && !(env->tlb_need_flush & TLB_NEED_LOCAL_FLUSH)) {
+            tlb_flush_page_classes(cs, env->tlb_flush_classes);
+            env->tlb_flush_classes = 0;
+            env->tlb_need_flush &= ~(TLB_NEED_CLASS_FLUSH | TLB_NEED_GLOBAL_FLUSH);
+            return;
+        }
+        /* fall back to the full flush */
+        env->tlb_need_flush &= ~TLB_NEED_CLASS_FLUSH;
+        env->tlb_flush_classes = 0;
+        env->tlb_need_flush |= TLB_NEED_LOCAL_FLUSH;
+    }
+
     /* Handle global flushes first */
     if (global && (env->tlb_need_flush & TLB_NEED_GLOBAL_FLUSH)) {
         env->tlb_need_flush &= ~TLB_NEED_GLOBAL_FLUSH;

@@ -1340,8 +1340,10 @@ struct CPUArchState {
     bool kvm_sw_tlb; /* non-zero if KVM SW TLB API is active */
 #endif /* CONFIG_KVM */
     uint32_t tlb_need_flush; /* Delayed flush needed */
+    uint64_t tlb_flush_classes; /* Celeritas: TLB classes tlbie flushes */
 #define TLB_NEED_LOCAL_FLUSH   0x1
 #define TLB_NEED_GLOBAL_FLUSH  0x2
+#define TLB_NEED_CLASS_FLUSH   0x4 /* Celeritas: only tlb_flush_classes */
 #endif
 
     /* Other registers */

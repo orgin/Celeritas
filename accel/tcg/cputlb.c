@@ -553,6 +553,88 @@ static void tlb_flush_page_by_mmuidx_async_0(CPUState *cpu,
     tb_jmp_cache_clear_page(cpu, addr);
 }
 
+/*
+ * Celeritas (2026-11-29): flush whole TLB congruence classes, like the
+ * tlbie of 32-bit PowerPC CPUs with a 64-set TLB (G3, G4): every page whose
+ * page number has its low 6 bits in @classes (bit n = class n) is flushed
+ * from every MMU index of @cpu, the victim TLB and the jump cache. Much
+ * cheaper than tlb_flush(), which an OS doing many tlbie (AmigaOS 4: about
+ * 20,000 a second during file I/O) otherwise pays for every time.
+ * The calling CPU only.
+ */
+#define TLB_CLASS_BITS 6
+void tlb_flush_page_classes(CPUState *cpu, uint64_t classes)
+{
+    int64_t now = get_clock_realtime();
+    const unsigned nclass = 1u << TLB_CLASS_BITS;
+
+    assert_cpu_is_self(cpu);
+    if (!classes) {
+        return;
+    }
+    qemu_spin_lock(&cpu->neg.tlb.c.lock);
+    for (int midx = 0; midx < NB_MMU_MODES; midx++) {
+        CPUTLBDesc *d = &cpu->neg.tlb.d[midx];
+        CPUTLBDescFast *f = cpu_tlb_fast(cpu, midx);
+        size_t n = tlb_n_entries(f);
+
+        if (d->large_page_addr != (vaddr)-1 || n < nclass) {
+            /* large pages span classes; a small table mixes them */
+            tlb_flush_one_mmuidx_locked(cpu, midx, now);
+            continue;
+        }
+        /* the table index is the low bits of the page number */
+        for (unsigned c = 0; c < nclass; c++) {
+            if (!((classes >> c) & 1)) {
+                continue;
+            }
+            for (size_t i = c; i < n; i += nclass) {
+                CPUTLBEntry *e = &f->table[i];
+                if (!tlb_entry_is_empty(e)) {
+                    memset(e, -1, sizeof(*e));
+                    tlb_n_used_entries_dec(cpu, midx);
+                }
+            }
+        }
+        for (int k = 0; k < CPU_VTLB_SIZE; k++) {
+            CPUTLBEntry *e = &d->vtable[k];
+            uint64_t a[3] = { e->addr_read, tlb_addr_write(e), e->addr_code };
+            bool hit = false;
+            for (int j = 0; j < 3; j++) {
+                if (a[j] != (uint64_t)-1 &&
+                    ((classes >> ((a[j] >> TARGET_PAGE_BITS) & (nclass - 1))) & 1)) {
+                    hit = true;
+                }
+            }
+            if (hit) {
+                memset(e, -1, sizeof(*e));
+                tlb_n_used_entries_dec(cpu, midx);
+            }
+        }
+    }
+    qemu_spin_unlock(&cpu->neg.tlb.c.lock);
+
+    /*
+     * jump cache: entries of a flushed class, and of the class before it (a
+     * block can run on into the next page), go stale by a new generation
+     */
+    CPUJumpCache *jc = cpu->tb_jmp_cache;
+    if (jc) {
+        bool wrapped = false;
+        for (unsigned c = 0; c < nclass; c++) {
+            if ((classes >> c) & 1) {
+                wrapped |= ++jc->class_gen[c] == 0;
+                wrapped |= ++jc->class_gen[(c - 1) & (nclass - 1)] == 0;
+            }
+        }
+        if (unlikely(wrapped)) {
+            for (int i = 0; i < TB_JMP_CACHE_SIZE; i++) {
+                qatomic_set(&jc->array[i].tb, NULL);
+            }
+        }
+    }
+}
+
 /**
  * tlb_flush_page_by_mmuidx_async_1:
  * @cpu: cpu on which to flush

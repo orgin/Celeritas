@@ -129,6 +129,8 @@ void tlb_flush_page_all_cpus_synced(CPUState *src, vaddr addr);
  * use one of the other functions for efficiency.
  */
 void tlb_flush(CPUState *cpu);
+/* Celeritas: flush 64-set TLB congruence classes (see cputlb.c) */
+void tlb_flush_page_classes(CPUState *cpu, uint64_t classes);
 
 /**
  * tlb_flush_all_cpus_synced:

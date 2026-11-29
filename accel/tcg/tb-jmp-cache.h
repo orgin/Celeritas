@@ -22,12 +22,22 @@
  * non-NULL value of 'tb'.  Strictly speaking pc is only needed for
  * CF_PCREL, but it's used always for simplicity.
  */
+/*
+ * Celeritas (2026-11-29): an entry is only valid while the generation of its
+ * page's TLB class (page number & 63) is still the one it was stored with;
+ * tlb_flush_page_classes() bumps the generation instead of scanning the
+ * array. See tb_jmp_class().
+ */
+#define TB_JMP_CLASSES 64
+
 typedef struct CPUJumpCache {
     struct rcu_head rcu;
     struct {
         TranslationBlock *tb;
         vaddr pc;
+        uint32_t gen;
     } array[TB_JMP_CACHE_SIZE];
+    uint32_t class_gen[TB_JMP_CLASSES];
 } CPUJumpCache;
 
 #endif /* ACCEL_TCG_TB_JMP_CACHE_H */
