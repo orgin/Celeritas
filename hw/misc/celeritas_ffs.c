@@ -576,7 +576,7 @@ int ffs_locate(FFSVol *v, uint32_t dir, const char *path, uint32_t *key)
             uint32_t k = 0;
             e = dir_find(v, cur, (const uint8_t *)path, len, &k);
             if (e) {
-                return e == FFS_ERR_OBJECT_WRONG_TYPE ? FFS_ERR_OBJECT_NOT_FOUND : e;
+                return e; /* a file on the way: ERROR_OBJECT_WRONG_TYPE, as FFS */
             }
             const uint8_t *b = get_header(v, k, &e);
             if (!b) {

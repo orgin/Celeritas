@@ -165,6 +165,42 @@ int main(int argc, char **argv)
     b = eclock_now();
     report("examinedir-entry", b - a, entries);
 
+    /* the old directory calls (Examine() + ExNext(), still used by many
+       programs), and pattern matching */
+    entries = 0;
+    struct FileInfoBlock *fib = IDOS->AllocDosObjectTags(DOS_FIB, TAG_END);
+    a = eclock_now();
+    for (long i = 0; i < n / 20 + 1 && fib; i++) {
+        BPTR dl = IDOS->Lock(dname, SHARED_LOCK);
+        if (dl && IDOS->OBSOLETEExamine(dl, fib)) {
+            while (IDOS->OBSOLETEExNext(dl, fib)) {
+                entries++;
+            }
+        }
+        IDOS->UnLock(dl);
+    }
+    b = eclock_now();
+    if (fib) {
+        IDOS->FreeDosObject(DOS_FIB, fib);
+    }
+    report("exnext-entry", b - a, entries ? entries : 1);
+    entries = 0;
+    struct AnchorPath *ap = IDOS->AllocDosObjectTags(DOS_ANCHORPATH, ADO_Strlen, 512, TAG_END);
+    char pat[700];
+    snprintf(pat, sizeof pat, "%s/#?", dname);
+    a = eclock_now();
+    for (long i = 0; i < n / 20 + 1 && ap; i++) {
+        for (int32 e = IDOS->MatchFirst(pat, ap); e == 0; e = IDOS->MatchNext(ap)) {
+            entries++;
+        }
+        IDOS->MatchEnd(ap);
+    }
+    b = eclock_now();
+    if (ap) {
+        IDOS->FreeDosObject(DOS_ANCHORPATH, ap);
+    }
+    report("matchnext-entry", b - a, entries ? entries : 1);
+
     a = eclock_now();
     for (long i = 0; i < n / 4; i++) {
         char p[700];

@@ -166,12 +166,27 @@ static int32 h_parent(struct Vol *v, uint32 key, uint32 *parent)
     return e;
 }
 
+/* as h_locate, for Lock, Open and Examine: a soft link at the end gives
+   ERROR_IS_SOFT_LINK, so that dos.library follows it (as with FFS) */
+static int32 h_locate_obj(struct Vol *v, uint32 dir, const char *name, uint32 *key)
+{
+    int32 e = h_locate(v, dir, name, key);
+    if (!e) {
+        struct Info in;
+        if (h_examine(v, *key, &in) == 0 && (int32)in.w[CF_IN_TYPE] == ST_SOFTLINK) {
+            e = ERROR_IS_SOFT_LINK;
+        }
+    }
+    return e;
+}
+
 /* ---- locks and open files ---- */
 
 struct OpenFile {
     struct MinNode node;
     uint32 key;
     int32 mode; /* SHARED_LOCK / EXCLUSIVE_LOCK */
+    BOOL noread; /* read-protected: Read() fails (Open() does not, as with FFS) */
     int64 pos;
     int64 size;
 };
@@ -197,6 +212,11 @@ static BOOL key_in_use(struct Vol *v, uint32 key, BOOL exclusive_only, BPTR skip
 
 static struct Lock *new_lock(struct Vol *v, uint32 key, int32 mode, int32 *err)
 {
+    /* the root is never locked exclusively (as FFS) */
+    if (mode == EXCLUSIVE_LOCK && key == v->rootkey) {
+        *err = ERROR_OBJECT_IN_USE;
+        return NULL;
+    }
     if (mode == EXCLUSIVE_LOCK ? key_in_use(v, key, FALSE, 0) : key_in_use(v, key, TRUE, 0)) {
         *err = ERROR_OBJECT_IN_USE;
         return NULL;
@@ -217,14 +237,10 @@ static struct Lock *new_lock(struct Vol *v, uint32 key, int32 mode, int32 *err)
 }
 
 /* a lock on a directory is always shared (DOS 53+) */
+/* exclusive locks: on files and directories alike, refused while anything
+   else uses the object (as FFS 53 does) */
 static struct Lock *new_lock_obj(struct Vol *v, uint32 key, int32 mode, int32 *err)
 {
-    if (mode == EXCLUSIVE_LOCK) {
-        struct Info in;
-        if (h_examine(v, key, &in) == 0 && (int32)in.w[CF_IN_TYPE] > 0) {
-            mode = SHARED_LOCK;
-        }
-    }
     return new_lock(v, key, mode, err);
 }
 
@@ -460,6 +476,7 @@ static struct OpenFile *open_file(struct Vol *v, uint32 key, int32 mode, int32 *
     }
     f->key = real;
     f->mode = mode;
+    f->noread = (in.w[CF_IN_PROTECT] & PROT_NO_READ) != 0;
     f->pos = 0;
     f->size = (int64)in.w[CF_IN_SIZEHI] << 32 | in.w[CF_IN_SIZELO];
     IExec->AddTail((struct List *)&v->files, (struct Node *)f);
@@ -477,14 +494,11 @@ static struct OpenFile *open_read(struct Vol *v, uint32 dir, const char *name, i
 {
     uint32 key;
     struct Info in;
-    *err = h_locate(v, dir, name, &key);
+    *err = h_locate_obj(v, dir, name, &key);
     if (*err) {
         return NULL;
     }
-    if (h_examine(v, key, &in) == 0 && (in.w[CF_IN_PROTECT] & PROT_NO_READ) && (int32)in.w[CF_IN_TYPE] < 0) {
-        *err = ERROR_READ_PROTECTED;
-        return NULL;
-    }
+    (void)in;
     return open_file(v, key, SHARED_LOCK, err);
 }
 
@@ -583,6 +597,10 @@ static struct OpenFile *fh_file(struct FileHandle *fh)
 
 static int32 do_read(struct Vol *v, struct OpenFile *f, APTR buf, int32 len, int32 *err)
 {
+    if (f->noread) {
+        *err = ERROR_READ_PROTECTED;
+        return -1;
+    }
     struct Req rq;
     clear(&rq);
     rq.w[CF_RQ_A0] = f->key;
@@ -823,10 +841,6 @@ static int32 lock_mode(struct Vol *v, struct Lock *l, int32 mode)
 {
     int32 newmode = mode == EXCLUSIVE_LOCK ? EXCLUSIVE_LOCK : SHARED_LOCK;
     if (newmode == EXCLUSIVE_LOCK) {
-        struct Info in;
-        if (h_examine(v, (uint32)l->fl_Key, &in) == 0 && (int32)in.w[CF_IN_TYPE] > 0) {
-            return 0; /* directories stay shared */
-        }
         if (key_in_use(v, (uint32)l->fl_Key, FALSE, MKBADDR(l))) {
             return ERROR_OBJECT_IN_USE;
         }
@@ -1066,7 +1080,7 @@ static struct Lock *fs_lock(struct FSVP *vp, int32 *res2, struct Lock *rel, CONS
     V_READY(NULL);
     uint32 key;
     struct Lock *l = NULL;
-    *res2 = h_locate(v, lkey(v, rel), name, &key);
+    *res2 = h_locate_obj(v, lkey(v, rel), name, &key);
     if (!*res2) {
         l = new_lock_obj(v, key, mode, res2);
     }
@@ -1369,7 +1383,7 @@ static struct ExamineData *fs_examineobj(struct FSVP *vp, int32 *res2, struct Lo
     V_READY(NULL);
     uint32 key;
     struct ExamineData *d = NULL;
-    *res2 = h_locate(v, lkey(v, rel), name, &key);
+    *res2 = h_locate_obj(v, lkey(v, rel), name, &key);
     if (!*res2) {
         d = examine_key(v, key, res2, NULL);
     }
@@ -1652,7 +1666,7 @@ static void handle(struct Vol *v, struct DosPacket *pkt)
     case ACTION_LOCATE_OBJECT: {
         uint32 key;
         bstr(pkt->dp_Arg2, name, sizeof name);
-        r2 = h_locate(v, lkey(v, BADDR(pkt->dp_Arg1)), name, &key);
+        r2 = h_locate_obj(v, lkey(v, BADDR(pkt->dp_Arg1)), name, &key);
         if (!r2) {
             r1 = MKBADDR(new_lock_obj(v, key, pkt->dp_Arg3, &r2));
         }
@@ -1682,7 +1696,7 @@ static void handle(struct Vol *v, struct DosPacket *pkt)
         break;
     case ACTION_EXAMINEDATA_OBJ: {
         uint32 key;
-        r2 = h_locate(v, lkey(v, (struct Lock *)pkt->dp_Arg1), (const char *)pkt->dp_Arg2, &key);
+        r2 = h_locate_obj(v, lkey(v, (struct Lock *)pkt->dp_Arg1), (const char *)pkt->dp_Arg2, &key);
         if (!r2) {
             r1 = (int32)examine_key(v, key, &r2, NULL);
         }
@@ -1986,12 +2000,7 @@ static struct Vol *fast_resolve(CONST_STRPTR name, uint32 *dir, const char **res
         IDOS->UnLockDosList(LDF_ALL | LDF_READ);
         *rest = name + colon + 1;
     }
-    if (v) {
-        uint32 rl = slen(*rest);
-        if ((*rest)[0] == '/' || (rl && (*rest)[rl - 1] == '/')) {
-            return NULL; /* "x:/..." and "file/": let dos.library decide */
-        }
-    }
+    /* the host walks the rest as FFS would ("/" parents, "x/" trailing) */
     return v;
 }
 
@@ -2028,9 +2037,6 @@ static BPTR APICALL fast_Lock(struct DOSIFace *Self, CONST_STRPTR name, LONG mod
     int32 e = fast_locate(v, dir, rest, &key, &in);
     struct Lock *l = NULL;
     if (e == 0) {
-        if (mode == EXCLUSIVE_LOCK && (int32)in.w[CF_IN_TYPE] > 0) {
-            mode = SHARED_LOCK; /* directories: always shared */
-        }
         l = new_lock(v, key, mode, &e);
     }
     IExec->ReleaseSemaphore(v->sem);
@@ -2056,8 +2062,6 @@ static BPTR APICALL fast_Open(struct DOSIFace *Self, CONST_STRPTR name, LONG mod
     if (e == 0) {
         if ((int32)in.w[CF_IN_TYPE] >= 0) {
             e = ERROR_OBJECT_WRONG_TYPE;
-        } else if (in.w[CF_IN_PROTECT] & PROT_NO_READ) {
-            e = ERROR_READ_PROTECTED;
         } else {
             l = new_lock(v, key, SHARED_LOCK, &e);
         }
