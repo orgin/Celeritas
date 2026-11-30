@@ -27,6 +27,8 @@ stock QEMU and on Celeritas.
 | `guest/fsinfo.c` | lists FileSystem.resource and the DOS devices: seglist, startup, handler task and whether the port is a vector port (which file system really serves a device) |
 | `guest/nametest.c` | what Lock, Open and ExamineObject give for a list of names (results, IoErr, paths, types): run with and without the fast paths, the outputs must match |
 | `guest/dosbench.c` | time per dos.library call (Lock, Examine, Open, Read, Seek, ExamineDir, create and delete) on one volume; `tests/celeritas-ffs/dosbench-native.c` is its host counterpart |
+| `guest/ifdump.c` | the function addresses of the dos, exec, utility and locale interfaces, with names (`ifnames.h`, generated from the SDK headers), for the profiling plugin's call counts |
+| `guest/primbench.c` | time per call of the exec, utility, dos and locale primitives dos.library uses most (Forbid/Permit, Disable/Enable, tag functions, semaphores, AllocVec, Supervisor) |
 | `guest/celaddr.c`, `guest/sptest.c` | small probes used while profiling |
 | `bench/netbench.c` | network benchmark; one source for AmigaOS 4 and Linux |
 | `bench/netserv.c` | its server, for the host (Linux) |
