@@ -30,6 +30,7 @@ int main(int argc, char **argv)
     }
     const char *k = argv[1];
     long n = argc > 2 ? atol(argv[2]) : 2000;
+    /* allocbench KIND N [PATH] (setprot, createdel, openclose) */
     APTR pool = NULL;
     if (!strcmp(k, "pool")) {
         pool = IExec->AllocSysObjectTags(ASOT_MEMPOOL, ASOPOOL_Puddle, 16384, ASOPOOL_Threshold, 4096, TAG_END);
@@ -115,6 +116,17 @@ int main(int argc, char **argv)
             for (long j = 0; j < cnt && j < 64; j++) {
                 IExec->FreeVec(b[j]);
             }
+        } else if (!strcmp(k, "setprot")) {
+            IDOS->SetProtection(argc > 3 ? argv[3] : "SYS:mt/a", (i & 1) ? 0 : 0x10);
+        } else if (!strcmp(k, "createdel")) {
+            /* create an empty file and delete it */
+            const char *f = argc > 3 ? argv[3] : "SYS:mt/tmpfile";
+            BPTR fh = IDOS->Open(f, MODE_NEWFILE);
+            IDOS->Close(fh);
+            IDOS->Delete(f);
+        } else if (!strcmp(k, "openclose")) {
+            BPTR fh = IDOS->Open(argc > 3 ? argv[3] : "SYS:mt/a", MODE_OLDFILE);
+            IDOS->Close(fh);
         } else if (!strcmp(k, "matchfirst-ram")) {
             IDOS->MatchFirst("RAM:#?", ap);
             IDOS->MatchEnd(ap);

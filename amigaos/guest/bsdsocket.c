@@ -14,6 +14,8 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include <exec/exec.h>
+#include <exec/execbase.h>
+#include <dos/dosextens.h>
 #include <exec/interfaces.h>
 #include <exec/resident.h>
 #include <exec/exectags.h>
@@ -31,8 +33,8 @@
 
 #define LIBNAME "bsdsocket.library"
 #define VERSION 4
-#define REVISION 900
-#define VSTRING "bsdsocket.library 4.900 (29.11.2026) Celeritas"
+#define REVISION 901
+#define VSTRING "bsdsocket.library 4.901 (30.11.2026) Celeritas"
 
 /* errno values (Roadshow's sys/errno.h) */
 #define E_INTR 4
@@ -51,6 +53,8 @@ static struct Library *ExpansionBase;
 struct Ctx {
     struct MinNode node;
     struct Task *task;
+    uint32 pid;        /* the process's ID (0 for a plain task): a new
+                          task at a dead one's address is another task */
     int32 opens;
     uint32 id;
     int32 sigbit;
@@ -189,14 +193,71 @@ static int32 result(struct Ctx *c)
     return r;
 }
 
+static uint32 task_pid(struct Task *t)
+{
+    return t->tc_Node.ln_Type == NT_PROCESS ? ((struct Process *)t)->pr_ProcessID : 0;
+}
+
+/* is task t (with that process ID) still there? */
+static BOOL task_alive(struct Task *t, uint32 pid)
+{
+    struct ExecBase *sb = (struct ExecBase *)IExec->Data.LibBase;
+    BOOL alive = FALSE;
+    IExec->Disable();
+    if (IExec->FindTask(NULL) == t) {
+        alive = TRUE;
+    }
+    struct List *lists[2] = { &sb->TaskReady, &sb->TaskWait };
+    for (int i = 0; i < 2 && !alive; i++) {
+        for (struct Node *n = lists[i]->lh_Head; n->ln_Succ; n = n->ln_Succ) {
+            if ((struct Task *)n == t) {
+                alive = TRUE;
+                break;
+            }
+        }
+    }
+    if (alive && pid && task_pid(t) != pid) {
+        alive = FALSE; /* the address belongs to another task now */
+    }
+    IExec->Enable();
+    return alive;
+}
+
+static void freectx(struct Ctx *c);
+
+/* contexts of tasks that have gone (subtasks that used the library
+   without opening it, programs that ended without closing it): their
+   host sockets and the device's slot are freed */
+static void reap(void)
+{
+    IExec->Forbid(); /* the list must not change while it is walked */
+    for (;;) {
+        BOOL any = FALSE;
+        for (struct Ctx *c = (struct Ctx *)base->ctxs.mlh_Head; c->node.mln_Succ;
+             c = (struct Ctx *)c->node.mln_Succ) {
+            if (c->task != IExec->FindTask(NULL) && !task_alive(c->task, c->pid)) {
+                freectx(c);
+                any = TRUE;
+                break;
+            }
+        }
+        if (!any) {
+            break;
+        }
+    }
+    IExec->Permit();
+}
+
 static struct Ctx *newctx(struct Task *me)
 {
+    reap();
     struct Ctx *c = IExec->AllocVecTags(sizeof(struct Ctx), AVT_Type, MEMF_SHARED, AVT_ClearWithValue, 0,
                                         TAG_DONE);
     if (c == NULL) {
         return NULL;
     }
     c->task = me;
+    c->pid = task_pid(me);
     c->sigbit = IExec->AllocSignal(-1);
     if (c->sigbit < 0) {
         IExec->FreeVec(c);
@@ -229,7 +290,11 @@ static void freectx(struct Ctx *c)
         base->last = NULL;
     }
     IExec->Enable();
-    IExec->FreeSignal(c->sigbit);
+    /* a signal belongs to its task: freed only by that task (a dead
+       task's signals went with it) */
+    if (c->task == IExec->FindTask(NULL)) {
+        IExec->FreeSignal(c->sigbit);
+    }
     IExec->FreeVec(c);
 }
 
@@ -237,8 +302,9 @@ static struct Ctx *findctx(struct Task *me)
 {
     struct Ctx *c;
     IExec->Disable();
+    uint32 pid = task_pid(me);
     for (c = (struct Ctx *)base->ctxs.mlh_Head; c->node.mln_Succ; c = (struct Ctx *)c->node.mln_Succ) {
-        if (c->task == me) {
+        if (c->task == me && c->pid == pid) {
             break;
         }
     }
@@ -252,7 +318,7 @@ static struct Ctx *getctx(void)
 {
     struct Task *me = IExec->FindTask(NULL);
     struct Ctx *c = base->last;
-    if (c && c->task == me) {
+    if (c && c->task == me && c->pid == task_pid(me)) {
         return c;
     }
     c = findctx(me);
@@ -768,7 +834,7 @@ static int resolve(struct Ctx *c, const char *name, uint32 *addrs, int max, char
         return 1;
     }
     args(c, (uint32)name, (uint32)c->resolve, sizeof c->resolve, 0, 0, 0);
-    call(c, CN_OP_RESOLVE);
+    blockcall(c, CN_OP_RESOLVE); /* the host looks it up without stopping the machine */
     int32 n = (int32)c->rq[CN_RQ_RESULT];
     if (n <= 0) {
         return 0;
@@ -803,7 +869,7 @@ static struct hostent *APICALL _Socket_gethostbyaddr(struct SocketIFace *Self, S
     }
     memcpy(&a, addr, 4);
     args(c, a, (uint32)c->resolve, sizeof c->resolve, 0, 0, 0);
-    call(c, CN_OP_REVERSE);
+    blockcall(c, CN_OP_REVERSE);
     if ((int32)c->rq[CN_RQ_RESULT] < 0) {
         setherr(c, HOST_NOT_FOUND);
         return NULL;
@@ -1024,7 +1090,7 @@ static int32 APICALL _Socket_getnameinfo(struct SocketIFace *Self, struct sockad
         int done = 0;
         if (!(flags & NI_NUMERICHOST)) {
             args(c, in->sin_addr.s_addr, (uint32)c->resolve, sizeof c->resolve, 0, 0, 0);
-            call(c, CN_OP_REVERSE);
+            blockcall(c, CN_OP_REVERSE);
             if ((int32)c->rq[CN_RQ_RESULT] >= 0) {
                 scopy(host, (char *)c->resolve, hostlen);
                 done = 1;
@@ -1183,6 +1249,16 @@ static BPTR APICALL lm_Close(struct LibraryManagerInterface *Self)
         freectx(c);
     }
     lib->lib_OpenCnt--;
+    if (lib->lib_OpenCnt == 0) {
+        /* nobody has it open: every context goes (others' signals stay
+           with their tasks) */
+        struct Ctx *x;
+        while ((x = (struct Ctx *)base->ctxs.mlh_Head)->node.mln_Succ) {
+            freectx(x);
+        }
+    } else {
+        reap();
+    }
     return 0;
 }
 

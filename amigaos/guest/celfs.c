@@ -41,7 +41,7 @@
 #include <stddef.h>
 #include "celeritas_fs.h"
 
-#define VSTRING "celfs-handler 0.10 (30.11.2026) Celeritas"
+#define VSTRING "celfs-handler 0.11 (30.11.2026) Celeritas"
 static const char USED verstag[] = "$VER: " VSTRING;
 
 struct ExecIFace *IExec;
@@ -148,6 +148,19 @@ static int32 h_locate(struct Vol *v, uint32 dir, const char *name, uint32 *key)
     struct Req rq;
     clear(&rq);
     rq.w[CF_RQ_A0] = dir;
+    rq.w[CF_RQ_NAME] = (uint32)name;
+    int32 e = call(v, &rq, CF_OP_LOCATE);
+    *key = rq.w[CF_RQ_R0];
+    return e;
+}
+
+/* the key of the entry itself: a hard link at the end is not followed */
+static int32 h_locate_entry(struct Vol *v, uint32 dir, const char *name, uint32 *key)
+{
+    struct Req rq;
+    clear(&rq);
+    rq.w[CF_RQ_A0] = dir;
+    rq.w[CF_RQ_A0 + 1] = 1;
     rq.w[CF_RQ_NAME] = (uint32)name;
     int32 e = call(v, &rq, CF_OP_LOCATE);
     *key = rq.w[CF_RQ_R0];
@@ -579,6 +592,7 @@ struct NReq {
     uint32 parent;   /* directory key; 0 while the directory does not exist */
     uint32 objkey;   /* the object's key when it is a directory, else 0 */
     BOOL root;       /* the request is on the volume's root */
+    BOOL missed;     /* a change came while WAIT_REPLY held the message back */
     char name[112];  /* the object's name in parent */
     char path[256];  /* the path below the root, for resolving again */
 };
@@ -649,6 +663,7 @@ static void nreq_fire(struct Vol *v, struct NReq *n, int32 action)
     struct NotifyRequest *nr = n->nr;
     if (nr->nr_Flags & NRF_SEND_MESSAGE) {
         if ((nr->nr_Flags & NRF_WAIT_REPLY) && nr->nr_MsgCount) {
+            n->missed = TRUE; /* sent when the outstanding one comes back */
             return;
         }
         struct NotifyMessage *m =
@@ -793,6 +808,11 @@ static void notify_replied(struct Vol *v, struct NotifyMessage *m)
         struct NReq *n = (struct NReq *)nd;
         if (n->nr == m->nm_NReq && n->nr->nr_MsgCount) {
             n->nr->nr_MsgCount--;
+            if (n->missed && !n->nr->nr_MsgCount) {
+                /* the change that came meanwhile: one message for it */
+                n->missed = FALSE;
+                nreq_fire(v, n, NHM_ACTION_CHANGE);
+            }
             break;
         }
     }
@@ -976,30 +996,43 @@ static int32 do_read(struct Vol *v, struct OpenFile *f, APTR buf, int32 len, int
     return (int32)rq.w[CF_RQ_R0];
 }
 
+/* writes go to the host in pieces of at most this much: one host call
+   holds QEMU's global lock, so it must not take long */
+#define WRITE_PIECE (1UL << 20)
+
 static int32 do_write(struct Vol *v, struct OpenFile *f, CONST_APTR buf, int32 len, int32 *err)
 {
     if (!v->writable) {
         *err = ERROR_DISK_WRITE_PROTECTED;
         return -1;
     }
-    struct Req rq;
-    clear(&rq);
-    rq.w[CF_RQ_A0] = f->key;
-    rq.w[CF_RQ_A0 + 1] = (uint32)(f->pos >> 32);
-    rq.w[CF_RQ_A0 + 2] = (uint32)f->pos;
-    rq.w[CF_RQ_BUF] = (uint32)buf;
-    rq.w[CF_RQ_LEN] = len > 0 ? len : 0;
-    stamp(&rq);
-    *err = call(v, &rq, CF_OP_WRITE);
-    int32 n = (int32)rq.w[CF_RQ_R0];
-    if (n > 0) {
-        f->changed = TRUE;
-    }
-    f->pos += n;
-    if (f->pos > f->size) {
-        f->size = f->pos;
-    }
-    return *err && n == 0 ? -1 : n;
+    int32 total = 0;
+    *err = 0;
+    do {
+        uint32 piece = (uint32)(len - total) > WRITE_PIECE ? WRITE_PIECE : (uint32)(len - total);
+        struct Req rq;
+        clear(&rq);
+        rq.w[CF_RQ_A0] = f->key;
+        rq.w[CF_RQ_A0 + 1] = (uint32)(f->pos >> 32);
+        rq.w[CF_RQ_A0 + 2] = (uint32)f->pos;
+        rq.w[CF_RQ_BUF] = (uint32)((const uint8 *)buf + total);
+        rq.w[CF_RQ_LEN] = len > 0 ? piece : 0;
+        stamp(&rq);
+        *err = call(v, &rq, CF_OP_WRITE);
+        int32 n = (int32)rq.w[CF_RQ_R0];
+        if (n > 0) {
+            f->changed = TRUE;
+            f->pos += n;
+            total += n;
+            if (f->pos > f->size) {
+                f->size = f->pos;
+            }
+        }
+        if (*err || n < (int32)piece) {
+            break;
+        }
+    } while (total < len);
+    return *err && total == 0 ? -1 : total;
 }
 
 /* 0 or an error; the position is unchanged on failure */
@@ -1037,13 +1070,24 @@ static int32 do_setsize(struct Vol *v, struct OpenFile *f, int32 mode, int64 ns)
     if (ns < 0) {
         return ERROR_SEEK_ERROR;
     }
-    struct Req rq;
-    clear(&rq);
-    rq.w[CF_RQ_A0] = f->key;
-    rq.w[CF_RQ_A0 + 1] = (uint32)(ns >> 32);
-    rq.w[CF_RQ_A0 + 2] = (uint32)ns;
-    stamp(&rq);
-    int32 e = call(v, &rq, CF_OP_SETSIZE);
+    /* growing (zeros are written): in steps, each a short host call; from
+       the file's real size (another handle may have changed it), so that
+       no step ever shrinks it */
+    int64 step = file_size(v, f->key);
+    if (step < 0 || step > ns) {
+        step = ns; /* unknown, or shrinking: one call */
+    }
+    int32 e = 0;
+    do {
+        step = ns - step > (int64)(16L << 20) ? step + (16L << 20) : ns;
+        struct Req rq;
+        clear(&rq);
+        rq.w[CF_RQ_A0] = f->key;
+        rq.w[CF_RQ_A0 + 1] = (uint32)(step >> 32);
+        rq.w[CF_RQ_A0 + 2] = (uint32)step;
+        stamp(&rq);
+        e = call(v, &rq, CF_OP_SETSIZE);
+    } while (!e && step < ns);
     if (e) {
         return e;
     }
@@ -1072,7 +1116,7 @@ static int32 do_delete(struct Vol *v, uint32 dir, const char *name)
     if (!v->writable) {
         return ERROR_DISK_WRITE_PROTECTED;
     }
-    if ((e = h_locate(v, dir, name, &key)) != 0) {
+    if ((e = h_locate_entry(v, dir, name, &key)) != 0) {
         return e;
     }
     if (key_in_use(v, key, FALSE, 0)) {
@@ -1129,7 +1173,7 @@ static int32 do_attr(struct Vol *v, uint32 dir, const char *name, int what, uint
     if (!v->writable) {
         return ERROR_DISK_WRITE_PROTECTED;
     }
-    if ((e = h_locate(v, dir, name, &key)) != 0) {
+    if ((e = h_locate_entry(v, dir, name, &key)) != 0) {
         return e;
     }
     if (what == ATTR_PROTECT) {
@@ -1331,6 +1375,40 @@ static int32 do_flush(struct Vol *v)
 /* Inhibit(TRUE) counts up: writes go out, the volume goes away; at the
    last Inhibit(FALSE) the host reads the partition again (tools may have
    written it directly meanwhile) */
+/*
+ * After a Format, or when the remounted partition holds another file
+ * system, the keys in old locks and open files would name unrelated
+ * blocks: they are made invalid (the host refuses them), so later calls
+ * on them fail instead of changing something else.
+ */
+#define STALE_KEY 0xffffffffUL
+
+static void stale_all(struct Vol *v)
+{
+    for (BPTR b = v->locklist; b; b = ((struct Lock *)BADDR(b))->fl_Link) {
+        ((struct Lock *)BADDR(b))->fl_Key = STALE_KEY;
+    }
+    for (struct MinNode *n = v->files.mlh_Head; n->mln_Succ; n = n->mln_Succ) {
+        ((struct OpenFile *)n)->key = STALE_KEY;
+    }
+}
+
+/* the volume's identity: its root and creation date (0 when unknown) */
+static void vol_identity(struct Vol *v, uint32 *id)
+{
+    struct Req rq;
+    struct Info in;
+    clear(&rq);
+    rq.w[CF_RQ_BUF] = (uint32)&in;
+    id[0] = id[1] = id[2] = id[3] = 0;
+    if (!v->ndos && call(v, &rq, CF_OP_VOLINFO) == 0) {
+        id[0] = v->rootkey;
+        id[1] = in.w[CF_IN_DAYS];
+        id[2] = in.w[CF_IN_MINS];
+        id[3] = in.w[CF_IN_TICKS];
+    }
+}
+
 static int32 do_inhibit(struct Vol *v, BOOL on)
 {
     if (on) {
@@ -1343,10 +1421,17 @@ static int32 do_inhibit(struct Vol *v, BOOL on)
     if (!v->inhibit || --v->inhibit) {
         return 0;
     }
+    uint32 before[4], after[4];
+    vol_identity(v, before);
     struct Req rq;
     clear(&rq);
     vol_detach(v);
-    return vol_mounted(v, call(v, &rq, CF_OP_REMOUNT), &rq);
+    int32 e = vol_mounted(v, call(v, &rq, CF_OP_REMOUNT), &rq);
+    vol_identity(v, after);
+    if (e || before[0] != after[0] || before[1] != after[1] || before[2] != after[2] || before[3] != after[3]) {
+        stale_all(v);
+    }
+    return e;
 }
 
 static int32 do_format(struct Vol *v, const char *name, uint32 dostype)
@@ -1367,6 +1452,7 @@ static int32 do_format(struct Vol *v, const char *name, uint32 dostype)
     stamp(&rq);
     vol_detach(v);
     int32 e = call(v, &rq, CF_OP_FORMAT);
+    stale_all(v);
     if (v->inhibit) {
         /* the volume appears when the inhibit ends (remount) */
         v->ndos = e == 0 ? FALSE : TRUE;
@@ -1946,6 +2032,14 @@ static BOOL find_device(void)
     return TRUE;
 }
 
+/* the host's slot back (startup failed after the host mounted it) */
+static void unmount_slot(struct Vol *v)
+{
+    struct Req rq;
+    clear(&rq);
+    call(v, &rq, CF_OP_UNMOUNT);
+}
+
 static int32 startup(struct Vol *v, struct DosPacket *pkt)
 {
     struct FileSysStartupMsg *fssm = BADDR(pkt->dp_Arg2);
@@ -1991,6 +2085,7 @@ static int32 startup(struct Vol *v, struct DosPacket *pkt)
 
     v->sem = IExec->AllocSysObjectTags(ASOT_SEMAPHORE, TAG_END);
     if (!v->sem) {
+        unmount_slot(v);
         return ERROR_NO_FREE_STORE;
     }
     /* the vector port: dos.library then calls us directly */
@@ -2004,6 +2099,7 @@ static int32 startup(struct Vol *v, struct DosPacket *pkt)
         v->port = &v->vp->MP;
     }
     if (!v->ndos && (e = vol_attach(v)) != 0) {
+        unmount_slot(v);
         return e;
     }
     dn->dn_Port = v->port;
@@ -3049,7 +3145,10 @@ static int32 ms_first(CONST_STRPTR pat, struct AnchorPath *ap)
     uint32 nc = 0;
     char cbuf[408];
     scopy(cbuf, rest, sizeof cbuf);
-    for (char *q = cbuf; nc < 64;) {
+    for (char *q = cbuf;;) {
+        if (nc == 64) {
+            return 1; /* deeper than we keep: dos.library does it */
+        }
         comp[nc++] = q;
         while (*q && *q != '/') {
             q++;
@@ -3219,6 +3318,15 @@ static int32 APICALL fast_MatchFirst(struct DOSIFace *Self, CONST_STRPTR pat, st
             ms_end(m);
         }
         return orig_MatchFirst(Self, pat, ap);
+    }
+    if (r) {
+        /* nothing found: no state kept (programs often skip MatchEnd
+           after a failed MatchFirst); MatchEnd later goes to dos.library,
+           which has nothing to free either */
+        m = ms_of(ap);
+        if (m) {
+            ms_end(m);
+        }
     }
     IDOS->SetIoErr(r);
     return r;
@@ -3635,9 +3743,51 @@ static const CONST_APTR libInterfaces[] = { lib_managerTags, NULL };
  * _start.
  */
 
+/*
+ * A warm reboot does not load the Kickstart modules again: this module's
+ * data segment keeps the previous boot's values. Everything that points
+ * at the previous boot (caches, hooks, tables, free lists) is cleared
+ * here, before anything else runs.
+ */
+static void reset_statics(void)
+{
+    regs = NULL;
+    ffs_seglist = 0;
+    for (int i = 0; i < EXD_CACHE_MAX; i++) {
+        exd_cache[i] = NULL;
+    }
+    exd_cached = st_exd_hit = st_exd_back = 0;
+    exd_cache_on = exd_stats_on = FALSE;
+    IUtility = NULL;
+    for (int i = 0; i < CF_MAX_VOLUMES; i++) {
+        fast_vols[i] = NULL;
+    }
+    fast_installed = fast_modify = FALSE;
+    for (int i = 0; i < MS_MAX; i++) {
+        ms_tab[i] = NULL;
+    }
+    ml_free = NULL;
+    ml_nfree = 0;
+    orig_Lock = NULL;
+    orig_ExamineObject = NULL;
+    orig_ExamineObjectTags = NULL;
+    orig_Open = NULL;
+    orig_FreeDosObject = NULL;
+    orig_MatchFirst = NULL;
+    orig_MatchNext = NULL;
+    orig_MatchEnd = NULL;
+    orig_Delete = NULL;
+    orig_Rename = NULL;
+    orig_CreateDir = NULL;
+    orig_SetProtection = NULL;
+    orig_SetComment = NULL;
+    orig_SetDate = NULL;
+}
+
 static struct Library *libInit(struct Library *lib, BPTR seglist, struct ExecIFace *iexec)
 {
     IExec = iexec;
+    reset_statics();
     lib->lib_Node.ln_Type = NT_LIBRARY;
     lib->lib_Node.ln_Name = (STRPTR) "celfs.library";
     lib->lib_Flags = LIBF_SUMUSED | LIBF_CHANGED;

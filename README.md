@@ -11,8 +11,11 @@ endorsed by it. QEMU is a trademark of Fabrice Bellard.
 ## Status
 
 The tree is QEMU 11.0.1 with everything removed that the AmigaOS 4 build does
-not use. There are no speed changes yet: today Celeritas builds the same
-`qemu-system-ppc` as an upstream 11.0.1 configured with the device set below.
+not use, plus speed changes for AmigaOS 4: faster PowerPC emulation (TLB
+congruence-class flushes, the kernel's MSR helper without the `sc` round trip,
+idle-loop halting, indirect-jump site caches, AltiVec), and three devices that
+hand work to the host, with their AmigaOS 4 side in `amigaos/` (see
+`amigaos/README.md`).
 
 ## What is included
 
@@ -31,6 +34,24 @@ Devices (besides those built into the machines):
 | Sound | `es1370` |
 | Storage | IDE (VIA, SiI3112), `ide-cd`, `ide-hd`, USB storage |
 | USB | OHCI, EHCI, UHCI, keyboard, mouse, tablet, hub |
+| Celeritas | `celeritas-fs`, `celeritas-net`, `celeritas-accel` (below) |
+
+The Celeritas devices:
+
+- `celeritas-fs,drive=ID[,unit=N,devname=NAME,cache-mb=64,meta-mb=64]`:
+  AmigaDOS file systems (OFS/FFS, DOS\0 to DOS\7) of a drive's partitions
+  done by the host. Writes are queued and committed asynchronously; the
+  root's "bitmap valid" flag is cleared while a volume has unwritten
+  changes, and a volume found invalid at mount is validated (its bitmap
+  rebuilt from the directory tree), as FFS does.
+- `celeritas-net[,host-loopback=on|off]`: the guest's sockets are host
+  sockets (IPv4 TCP, UDP and ICMP echo only). `host-loopback=off` keeps
+  guest programs away from services on the host's 127.0.0.0/8.
+- `celeritas-accel`: memory copies done by the host.
+
+`celeritas-fs` and `celeritas-net` keep host state (caches, the allocation
+bitmap, queued writes; open sockets) that cannot be saved: with either
+device, savevm and migration are refused.
 
 Host side: TCG, OpenGL with virglrenderer, SDL, GTK, VNC, egl-headless,
 user-mode networking (slirp), on Linux hosts.
