@@ -28,7 +28,8 @@ stock QEMU and on Celeritas.
 | `guest/nametest.c` | what Lock, Open and ExamineObject give for a list of names (results, IoErr, paths, types): run with and without the fast paths, the outputs must match |
 | `guest/dosbench.c` | time per dos.library call (Lock, Examine, Open, Read, Seek, ExamineDir, create and delete) on one volume; `tests/celeritas-ffs/dosbench-native.c` is its host counterpart |
 | `guest/ifdump.c` | the function addresses of the dos, exec, utility and locale interfaces, with names (`ifnames.h`, generated from the SDK headers), for the profiling plugin's call counts |
-| `guest/allocbench.c` | time per allocate-and-free of memory, DOS objects, memory pools and directory contexts (new, from a lock, reset), for finding what maps pages |
+| `guest/allocbench.c` | time per allocate-and-free of memory, DOS objects, memory pools and directory contexts (new, from a lock, reset), MatchFirst, DateToStr, VFPrintf/FPuts to NIL:, for finding what maps pages and what calls cost |
+| `guest/walkbench.c` | walks a directory tree through MatchFirst/MatchNext ALL or with ExamineDir per directory; time per entry |
 | `guest/dostrace.c` | runs a command and counts its dos.library calls (directory contexts with their tags, DOS objects by type, locks, matches), split into calls from programs and calls inside dos.library |
 | `guest/primbench.c` | time per call of the exec, utility, dos and locale primitives dos.library uses most (Forbid/Permit, Disable/Enable, tag functions, semaphores, AllocVec, Supervisor) |
 | `guest/celaddr.c`, `guest/sptest.c` | small probes used while profiling |

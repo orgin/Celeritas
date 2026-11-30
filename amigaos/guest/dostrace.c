@@ -175,6 +175,62 @@ static struct ExamineData *APICALL VARARGS68K h_exot(struct DOSIFace *s, ...)
     return r;
 }
 
+/* every other function counted alike: up to six word arguments, a word result */
+#define NGEN 36
+static const char *gname[NGEN] = {"DateToStr","NameFromLock","DupLock","ParentDir","VFPrintf","FPuts","FWrite","Write","FFlush","IoErr","SetIoErr","Info","IsInteractive","CheckSignal","MatchPattern","MatchPatternNoCase","ParsePattern","ParsePatternNoCase","SameLock","SetCurrentDir","GetCurrentDir","AddPart","FilePart","PathPart","Fault","DupLockFromFH","Read","FGetC","FPutC","DevNameFromLock","CopyStringBSTRToC","MatchEnd","Output","Input","SelectOutput","ReadArgs"};
+static uint32 gcnt[NGEN][2];
+static APTR gorig[NGEN];
+static int genter(int n)
+{
+    int in = enter(F_ADO);
+    if (in >= 0) {
+        cnt[F_ADO][in]--; /* enter() counted it as AllocDosObject */
+        gcnt[n][in]++;
+    }
+    return in;
+}
+typedef uint32 (*gfn)(struct DOSIFace *, uint32, uint32, uint32, uint32, uint32, uint32);
+#define GEN(n) static uint32 APICALL g##n(struct DOSIFace *s, uint32 a, uint32 b, uint32 c, uint32 d, uint32 e, uint32 f) \
+{ int in = genter(n); uint32 r = ((gfn)gorig[n])(s, a, b, c, d, e, f); if (in >= 0) LEAVE; return r; }
+GEN(0)
+GEN(1)
+GEN(2)
+GEN(3)
+GEN(4)
+GEN(5)
+GEN(6)
+GEN(7)
+GEN(8)
+GEN(9)
+GEN(10)
+GEN(11)
+GEN(12)
+GEN(13)
+GEN(14)
+GEN(15)
+GEN(16)
+GEN(17)
+GEN(18)
+GEN(19)
+GEN(20)
+GEN(21)
+GEN(22)
+GEN(23)
+GEN(24)
+GEN(25)
+GEN(26)
+GEN(27)
+GEN(28)
+GEN(29)
+GEN(30)
+GEN(31)
+GEN(32)
+GEN(33)
+GEN(34)
+GEN(35)
+static APTR gfun[NGEN] = {(APTR)g0,(APTR)g1,(APTR)g2,(APTR)g3,(APTR)g4,(APTR)g5,(APTR)g6,(APTR)g7,(APTR)g8,(APTR)g9,(APTR)g10,(APTR)g11,(APTR)g12,(APTR)g13,(APTR)g14,(APTR)g15,(APTR)g16,(APTR)g17,(APTR)g18,(APTR)g19,(APTR)g20,(APTR)g21,(APTR)g22,(APTR)g23,(APTR)g24,(APTR)g25,(APTR)g26,(APTR)g27,(APTR)g28,(APTR)g29,(APTR)g30,(APTR)g31,(APTR)g32,(APTR)g33,(APTR)g34,(APTR)g35};
+static uint32 goff[NGEN] = {offsetof(struct DOSIFace, DateToStr),offsetof(struct DOSIFace, NameFromLock),offsetof(struct DOSIFace, DupLock),offsetof(struct DOSIFace, ParentDir),offsetof(struct DOSIFace, VFPrintf),offsetof(struct DOSIFace, FPuts),offsetof(struct DOSIFace, FWrite),offsetof(struct DOSIFace, Write),offsetof(struct DOSIFace, FFlush),offsetof(struct DOSIFace, IoErr),offsetof(struct DOSIFace, SetIoErr),offsetof(struct DOSIFace, Info),offsetof(struct DOSIFace, IsInteractive),offsetof(struct DOSIFace, CheckSignal),offsetof(struct DOSIFace, MatchPattern),offsetof(struct DOSIFace, MatchPatternNoCase),offsetof(struct DOSIFace, ParsePattern),offsetof(struct DOSIFace, ParsePatternNoCase),offsetof(struct DOSIFace, SameLock),offsetof(struct DOSIFace, SetCurrentDir),offsetof(struct DOSIFace, GetCurrentDir),offsetof(struct DOSIFace, AddPart),offsetof(struct DOSIFace, FilePart),offsetof(struct DOSIFace, PathPart),offsetof(struct DOSIFace, Fault),offsetof(struct DOSIFace, DupLockFromFH),offsetof(struct DOSIFace, Read),offsetof(struct DOSIFace, FGetC),offsetof(struct DOSIFace, FPutC),offsetof(struct DOSIFace, DevNameFromLock),offsetof(struct DOSIFace, CopyStringBSTRToC),offsetof(struct DOSIFace, MatchEnd),offsetof(struct DOSIFace, Output),offsetof(struct DOSIFace, Input),offsetof(struct DOSIFace, SelectOutput),offsetof(struct DOSIFace, ReadArgs)};
+
 #define SET(o, field, h) o = IExec->SetMethod(i, offsetof(struct DOSIFace, field), (APTR)h)
 #define PUT(field, o) IExec->SetMethod(i, offsetof(struct DOSIFace, field), (APTR)o)
 
@@ -196,6 +252,9 @@ int main(int argc, char **argv)
     SET(o_lock, Lock, h_lock); SET(o_unlock, UnLock, h_unlock);
     SET(o_open, Open, h_open); SET(o_close, Close, h_close);
     SET(o_mf, MatchFirst, h_mf); SET(o_mn, MatchNext, h_mn);
+    for (int g = 0; g < NGEN; g++) {
+        gorig[g] = IExec->SetMethod(i, goff[g], gfun[g]);
+    }
     IExec->Permit();
     int32 rc = IDOS->SystemTags(argv[1], SYS_Output, nil, SYS_Input, nilin, NP_Name, "dostrace child", TAG_END);
     if (rc == -1) {
@@ -210,6 +269,9 @@ int main(int argc, char **argv)
     PUT(ExamineObject, o_exo); PUT(ExamineObjectTags, o_exot);
     PUT(Lock, o_lock); PUT(UnLock, o_unlock); PUT(Open, o_open); PUT(Close, o_close);
     PUT(MatchFirst, o_mf); PUT(MatchNext, o_mn);
+    for (int g = 0; g < NGEN; g++) {
+        IExec->SetMethod(i, goff[g], gorig[g]);
+    }
     IExec->Permit();
     if (rc == -1) {
         printf("SystemTags failed, IoErr %ld\n", (long)IDOS->IoErr());
@@ -217,6 +279,11 @@ int main(int argc, char **argv)
     printf("rc %ld\ncall: from programs / inside dos.library\n", (long)rc);
     for (int f = 0; f < F_N; f++) {
         printf("%-18s %7lu %7lu\n", fname[f], (unsigned long)cnt[f][0], (unsigned long)cnt[f][1]);
+    }
+    for (int g = 0; g < NGEN; g++) {
+        if (gcnt[g][0] | gcnt[g][1]) {
+            printf("%-18s %7lu %7lu\n", gname[g], (unsigned long)gcnt[g][0], (unsigned long)gcnt[g][1]);
+        }
     }
     for (int t = 0; t < 16; t++) {
         if (ado_type[t][0] | ado_type[t][1] | fdo_type[t][0] | fdo_type[t][1]) {

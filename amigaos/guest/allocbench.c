@@ -37,7 +37,8 @@ int main(int argc, char **argv)
     BPTR lock = 0;
     BPTR lock2 = 0;
     APTR rc = NULL;
-    if (!strcmp(k, "dircontext-lock") || !strncmp(k, "ctxreset", 8)) {
+    if (!strcmp(k, "dircontext-lock") || !strncmp(k, "ctxreset", 8) || !strcmp(k, "info") ||
+        !strcmp(k, "setcd")) {
         lock = IDOS->Lock("SYS:", SHARED_LOCK);
         lock2 = IDOS->Lock("SYS:Prefs", SHARED_LOCK);
         rc = IDOS->ObtainDirContextTags(EX_LockInput, lock, TAG_END);
@@ -53,6 +54,22 @@ int main(int argc, char **argv)
         IDOS->ReleaseDirContext(c);
         return 0;
     }
+    BPTR nilfh = 0;
+    struct AnchorPath *ap = NULL;
+    if (!strcmp(k, "vfprintf-nil") || !strcmp(k, "fputs-nil")) {
+        nilfh = IDOS->Open("NIL:", MODE_NEWFILE);
+    }
+    if (!strncmp(k, "match", 5)) {
+        ap = IDOS->AllocDosObjectTags(DOS_ANCHORPATH, ADO_Strlen, 1024, TAG_END);
+    }
+    struct DateTime dt;
+    char dbuf[3][32];
+    memset(&dt, 0, sizeof dt);
+    IDOS->DateStamp(&dt.dat_Stamp);
+    dt.dat_Format = FORMAT_DOS;
+    dt.dat_StrDay = dbuf[0];
+    dt.dat_StrDate = dbuf[1];
+    dt.dat_StrTime = dbuf[2];
     double a = eclock_now();
     for (long i = 0; i < n; i++) {
         if (!strcmp(k, "vec-private")) {
@@ -77,6 +94,50 @@ int main(int argc, char **argv)
             rc = IDOS->ObtainDirContextTags(EX_ResetContext, rc, EX_LockInput, lock2, TAG_END);
             while (IDOS->ExamineDir(rc)) {
             }
+        } else if (!strcmp(k, "datetostr")) {
+            IDOS->DateToStr(&dt);
+        } else if (!strcmp(k, "vfprintf-nil")) {
+            uint32 args[2] = {(uint32)"name", 1234};
+            IDOS->VFPrintf(nilfh, "%-24s %ld\n", args);
+        } else if (!strcmp(k, "fputs-nil")) {
+            IDOS->FPuts(nilfh, "some file name.info  1234 ----rwed Today 12:00:00\n");
+        } else if (!strcmp(k, "matchfirst")) {
+            /* one MatchFirst and MatchEnd on a small directory (as List per directory) */
+            IDOS->MatchFirst("SYS:Prefs/Presets/#?", ap);
+            IDOS->MatchEnd(ap);
+        } else if (!strncmp(k, "multi-", 6)) {
+            /* multi-SIZE-N: N blocks of SIZE held at once, then freed */
+            APTR b[64];
+            long size = atol(k + 6), cnt = atol(strchr(k + 6, '-') + 1);
+            for (long j = 0; j < cnt && j < 64; j++) {
+                b[j] = IExec->AllocVecTags(size, AVT_Type, MEMF_PRIVATE, TAG_END);
+            }
+            for (long j = 0; j < cnt && j < 64; j++) {
+                IExec->FreeVec(b[j]);
+            }
+        } else if (!strcmp(k, "matchfirst-ram")) {
+            IDOS->MatchFirst("RAM:#?", ap);
+            IDOS->MatchEnd(ap);
+        } else if (!strcmp(k, "matchfirst-nowild")) {
+            IDOS->MatchFirst("SYS:Prefs/Presets", ap);
+            IDOS->MatchEnd(ap);
+        } else if (!strcmp(k, "matchdir")) {
+            /* all entries of one directory with MatchFirst/MatchNext */
+            int32 e = IDOS->MatchFirst("SYS:Prefs/#?", ap);
+            while (!e) {
+                e = IDOS->MatchNext(ap);
+            }
+            IDOS->MatchEnd(ap);
+        } else if (!strcmp(k, "infodata")) {
+            IDOS->FreeDosObject(DOS_INFODATA, IDOS->AllocDosObjectTags(DOS_INFODATA, TAG_END));
+        } else if (!strcmp(k, "info")) {
+            struct InfoData *id = IDOS->AllocDosObjectTags(DOS_INFODATA, TAG_END);
+            IDOS->Info(lock, id);
+            IDOS->FreeDosObject(DOS_INFODATA, id);
+        } else if (!strcmp(k, "setcd")) {
+            IDOS->SetCurrentDir(IDOS->SetCurrentDir(lock));
+        } else if (!strcmp(k, "checksignal")) {
+            IDOS->CheckSignal(SIGBREAKF_CTRL_C);
         } else if (!strcmp(k, "poolcreate")) {
             IExec->FreeSysObject(ASOT_MEMPOOL, IExec->AllocSysObjectTags(ASOT_MEMPOOL, TAG_END));
         } else if (!strcmp(k, "poolcreate-alloc")) {
@@ -113,6 +174,12 @@ int main(int argc, char **argv)
         }
     }
     double b = eclock_now();
+    if (nilfh) {
+        IDOS->Close(nilfh);
+    }
+    if (ap) {
+        IDOS->FreeDosObject(DOS_ANCHORPATH, ap);
+    }
     if (rc) {
         IDOS->ReleaseDirContext(rc);
     }
