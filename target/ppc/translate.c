@@ -31,6 +31,7 @@
 
 #include "exec/translator.h"
 #include "exec/translation-block.h"
+#include "exec/tb-site.h"
 #include "exec/log.h"
 #include "qemu/atomic128.h"
 #include "spr_common.h"
@@ -3669,6 +3670,33 @@ static void gen_lookup_and_goto_ptr(DisasContext *ctx)
     }
 }
 
+/*
+ * Celeritas: an indirect jump (blr, bctr and their conditional forms) that
+ * remembers its last target (exec/tb-site.h): when the new target is the
+ * same address, its block is still valid and its page's TLB class has not
+ * been flushed since, the jump goes straight into that block; otherwise
+ * helper_lookup_tb_site looks it up and remembers it. AmigaOS 4 calls
+ * every library function through an interface table, millions of indirect
+ * jumps a second. The block's flags need no check: within a block they
+ * are the block's own (anything that changes them ends it).
+ */
+static void gen_lookup_site_and_goto_ptr(DisasContext *ctx)
+{
+    TBSite *site = NULL;
+
+    if (!ctx->singlestep_enabled && !(ctx->base.tb->flags & CF_NO_GOTO_PTR) &&
+        !(tb_cflags(ctx->base.tb) & (CF_USE_ICOUNT | CF_PCREL))) {
+        site = tb_site_new();
+    }
+    if (!site) {
+        gen_lookup_and_goto_ptr(ctx);
+        return;
+    }
+    TCGv_i64 pc = tcg_temp_new_i64();
+    tcg_gen_extu_tl_i64(pc, cpu_nip);
+    tcg_gen_lookup_site_and_goto_ptr(site, pc);
+}
+
 /***                                Branch                                 ***/
 static void gen_goto_tb(DisasContext *ctx, unsigned tb_slot_idx,
                         target_ulong dest)
@@ -3696,6 +3724,25 @@ static inline void gen_setlr(DisasContext *ctx, target_ulong nip)
 }
 
 /* b ba bl bla */
+#if !defined(CONFIG_USER_ONLY)
+/*
+ * Celeritas: a branch to itself (the AmigaOS 4 kernel's idle loop is
+ * "b .") can only be left by an interrupt, so the CPU may sleep until one
+ * is pending instead of spinning on the host (helper_idle_branch). Not
+ * under icount/replay or single-stepping. CELERITAS_IDLE=0 turns it off.
+ */
+static bool idle_branch_ok(DisasContext *ctx)
+{
+    static int on = -1;
+
+    if (on < 0) {
+        const char *e = getenv("CELERITAS_IDLE");
+        on = !(e && *e == '0');
+    }
+    return on && !(tb_cflags(ctx->base.tb) & CF_USE_ICOUNT) && !ctx->singlestep_enabled;
+}
+#endif
+
 static void gen_b(DisasContext *ctx)
 {
     target_ulong li, target;
@@ -3714,6 +3761,13 @@ static void gen_b(DisasContext *ctx)
     } else {
         gen_update_branch_history(ctx, ctx->cia, NULL, BHRB_TYPE_OTHER);
     }
+#if !defined(CONFIG_USER_ONLY)
+    if (target == ctx->cia && !LK(ctx->opcode) && idle_branch_ok(ctx)) {
+        /* "b ." waits for an interrupt: the CPU sleeps until one comes */
+        gen_update_nip(ctx, ctx->cia);
+        gen_helper_idle_branch(tcg_env);
+    }
+#endif
     gen_goto_tb(ctx, 0, target);
     ctx->base.is_jmp = DISAS_NORETURN;
 }
@@ -3832,7 +3886,7 @@ static void gen_bcond(DisasContext *ctx, int type)
         } else {
             tcg_gen_andi_tl(cpu_nip, target, ~3);
         }
-        gen_lookup_and_goto_ptr(ctx);
+        gen_lookup_site_and_goto_ptr(ctx);
     }
     if ((bo & 0x14) != 0x14) {
         /* fallthrough case */

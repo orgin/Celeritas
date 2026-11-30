@@ -42,6 +42,7 @@
 #include "exec/helper-proto-common.h"
 #include "tcg-accel-ops.h"
 #include "tb-jmp-cache.h"
+#include "exec/tb-site.h"
 #include "tb-hash.h"
 #include "tb-context.h"
 #include "tb-internal.h"
@@ -404,6 +405,73 @@ const void *HELPER(lookup_tb_ptr)(CPUArchState *env)
         log_cpu_exec(s.pc, cpu, tb);
     }
 
+    return tb->tc.ptr;
+}
+
+/* ---- Celeritas: per-site caches for indirect jumps (exec/tb-site.h) ---- */
+
+#define TB_SITES_MAX (1 << 18)
+
+static TBSite *tb_sites;
+static size_t tb_sites_used;
+static int tb_sites_on = -1;
+
+TBSite *tb_site_new(void)
+{
+    if (tb_sites_on < 0) {
+        const char *e = getenv("CELERITAS_TB_SITES");
+        tb_sites_on = !(e && *e == '0');
+    }
+    if (!tb_sites_on) {
+        return NULL;
+    }
+    if (!tb_sites) {
+        tb_sites = g_new0(TBSite, TB_SITES_MAX);
+    }
+    if (tb_sites_used == TB_SITES_MAX) {
+        return NULL;
+    }
+    return &tb_sites[tb_sites_used++];
+}
+
+void tb_site_reset(void)
+{
+    if (tb_sites) {
+        memset(tb_sites, 0, tb_sites_used * sizeof(TBSite));
+    }
+    tb_sites_used = 0;
+}
+
+/* as lookup_tb_ptr, filling the site with what it finds */
+const void *HELPER(lookup_tb_site)(CPUArchState *env, void *ptr)
+{
+    CPUState *cpu = env_cpu(env);
+    TBSite *site = ptr;
+    TranslationBlock *tb;
+
+    cpu->neg.can_do_io = true;
+
+    TCGTBCPUState s = cpu->cc->tcg_ops->get_tb_cpu_state(cpu);
+    s.cflags = curr_cflags(cpu);
+
+    if (check_for_breakpoints(cpu, s.pc, &s.cflags)) {
+        cpu_loop_exit(cpu);
+    }
+
+    tb = tb_lookup(cpu, s);
+    if (tb == NULL) {
+        return tcg_code_gen_epilogue;
+    }
+    if (!(tb_cflags(tb) & (CF_INVALID | CF_PCREL))) {
+        CPUJumpCache *jc = cpu->tb_jmp_cache;
+        site->pc = s.pc;
+        site->tb = tb;
+        site->genp = &jc->class_gen[(s.pc >> TARGET_PAGE_BITS) & (TB_JMP_CLASSES - 1)];
+        site->gen = *site->genp;
+    }
+    if (qemu_loglevel_mask(CPU_LOG_TB_CPU | CPU_LOG_EXEC)) {
+        log_cpu_exec(s.pc, cpu, tb);
+    }
     return tb->tc.ptr;
 }
 

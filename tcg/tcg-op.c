@@ -27,6 +27,7 @@
 #include "tcg/tcg-temp-internal.h"
 #include "tcg/tcg-op-common.h"
 #include "exec/translation-block.h"
+#include "exec/tb-site.h"
 #include "exec/plugin-gen.h"
 #include "tcg-internal.h"
 #include "tcg-has.h"
@@ -2551,6 +2552,46 @@ void tcg_gen_goto_tb(unsigned idx)
 #endif
     plugin_gen_disable_mem_helpers();
     tcg_gen_op1i(INDEX_op_goto_tb, 0, idx);
+}
+
+/*
+ * Celeritas: as tcg_gen_lookup_and_goto_ptr, for an indirect jump with a
+ * site cache (exec/tb-site.h): pc is the target address, as the CPU state
+ * will have it. A hit (same pc, block still valid, its page's TLB class
+ * generation unchanged) jumps straight into the block.
+ */
+void tcg_gen_lookup_site_and_goto_ptr(void *site, TCGv_i64 pc)
+{
+    if (tcg_ctx->gen_tb->cflags & CF_NO_GOTO_PTR) {
+        tcg_gen_exit_tb(NULL, 0);
+        return;
+    }
+    plugin_gen_disable_mem_helpers();
+
+    TCGv_ptr sp = tcg_constant_ptr(site);
+    TCGLabel *miss = gen_new_label();
+    TCGv_i64 have = tcg_temp_new_i64();
+    TCGv_ptr tbp = tcg_temp_new_ptr();
+    TCGv_ptr gp = tcg_temp_new_ptr();
+    TCGv_i32 a = tcg_temp_new_i32();
+    TCGv_i32 b = tcg_temp_new_i32();
+    TCGv_ptr code = tcg_temp_new_ptr();
+
+    tcg_gen_ld_i64(have, sp, offsetof(TBSite, pc));
+    tcg_gen_brcond_i64(TCG_COND_NE, have, pc, miss);
+    tcg_gen_ld_ptr(tbp, sp, offsetof(TBSite, tb));
+    tcg_gen_ld_i32(a, tbp, offsetof(TranslationBlock, cflags));
+    tcg_gen_andi_i32(a, a, CF_INVALID);
+    tcg_gen_brcondi_i32(TCG_COND_NE, a, 0, miss);
+    tcg_gen_ld_ptr(gp, sp, offsetof(TBSite, genp));
+    tcg_gen_ld_i32(a, gp, 0);
+    tcg_gen_ld_i32(b, sp, offsetof(TBSite, gen));
+    tcg_gen_brcond_i32(TCG_COND_NE, a, b, miss);
+    tcg_gen_ld_ptr(code, tbp, offsetof(TranslationBlock, tc.ptr));
+    tcg_gen_op1i(INDEX_op_goto_ptr, TCG_TYPE_PTR, tcgv_ptr_arg(code));
+    gen_set_label(miss);
+    gen_helper_lookup_tb_site(code, tcg_env, sp);
+    tcg_gen_op1i(INDEX_op_goto_ptr, TCG_TYPE_PTR, tcgv_ptr_arg(code));
 }
 
 void tcg_gen_lookup_and_goto_ptr(void)

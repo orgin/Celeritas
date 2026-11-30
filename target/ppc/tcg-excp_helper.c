@@ -649,6 +649,24 @@ void helper_sc_msr(CPUPPCState *env, target_ulong routine)
     ppc_maybe_interrupt(env);
 }
 
+/*
+ * "b ." with external interrupts enabled: nothing but an interrupt can end
+ * it, so the CPU halts until one is pending (ppc_cpu_has_work); env->nip
+ * is the branch, which runs again when the CPU wakes and the interrupt is
+ * taken first. With interrupts disabled it really is an endless loop and
+ * spins as before.
+ */
+void helper_idle_branch(CPUPPCState *env)
+{
+    CPUState *cs = env_cpu(env);
+
+    if ((env->msr >> MSR_EE) & 1 && !cpu_test_interrupt(cs, CPU_INTERRUPT_HARD)) {
+        cs->halted = 1;
+        cs->exception_index = EXCP_HLT;
+        cpu_loop_exit(cs);
+    }
+}
+
 static void do_rfi(CPUPPCState *env, target_ulong nip, target_ulong msr)
 {
     /* MSR:POW cannot be set by any form of rfi */

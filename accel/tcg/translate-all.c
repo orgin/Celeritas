@@ -637,4 +637,9 @@ void tcg_flush_jmp_cache(CPUState *cpu)
     for (int i = 0; i < TB_JMP_CACHE_SIZE; i++) {
         qatomic_set(&jc->array[i].tb, NULL);
     }
+    /* Celeritas: indirect jump sites (exec/tb-site.h) hold blocks by class
+       generation: a full flush makes them all stale too */
+    for (int i = 0; i < TB_JMP_CLASSES; i++) {
+        jc->class_gen[i]++;
+    }
 }
