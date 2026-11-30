@@ -88,6 +88,9 @@ typedef int (*FFSBlockIO)(void *opaque, uint64_t byte_offset, void *buf,
 
 typedef struct FFSVol FFSVol;
 
+/* makes the disk's written data stable (a write cache flush); 0 or -1 */
+typedef int (*FFSFlush)(void *opaque);
+
 /*
  * Mounts the partition [part_offset, part_offset + num_blocks * block_size)
  * of the disk. reserved: blocks before the bitmap range (DosEnvec
@@ -116,6 +119,7 @@ int ffs_volume_info(FFSVol *v, char *name, uint32_t name_size, FFSDate *created,
  * A soft link inside the path gives FFS_ERR_IS_SOFT_LINK.
  */
 int ffs_locate(FFSVol *v, uint32_t dir, const char *path, uint32_t *key);
+int ffs_locate_entry(FFSVol *v, uint32_t dir, const char *path, uint32_t *key);
 int ffs_examine(FFSVol *v, uint32_t key, FFSInfo *info);
 int ffs_parent(FFSVol *v, uint32_t key, uint32_t *parent);
 
@@ -146,10 +150,25 @@ int ffs_commit(FFSVol *v);
 /* the queued writes handed to aw(), which must call ffs_write_done() for
    each write when it has finished; *busy: an earlier commit is still in
    flight, nothing was started */
-typedef void (*FFSAsyncWrite)(void *opaque, FFSVol *v, uint64_t byte_offset, void *buf, uint32_t len);
+struct iovec;
+/* one run of consecutive blocks at byte_offset, in n pieces (one block
+   each; valid until ffs_write_done() for the last run) */
+typedef void (*FFSAsyncWrite)(void *opaque, FFSVol *v, uint64_t byte_offset, const struct iovec *iov, uint32_t n);
 int ffs_commit_async(FFSVol *v, FFSAsyncWrite aw, bool *busy);
 void ffs_write_done(FFSVol *v, bool ok);
 bool ffs_commit_in_flight(FFSVol *v);
+/* bytes queued for the next commit */
+uint64_t ffs_pending_bytes(FFSVol *v);
+/*
+ * Crash safety as in FFS: the root's "bitmap valid" flag is cleared on the
+ * disk before the first write after a clean state, and set again by
+ * ffs_mark_clean() (everything written and flushed first), which the
+ * device calls when the volume is idle and before unmounting. A volume
+ * found with the flag clear is validated (bitmap rebuilt) at mount.
+ */
+void ffs_set_flush(FFSVol *v, FFSFlush flush);
+int ffs_mark_clean(FFSVol *v);
+bool ffs_is_clean(FFSVol *v);
 /* for tests: compares the directory caches (DOS\4, \5) below dir with
    the directories' contents; prints differences, returns their number */
 int ffs_check_dircache(FFSVol *v, uint32_t dir, int depth);

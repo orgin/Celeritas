@@ -46,7 +46,8 @@
 #define CF_OP_VOLINFO  3  /* buf: struct CFInfo (name, date = creation,
                              size = blocks total, blocks = used); r0 block
                              size, r1 = 1 if writable */
-#define CF_OP_LOCATE   4  /* a0 dir key (0 = root), name -> r0 key */
+#define CF_OP_LOCATE   4  /* a0 dir key (0 = root), name -> r0 key; a1 bit 0: a hard
+                             link at the end is not followed (the entry's own key) */
 #define CF_OP_EXAMINE  5  /* a0 key, buf: CFInfo */
 #define CF_OP_DIRNEXT  6  /* a0 dir, a1/a2 cursor in -> r0/r1 cursor out,
                              buf: CFInfo */
