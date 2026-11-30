@@ -5,7 +5,7 @@ SDK = /opt/ppc-amigaos/ppc-amigaos/SDK/include
 LIBFLAGS = -O2 -Wall -Wno-unused-parameter -fno-builtin -nostdlib -nostartfiles \
 	-I../../include/hw/misc -I$(SDK)/netinclude
 
-all: build/bsdsocket.library build/celaccel.library build/CelProbe build/timeit build/crc32 build/memtest build/ifprobe build/copybench build/memtest4 build/celfs-handler build/treecrc build/fsinfo build/dosbench build/nametest build/ifdump build/primbench
+all: build/bsdsocket.library build/celaccel.library build/CelProbe build/timeit build/crc32 build/memtest build/ifprobe build/copybench build/memtest4 build/celfs-handler build/treecrc build/fsinfo build/dosbench build/nametest build/ifdump build/primbench build/allocbench build/dostrace
 
 build/bsdsocket.library: bsdsocket.c vectors.h ../../include/hw/misc/celeritas_net.h
 	@mkdir -p build
@@ -85,4 +85,14 @@ build/ifdump: ifdump.c ifnames.h
 build/primbench: primbench.c eclock.h
 	@mkdir -p build
 	$(CC) -mcrt=newlib -O2 -Wall -o $@ primbench.c
+	ppc-amigaos-strip $@
+
+build/allocbench: allocbench.c eclock.h
+	@mkdir -p build
+	$(CC) -mcrt=newlib -O2 -Wall -o $@ allocbench.c
+	ppc-amigaos-strip $@
+
+build/dostrace: dostrace.c
+	@mkdir -p build
+	$(CC) -mcrt=newlib -O2 -Wall -o $@ dostrace.c
 	ppc-amigaos-strip $@

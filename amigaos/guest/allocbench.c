@@ -1,0 +1,131 @@
+/*
+ * allocbench: allocate and free one kind of memory or DOS object N times,
+ * timed; run under the profiling plugin's instruction counts to see which
+ * kinds make the kernel map and unmap pages.
+ *
+ *   allocbench KIND [N]
+ *
+ * KIND: vec-private, vec-shared, vec-locked, vec-big, vec-SIZE, dircontext,
+ * dirscan (SYS:Prefs, one level), mem, examinedata,
+ * fib, lock-object, filehandle, anchorpath, sysobj-port, pool, poolcreate,
+ * poolcreate-alloc, dircontext-lock (from a lock, no name), ctxinfo (prints
+ * a directory context's fields once), ctxreset (EX_ResetContext to
+ * another directory), ctxreset-scan (reset, then read SYS:Prefs)
+ * Prints "ALLOCBENCH KIND us=MICROSECONDS-PER-PAIR".
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <proto/exec.h>
+#include <proto/dos.h>
+#include "eclock.h"
+
+int main(int argc, char **argv)
+{
+    if (argc < 2) {
+        printf("usage: allocbench KIND [N]\n");
+        return 20;
+    }
+    const char *k = argv[1];
+    long n = argc > 2 ? atol(argv[2]) : 2000;
+    APTR pool = NULL;
+    if (!strcmp(k, "pool")) {
+        pool = IExec->AllocSysObjectTags(ASOT_MEMPOOL, ASOPOOL_Puddle, 16384, ASOPOOL_Threshold, 4096, TAG_END);
+    }
+    BPTR lock = 0;
+    BPTR lock2 = 0;
+    APTR rc = NULL;
+    if (!strcmp(k, "dircontext-lock") || !strncmp(k, "ctxreset", 8)) {
+        lock = IDOS->Lock("SYS:", SHARED_LOCK);
+        lock2 = IDOS->Lock("SYS:Prefs", SHARED_LOCK);
+        rc = IDOS->ObtainDirContextTags(EX_LockInput, lock, TAG_END);
+    }
+    if (!strcmp(k, "ctxinfo")) {
+        struct PRIVATE_ExamineDirContext *c = IDOS->ObtainDirContextTags(EX_StringNameInput, "SYS:Prefs", TAG_END);
+        printf("ctx %p size %lu pool %p port %p ref %p fspriv %p cd %lx lock %lx name %p fb %p trk %p\n", c,
+               (unsigned long)c->StructSize, c->MemoryPool, c->MessagePort, c->ReferenceLock, c->FSPrivateMemPtr,
+               (unsigned long)c->DOSPrivateCD, (unsigned long)c->DOSPrivateLock, c->DOSPrivateName,
+               c->DOSPrivateFallback, c->DOSPrivateResourceTracker);
+        struct ExamineData *d = IDOS->ExamineDir(c);
+        printf("first exd %p (ctx %+ld)\n", d, d ? (long)((char *)d - (char *)c) : 0L);
+        IDOS->ReleaseDirContext(c);
+        return 0;
+    }
+    double a = eclock_now();
+    for (long i = 0; i < n; i++) {
+        if (!strcmp(k, "vec-private")) {
+            IExec->FreeVec(IExec->AllocVecTags(64, AVT_Type, MEMF_PRIVATE, TAG_END));
+        } else if (!strcmp(k, "vec-shared")) {
+            IExec->FreeVec(IExec->AllocVecTags(64, AVT_Type, MEMF_SHARED, TAG_END));
+        } else if (!strcmp(k, "vec-locked")) {
+            IExec->FreeVec(IExec->AllocVecTags(64, AVT_Type, MEMF_PRIVATE, AVT_Lock, TRUE, TAG_END));
+        } else if (!strcmp(k, "vec-big")) {
+            IExec->FreeVec(IExec->AllocVecTags(16384, AVT_Type, MEMF_PRIVATE, TAG_END));
+        } else if (!strncmp(k, "vec-", 4) && k[4] >= '0' && k[4] <= '9') {
+            /* vec-SIZE: AllocVec of SIZE bytes */
+            IExec->FreeVec(IExec->AllocVecTags(atol(k + 4), AVT_Type, MEMF_PRIVATE, TAG_END));
+        } else if (!strcmp(k, "dircontext")) {
+            IDOS->ReleaseDirContext(IDOS->ObtainDirContextTags(EX_StringNameInput, "SYS:", TAG_END));
+        } else if (!strcmp(k, "dircontext-lock")) {
+            IDOS->ReleaseDirContext(IDOS->ObtainDirContextTags(EX_LockInput, lock, TAG_END));
+        } else if (!strcmp(k, "ctxreset")) {
+            /* reset an existing context to another directory and back */
+            rc = IDOS->ObtainDirContextTags(EX_ResetContext, rc, EX_LockInput, (i & 1) ? lock : lock2, TAG_END);
+        } else if (!strcmp(k, "ctxreset-scan")) {
+            rc = IDOS->ObtainDirContextTags(EX_ResetContext, rc, EX_LockInput, lock2, TAG_END);
+            while (IDOS->ExamineDir(rc)) {
+            }
+        } else if (!strcmp(k, "poolcreate")) {
+            IExec->FreeSysObject(ASOT_MEMPOOL, IExec->AllocSysObjectTags(ASOT_MEMPOOL, TAG_END));
+        } else if (!strcmp(k, "poolcreate-alloc")) {
+            APTR p = IExec->AllocSysObjectTags(ASOT_MEMPOOL, TAG_END);
+            IExec->AllocPooled(p, 64);
+            IExec->FreeSysObject(ASOT_MEMPOOL, p);
+        } else if (!strcmp(k, "dirscan")) {
+            APTR c = IDOS->ObtainDirContextTags(EX_StringNameInput, "SYS:Prefs", TAG_END);
+            while (IDOS->ExamineDir(c)) {
+            }
+            IDOS->ReleaseDirContext(c);
+        } else if (!strcmp(k, "mem")) {
+            IExec->FreeMem(IExec->AllocMem(64, MEMF_ANY), 64);
+        } else if (!strcmp(k, "examinedata")) {
+            IDOS->FreeDosObject(DOS_EXAMINEDATA,
+                                IDOS->AllocDosObjectTags(DOS_EXAMINEDATA, ADO_ExamineData_NameSize, 16,
+                                                         ADO_ExamineData_CommentSize, 1, ADO_ExamineData_LinkSize,
+                                                         1, TAG_END));
+        } else if (!strcmp(k, "fib")) {
+            IDOS->FreeDosObject(DOS_FIB, IDOS->AllocDosObjectTags(DOS_FIB, TAG_END));
+        } else if (!strcmp(k, "lock-object")) {
+            IDOS->FreeDosObject(DOS_LOCK, IDOS->AllocDosObjectTags(DOS_LOCK, TAG_END));
+        } else if (!strcmp(k, "filehandle")) {
+            IDOS->FreeDosObject(DOS_FILEHANDLE, IDOS->AllocDosObjectTags(DOS_FILEHANDLE, TAG_END));
+        } else if (!strcmp(k, "anchorpath")) {
+            IDOS->FreeDosObject(DOS_ANCHORPATH, IDOS->AllocDosObjectTags(DOS_ANCHORPATH, TAG_END));
+        } else if (!strcmp(k, "sysobj-port")) {
+            IExec->FreeSysObject(ASOT_PORT, IExec->AllocSysObject(ASOT_PORT, NULL));
+        } else if (!strcmp(k, "pool")) {
+            IExec->FreePooled(pool, IExec->AllocPooled(pool, 64), 64);
+        } else {
+            printf("unknown kind %s\n", k);
+            return 20;
+        }
+    }
+    double b = eclock_now();
+    if (rc) {
+        IDOS->ReleaseDirContext(rc);
+    }
+    if (lock) {
+        IDOS->UnLock(lock);
+        IDOS->UnLock(lock2);
+    }
+    if (pool) {
+        IExec->FreeSysObject(ASOT_MEMPOOL, pool);
+    }
+    char line[120];
+    snprintf(line, sizeof line, "ALLOCBENCH %s us=%.2f\n", k, (b - a) * 1e6 / n);
+    printf("%s", line);
+    IExec->DebugPrintF("%s", line);
+    return 0;
+}
