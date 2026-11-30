@@ -14,6 +14,9 @@
 #include "qemu/bswap.h"
 #include "qemu/module.h"
 #include "qemu/error-report.h"
+#include "qemu/timer.h"
+#include "system/runstate.h"
+#include "system/system.h"
 #include "qapi/error.h"
 #include "hw/pci/pci_device.h"
 #include "hw/core/cpu.h"
@@ -36,10 +39,51 @@ struct CFState {
     char *drive;
     char *devname;      /* the AmigaOS device and unit the drive is */
     uint32_t unit;
+    uint32_t cache_mb;  /* file data cache per volume */
     BlockBackend *blk;
+    /* mounted partitions; a slot stays in use (vol NULL) for a partition
+       that holds no file system yet, so that it can be formatted */
     FFSVol *vol[CF_MAX_VOLUMES];
+    struct {
+        bool used, read_only;
+        uint64_t off;
+        uint32_t blocks, bsize, reserved;
+    } slot[CF_MAX_VOLUMES];
     uint64_t calls;
+    /* writes are kept briefly (as FFS's own delayed writes) and sent by
+       this timer, on a large backlog, VM stop, reset and exit */
+    QEMUTimer *commit_timer;
+    uint32_t pending_ops;
+    VMChangeStateEntry *vmstate;
+    Notifier exit_notifier;
 };
+
+#define CF_COMMIT_DELAY_MS 50
+#define CF_COMMIT_MAX_OPS  256
+
+/* ---- optional timing (CELERITAS_FS_STATS=1): printed when QEMU exits ---- */
+
+static struct {
+    bool on;
+    uint64_t op_n[32], op_ns[32];
+    uint64_t io_n[2], io_ns[2], io_bytes[2], mem_ns;
+} stats;
+
+static void stats_dump(void)
+{
+    for (int w = 0; w < 2; w++) {
+        fprintf(stderr, "celeritas-fs stats: disk %s: %" PRIu64 " calls, %" PRIu64 " bytes, %.1f ms (%.2f us each)\n",
+                w ? "writes" : "reads", stats.io_n[w], stats.io_bytes[w], stats.io_ns[w] / 1e6,
+                stats.io_n[w] ? stats.io_ns[w] / 1e3 / stats.io_n[w] : 0.0);
+    }
+    fprintf(stderr, "celeritas-fs stats: guest memory %.1f ms\n", stats.mem_ns / 1e6);
+    for (int i = 0; i < 32; i++) {
+        if (stats.op_n[i]) {
+            fprintf(stderr, "celeritas-fs stats: op %2d: %8" PRIu64 " calls, %8.2f us each\n", i, stats.op_n[i],
+                    stats.op_ns[i] / 1e3 / stats.op_n[i]);
+        }
+    }
+}
 
 /* ---- guest memory, through the guest CPU's MMU ---- */
 
@@ -58,6 +102,7 @@ static void *guest_page(CPUState *cpu, uint32_t va, uint32_t len, bool write)
 
 static bool guest_rw(CPUState *cpu, uint32_t va, void *buf, uint32_t len, bool write)
 {
+    int64_t t0 = stats.on ? get_clock() : 0;
     uint32_t page = qemu_target_page_size();
     uint8_t *b = buf;
     while (len > 0) {
@@ -75,6 +120,9 @@ static bool guest_rw(CPUState *cpu, uint32_t va, void *buf, uint32_t len, bool w
         va += n;
         b += n;
         len -= n;
+    }
+    if (stats.on) {
+        stats.mem_ns += get_clock() - t0;
     }
     return true;
 }
@@ -98,7 +146,13 @@ static bool guest_string(CPUState *cpu, uint32_t va, char *out, uint32_t size)
 static int disk_io(void *opaque, uint64_t off, void *buf, uint32_t len, bool write)
 {
     CFState *s = opaque;
+    int64_t t0 = stats.on ? get_clock() : 0;
     int r = write ? blk_pwrite(s->blk, off, len, buf, 0) : blk_pread(s->blk, off, len, buf, 0);
+    if (stats.on) {
+        stats.io_n[write]++;
+        stats.io_bytes[write] += len;
+        stats.io_ns[write] += get_clock() - t0;
+    }
     return r < 0 ? -1 : 0;
 }
 
@@ -118,6 +172,72 @@ static void put_info(CPUState *cpu, uint32_t va, const FFSInfo *fi)
 }
 
 /* ---- calls ---- */
+
+static void cf_commit_all(CFState *s)
+{
+    for (int i = 0; i < CF_MAX_VOLUMES; i++) {
+        if (s->vol[i]) {
+            int e = ffs_commit(s->vol[i]);
+            if (e) {
+                warn_report("celeritas-fs: writing to the disk failed (error %d)", e);
+            }
+        }
+    }
+    s->pending_ops = 0;
+    if (s->commit_timer) {
+        timer_del(s->commit_timer);
+    }
+}
+
+static void cf_commit_timer(void *opaque)
+{
+    cf_commit_all(opaque);
+}
+
+static void cf_vm_state(void *opaque, bool running, RunState state)
+{
+    if (!running) {
+        cf_commit_all(opaque);
+    }
+}
+
+static void cf_at_exit(Notifier *n, void *data)
+{
+    cf_commit_all(container_of(n, CFState, exit_notifier));
+}
+
+static void cf_unmount_all(CFState *s)
+{
+    cf_commit_all(s);
+    for (int i = 0; i < CF_MAX_VOLUMES; i++) {
+        ffs_unmount(s->vol[i]);
+        s->vol[i] = NULL;
+        s->slot[i].used = false;
+    }
+}
+
+/* the guest is reset: its handlers mount again */
+static void cf_reset(DeviceState *d)
+{
+    cf_unmount_all(CELERITAS_FS(d));
+}
+
+/* mounts slot vi (its geometry is set); r[1], r[2]: dostype, root */
+static int cf_mount_slot(CFState *s, uint32_t vi, uint32_t *r)
+{
+    int e;
+    FFSVol *v = ffs_mount(disk_io, s, s->slot[vi].off, s->slot[vi].blocks, s->slot[vi].bsize,
+                          s->slot[vi].reserved, s->slot[vi].read_only, &e);
+    if (!v) {
+        r[1] = r[2] = 0;
+        return e;
+    }
+    ffs_set_data_cache(v, (uint64_t)s->cache_mb << 20);
+    s->vol[vi] = v;
+    r[1] = ffs_dostype(v);
+    r[2] = ffs_root_key(v);
+    return FFS_OK;
+}
 
 static int cf_call(CFState *s, CPUState *cpu, uint32_t *rq)
 {
@@ -141,31 +261,68 @@ static int cf_call(CFState *s, CPUState *cpu, uint32_t *rq)
             strcasecmp(dev, s->devname ? s->devname : "a1ide.device") || (a[5] >> 8) != s->unit) {
             return FFS_ERR_NO_DISK;
         }
-        for (vi = 0; vi < CF_MAX_VOLUMES && s->vol[vi]; vi++) {
+        for (vi = 0; vi < CF_MAX_VOLUMES && s->slot[vi].used; vi++) {
         }
         if (vi == CF_MAX_VOLUMES) {
             return FFS_ERR_NO_FREE_STORE;
         }
-        uint64_t off = ((uint64_t)a[0] << 32) | a[1];
-        FFSVol *v = ffs_mount(disk_io, s, off, a[2], a[3], a[4], (a[5] & CF_MOUNT_READONLY) != 0, &e);
-        if (!v) {
-            return e;
-        }
-        s->vol[vi] = v;
+        s->slot[vi].used = true;
+        s->slot[vi].off = ((uint64_t)a[0] << 32) | a[1];
+        s->slot[vi].blocks = a[2];
+        s->slot[vi].bsize = a[3];
+        s->slot[vi].reserved = a[4];
+        s->slot[vi].read_only = (a[5] & CF_MOUNT_READONLY) != 0;
         r[0] = vi;
-        r[1] = ffs_dostype(v);
-        r[2] = ffs_root_key(v);
-        return FFS_OK;
+        e = cf_mount_slot(s, vi, r);
+        if (e && e != FFS_ERR_NOT_A_DOS_DISK) {
+            s->slot[vi].used = false;
+        }
+        return e;
     }
-    if (vi >= CF_MAX_VOLUMES || !s->vol[vi]) {
+    if (vi >= CF_MAX_VOLUMES || !s->slot[vi].used) {
+        return FFS_ERR_NOT_A_DOS_DISK;
+    }
+    /* operations that also work without a file system */
+    switch (op) {
+    case CF_OP_UNMOUNT:
+        ffs_unmount(s->vol[vi]);
+        s->vol[vi] = NULL;
+        s->slot[vi].used = false;
+        return FFS_OK;
+    case CF_OP_FLUSH:
+        return s->vol[vi] ? ffs_commit(s->vol[vi]) : FFS_OK;
+    case CF_OP_REMOUNT:
+        /* the partition again from the disk (after an inhibit: tools may
+           have written it directly) */
+        ffs_unmount(s->vol[vi]);
+        s->vol[vi] = NULL;
+        r[0] = vi;
+        return cf_mount_slot(s, vi, r);
+    case CF_OP_FORMAT: {
+        if (s->slot[vi].read_only) {
+            return FFS_ERR_DISK_WRITE_PROTECTED;
+        }
+        if (!guest_string(cpu, rq[CF_RQ_NAME], name, sizeof name)) {
+            return FFS_ERR_INVALID_COMPONENT_NAME;
+        }
+        FFSDate fnow = { a[3], a[4], a[5] };
+        ffs_unmount(s->vol[vi]);
+        s->vol[vi] = NULL;
+        e = ffs_format(disk_io, s, s->slot[vi].off, s->slot[vi].blocks, s->slot[vi].bsize, s->slot[vi].reserved,
+                       a[1], name, &fnow);
+        if (!e) {
+            e = blk_flush(s->blk) < 0 ? FFS_ERR_DISK_WRITE_PROTECTED : FFS_OK;
+        }
+        r[0] = vi;
+        int me = cf_mount_slot(s, vi, r);
+        return e ? e : me;
+    }
+    }
+    if (!s->vol[vi]) {
         return FFS_ERR_NOT_A_DOS_DISK;
     }
     FFSVol *v = s->vol[vi];
     switch (op) {
-    case CF_OP_UNMOUNT:
-        ffs_unmount(v);
-        s->vol[vi] = NULL;
-        return FFS_OK;
     case CF_OP_VOLINFO: {
         uint32_t tot, used, bs;
         memset(&fi, 0, sizeof fi);
@@ -355,8 +512,23 @@ static void cf_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
     for (int i = 0; i < CF_RQ_WORDS; i++) {
         rq[i] = be32_to_cpu(rq[i]);
     }
+    int64_t t0 = stats.on ? get_clock() : 0;
+    uint32_t op = rq[CF_RQ_OP];
     rq[CF_RQ_ERROR] = cf_call(s, cpu, rq);
+    /* writing operations: their blocks go to the disk shortly (each
+       block once, however many operations wrote it) */
+    if (op >= CF_OP_CREATE && op <= CF_OP_RELABEL) {
+        if (++s->pending_ops >= CF_COMMIT_MAX_OPS) {
+            cf_commit_all(s);
+        } else if (!timer_pending(s->commit_timer)) {
+            timer_mod(s->commit_timer, qemu_clock_get_ms(QEMU_CLOCK_REALTIME) + CF_COMMIT_DELAY_MS);
+        }
+    }
     s->calls++;
+    if (stats.on && op < 32) {
+        stats.op_n[op]++;
+        stats.op_ns[op] += get_clock() - t0;
+    }
     for (int i = 0; i < CF_RQ_WORDS; i++) {
         rq[i] = cpu_to_be32(rq[i]);
     }
@@ -378,21 +550,32 @@ static void cf_realize(PCIDevice *dev, Error **errp)
     CFState *s = CELERITAS_FS(dev);
     memory_region_init_io(&s->mmio, OBJECT(s), &cf_ops, s, "celeritas-fs", 0x1000);
     pci_register_bar(dev, 0, PCI_BASE_ADDRESS_SPACE_MEMORY, &s->mmio);
+    s->commit_timer = timer_new_ms(QEMU_CLOCK_REALTIME, cf_commit_timer, s);
+    s->vmstate = qemu_add_vm_change_state_handler(cf_vm_state, s);
+    s->exit_notifier.notify = cf_at_exit;
+    qemu_add_exit_notifier(&s->exit_notifier);
+    const char *st = getenv("CELERITAS_FS_STATS");
+    if (st && *st && *st != '0' && !stats.on) {
+        stats.on = true;
+        atexit(stats_dump);
+    }
 }
 
 static void cf_exit(PCIDevice *dev)
 {
     CFState *s = CELERITAS_FS(dev);
-    for (int i = 0; i < CF_MAX_VOLUMES; i++) {
-        ffs_unmount(s->vol[i]);
-        s->vol[i] = NULL;
-    }
+    cf_unmount_all(s);
+    qemu_remove_exit_notifier(&s->exit_notifier);
+    qemu_del_vm_change_state_handler(s->vmstate);
+    timer_free(s->commit_timer);
+    s->commit_timer = NULL;
 }
 
 static const Property cf_props[] = {
     DEFINE_PROP_STRING("drive", CFState, drive),
     DEFINE_PROP_STRING("devname", CFState, devname),
     DEFINE_PROP_UINT32("unit", CFState, unit, 0),
+    DEFINE_PROP_UINT32("cache-mb", CFState, cache_mb, 64),
 };
 
 static void cf_class_init(ObjectClass *klass, const void *data)
@@ -401,6 +584,7 @@ static void cf_class_init(ObjectClass *klass, const void *data)
     PCIDeviceClass *k = PCI_DEVICE_CLASS(klass);
     k->realize = cf_realize;
     k->exit = cf_exit;
+    device_class_set_legacy_reset(dc, cf_reset);
     k->vendor_id = CF_VENDOR_ID;
     k->device_id = CF_DEVICE_ID;
     k->revision = 1;

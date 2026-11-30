@@ -35,9 +35,11 @@
 #include <interfaces/exec.h>
 #include <interfaces/dos.h>
 #include <interfaces/expansion.h>
+#include <stdarg.h>
+#include <stddef.h>
 #include "celeritas_fs.h"
 
-#define VSTRING "celfs-handler 0.4 (30.11.2026) Celeritas"
+#define VSTRING "celfs-handler 0.5 (30.11.2026) Celeritas"
 static const char USED verstag[] = "$VER: " VSTRING;
 
 struct ExecIFace *IExec;
@@ -62,6 +64,8 @@ struct Vol {
     struct DosList *volnode;
     uint32 vol, dostype, rootkey, blocksize, blocks_total, blocks_used;
     BOOL writable;
+    BOOL ndos;      /* the partition holds no (known) file system: Format it */
+    uint32 inhibit; /* Inhibit() count: no disk access while > 0 */
     struct MinList files;
     uint32 nlocks;
     BPTR locklist; /* our locks, chained through fl_Link */
@@ -835,13 +839,143 @@ static void fill_info(struct Vol *v, struct InfoData *id)
 {
     id->id_Reserved1 = 0;
     id->id_Reserved2 = 0;
+    id->id_BytesPerBlock = v->blocksize;
+    id->id_UseCount = v->nlocks || v->files.mlh_Head->mln_Succ ? DOSTRUE : 0;
+    if (v->ndos || v->inhibit) {
+        id->id_DiskState = ID_DISKSTATE_VALIDATING;
+        id->id_NumBlocks = v->blocks_total;
+        id->id_NumBlocksUsed = 0;
+        id->id_DOSType = v->inhibit ? ID_BUSY_DISK : ID_NOT_REALLY_DOS;
+        id->id_VolumeNode = 0;
+        return;
+    }
     id->id_DiskState = v->writable ? ID_DISKSTATE_VALIDATED : ID_DISKSTATE_WRITE_PROTECTED;
     id->id_NumBlocks = v->blocks_total;
     id->id_NumBlocksUsed = volume_used(v);
-    id->id_BytesPerBlock = v->blocksize;
     id->id_DOSType = v->dostype;
     id->id_VolumeNode = MKBADDR(v->volnode);
-    id->id_UseCount = v->nlocks || v->files.mlh_Head->mln_Succ ? DOSTRUE : 0;
+}
+
+/* the volume node for the mounted file system (from the host's VOLINFO) */
+static int32 vol_attach(struct Vol *v)
+{
+    struct Req rq;
+    struct Info in;
+    clear(&rq);
+    rq.w[CF_RQ_BUF] = (uint32)&in;
+    int32 e = call(v, &rq, CF_OP_VOLINFO);
+    if (e) {
+        return e;
+    }
+    v->blocks_total = in.w[CF_IN_SIZELO];
+    v->blocks_used = in.w[CF_IN_BLOCKS];
+    v->writable = rq.w[CF_RQ_R0 + 1] != 0;
+    struct DosList *nv = IDOS->MakeDosEntry(in.name, DLT_VOLUME);
+    if (!nv) {
+        return ERROR_NO_FREE_STORE;
+    }
+    nv->dol_Port = v->port;
+    nv->dol_misc.dol_volume.dol_VolumeDate.ds_Days = in.w[CF_IN_DAYS];
+    nv->dol_misc.dol_volume.dol_VolumeDate.ds_Minute = in.w[CF_IN_MINS];
+    nv->dol_misc.dol_volume.dol_VolumeDate.ds_Tick = in.w[CF_IN_TICKS];
+    nv->dol_misc.dol_volume.dol_DOSType = v->dostype;
+    IDOS->LockDosList(LDF_VOLUMES | LDF_WRITE);
+    IDOS->AddDosEntry(nv);
+    IDOS->UnLockDosList(LDF_VOLUMES | LDF_WRITE);
+    v->volnode = nv;
+    for (BPTR b = v->locklist; b; b = ((struct Lock *)BADDR(b))->fl_Link) {
+        ((struct Lock *)BADDR(b))->fl_Volume = MKBADDR(nv);
+    }
+    IDOS->NonBlockingModifyDosEntry(0, NBM_DISKINSERTED, 0, 0);
+    return 0;
+}
+
+/* takes the volume node out (the disk is gone: inhibited, or reformatted).
+   Locks still pointing at it keep it allocated */
+static void vol_detach(struct Vol *v)
+{
+    if (!v->volnode) {
+        return;
+    }
+    IDOS->LockDosList(LDF_VOLUMES | LDF_WRITE);
+    IDOS->RemDosEntry(v->volnode);
+    IDOS->UnLockDosList(LDF_VOLUMES | LDF_WRITE);
+    if (!v->nlocks && !v->files.mlh_Head->mln_Succ) {
+        IDOS->FreeDosEntry(v->volnode);
+    }
+    v->volnode = NULL;
+    IDOS->NonBlockingModifyDosEntry(0, NBM_DISKREMOVED, 0, 0);
+}
+
+/* after a remount or a format: r is the host's answer */
+static int32 vol_mounted(struct Vol *v, int32 e, struct Req *rq)
+{
+    if (e == ERROR_NOT_A_DOS_DISK) {
+        v->ndos = TRUE;
+        return 0;
+    }
+    if (e) {
+        return e;
+    }
+    v->ndos = FALSE;
+    v->dostype = rq->w[CF_RQ_R0 + 1];
+    v->rootkey = rq->w[CF_RQ_R0 + 2];
+    return vol_attach(v);
+}
+
+static int32 do_flush(struct Vol *v)
+{
+    struct Req rq;
+    clear(&rq);
+    return call(v, &rq, CF_OP_FLUSH);
+}
+
+/* Inhibit(TRUE) counts up: writes go out, the volume goes away; at the
+   last Inhibit(FALSE) the host reads the partition again (tools may have
+   written it directly meanwhile) */
+static int32 do_inhibit(struct Vol *v, BOOL on)
+{
+    if (on) {
+        if (v->inhibit++ == 0) {
+            do_flush(v);
+            vol_detach(v);
+        }
+        return 0;
+    }
+    if (!v->inhibit || --v->inhibit) {
+        return 0;
+    }
+    struct Req rq;
+    clear(&rq);
+    vol_detach(v);
+    return vol_mounted(v, call(v, &rq, CF_OP_REMOUNT), &rq);
+}
+
+static int32 do_format(struct Vol *v, const char *name, uint32 dostype)
+{
+    if (!v->inhibit && !v->ndos && (v->nlocks || v->files.mlh_Head->mln_Succ)) {
+        return ERROR_OBJECT_IN_USE;
+    }
+    /* the variant from the low byte (Format builds the type from the
+       mount entry's DosType, which for celfs need not be DOS\x) */
+    if ((dostype & 0xff) > 7) {
+        return ERROR_NOT_A_DOS_DISK;
+    }
+    dostype = 0x444f5300 | (dostype & 0xff);
+    struct Req rq;
+    clear(&rq);
+    rq.w[CF_RQ_A0 + 1] = dostype;
+    rq.w[CF_RQ_NAME] = (uint32)name;
+    stamp(&rq);
+    vol_detach(v);
+    int32 e = call(v, &rq, CF_OP_FORMAT);
+    if (v->inhibit) {
+        /* the volume appears when the inhibit ends (remount) */
+        v->ndos = e == 0 ? FALSE : TRUE;
+        return e;
+    }
+    int32 me = vol_mounted(v, e, &rq);
+    return e ? e : me;
 }
 
 /* a soft link in 'path' (relative to dir): its target plus the rest of the
@@ -915,11 +1049,21 @@ static int32 read_link(struct Vol *v, uint32 dir, const char *path, char *buf, i
     struct Vol *v = vp->FSV.FSPrivate;       \
     IExec->ObtainSemaphore(v->sem)
 #define V_LEAVE IExec->ReleaseSemaphore(v->sem)
+/* while inhibited or without a file system: no disk access */
+#define V_READY(ret)                             \
+    do {                                         \
+        if (v->ndos || v->inhibit) {             \
+            *res2 = ERROR_NOT_A_DOS_DISK;        \
+            V_LEAVE;                             \
+            return ret;                          \
+        }                                        \
+    } while (0)
 #define BOOLRES(e) ((e) ? DOSFALSE : DOSTRUE)
 
 static struct Lock *fs_lock(struct FSVP *vp, int32 *res2, struct Lock *rel, CONST_STRPTR name, int32 mode)
 {
     V_ENTER;
+    V_READY(NULL);
     uint32 key;
     struct Lock *l = NULL;
     *res2 = h_locate(v, lkey(v, rel), name, &key);
@@ -941,6 +1085,7 @@ static int32 fs_unlock(struct FSVP *vp, int32 *res2, struct Lock *lock)
 static struct Lock *fs_duplock(struct FSVP *vp, int32 *res2, struct Lock *lock)
 {
     V_ENTER;
+    V_READY(NULL);
     struct Lock *l = NULL;
     if (lock && lock->fl_Access == EXCLUSIVE_LOCK) {
         *res2 = ERROR_OBJECT_IN_USE;
@@ -954,6 +1099,7 @@ static struct Lock *fs_duplock(struct FSVP *vp, int32 *res2, struct Lock *lock)
 static struct Lock *fs_createdir(struct FSVP *vp, int32 *res2, struct Lock *rel, CONST_STRPTR name)
 {
     V_ENTER;
+    V_READY(NULL);
     struct Lock *l = do_mkdir(v, lkey(v, rel), name, res2);
     V_LEAVE;
     return l;
@@ -966,6 +1112,7 @@ static struct Lock *fs_parentdir(struct FSVP *vp, int32 *res2, struct Lock *lock
         return NULL;
     }
     V_ENTER;
+    V_READY(NULL);
     struct Lock *l = do_parent(v, lkey(v, lock), res2);
     V_LEAVE;
     return l;
@@ -974,6 +1121,7 @@ static struct Lock *fs_parentdir(struct FSVP *vp, int32 *res2, struct Lock *lock
 static struct Lock *fs_duplockfromfh(struct FSVP *vp, int32 *res2, struct FileHandle *fh)
 {
     V_ENTER;
+    V_READY(NULL);
     struct Lock *l = new_lock(v, fh_file(fh)->key, SHARED_LOCK, res2);
     V_LEAVE;
     return l;
@@ -982,6 +1130,7 @@ static struct Lock *fs_duplockfromfh(struct FSVP *vp, int32 *res2, struct FileHa
 static int32 fs_openfromlock(struct FSVP *vp, int32 *res2, struct FileHandle *fh, struct Lock *lock)
 {
     V_ENTER;
+    V_READY(DOSFALSE);
     struct OpenFile *f = open_from_lock(v, lock, res2);
     if (f) {
         fh_set(fh, f);
@@ -993,6 +1142,7 @@ static int32 fs_openfromlock(struct FSVP *vp, int32 *res2, struct FileHandle *fh
 static struct Lock *fs_parentoffh(struct FSVP *vp, int32 *res2, struct FileHandle *fh)
 {
     V_ENTER;
+    V_READY(NULL);
     struct Lock *l = do_parent(v, fh_file(fh)->key, res2);
     V_LEAVE;
     return l;
@@ -1002,6 +1152,7 @@ static int32 fs_open(struct FSVP *vp, int32 *res2, struct FileHandle *fh, struct
                      int32 mode)
 {
     V_ENTER;
+    V_READY(DOSFALSE);
     struct OpenFile *f = mode == MODE_OLDFILE ? open_read(v, lkey(v, rel), name, res2)
                                               : open_write(v, lkey(v, rel), name, mode == MODE_NEWFILE, res2);
     if (f) {
@@ -1025,6 +1176,7 @@ static int32 fs_close(struct FSVP *vp, int32 *res2, struct FileHandle *fh)
 static int32 fs_delete(struct FSVP *vp, int32 *res2, struct Lock *rel, CONST_STRPTR name)
 {
     V_ENTER;
+    V_READY(DOSFALSE);
     *res2 = do_delete(v, lkey(v, rel), name);
     V_LEAVE;
     return BOOLRES(*res2);
@@ -1033,6 +1185,7 @@ static int32 fs_delete(struct FSVP *vp, int32 *res2, struct Lock *rel, CONST_STR
 static int32 fs_read(struct FSVP *vp, int32 *res2, struct FileHandle *fh, STRPTR buf, int32 n)
 {
     V_ENTER;
+    V_READY(-1);
     int32 r = do_read(v, fh_file(fh), buf, n, res2);
     V_LEAVE;
     return r;
@@ -1041,6 +1194,7 @@ static int32 fs_read(struct FSVP *vp, int32 *res2, struct FileHandle *fh, STRPTR
 static int32 fs_write(struct FSVP *vp, int32 *res2, struct FileHandle *fh, STRPTR buf, int32 n)
 {
     V_ENTER;
+    V_READY(-1);
     int32 r = do_write(v, fh_file(fh), buf, n, res2);
     V_LEAVE;
     return r;
@@ -1048,12 +1202,16 @@ static int32 fs_write(struct FSVP *vp, int32 *res2, struct FileHandle *fh, STRPT
 
 static int32 fs_flush(struct FSVP *vp, int32 *res2)
 {
-    return DOSTRUE;
+    V_ENTER;
+    *res2 = do_flush(v);
+    V_LEAVE;
+    return BOOLRES(*res2);
 }
 
 static int32 fs_seek(struct FSVP *vp, int32 *res2, struct FileHandle *fh, int32 mode, int64 pos)
 {
     V_ENTER;
+    V_READY(DOSFALSE);
     *res2 = do_seek(v, fh_file(fh), mode, pos);
     V_LEAVE;
     return BOOLRES(*res2);
@@ -1062,6 +1220,7 @@ static int32 fs_seek(struct FSVP *vp, int32 *res2, struct FileHandle *fh, int32 
 static int32 fs_setsize(struct FSVP *vp, int32 *res2, struct FileHandle *fh, int32 mode, int64 size)
 {
     V_ENTER;
+    V_READY(DOSFALSE);
     *res2 = do_setsize(v, fh_file(fh), mode, size);
     V_LEAVE;
     return BOOLRES(*res2);
@@ -1070,6 +1229,7 @@ static int32 fs_setsize(struct FSVP *vp, int32 *res2, struct FileHandle *fh, int
 static int64 fs_getpos(struct FSVP *vp, int32 *res2, struct FileHandle *fh)
 {
     V_ENTER;
+    V_READY(-1);
     int64 p = fh_file(fh)->pos;
     V_LEAVE;
     return p;
@@ -1078,6 +1238,7 @@ static int64 fs_getpos(struct FSVP *vp, int32 *res2, struct FileHandle *fh)
 static int64 fs_getsize(struct FSVP *vp, int32 *res2, struct FileHandle *fh)
 {
     V_ENTER;
+    V_READY(-1);
     int64 s = file_size(v, fh_file(fh)->key);
     V_LEAVE;
     if (s < 0) {
@@ -1089,6 +1250,7 @@ static int64 fs_getsize(struct FSVP *vp, int32 *res2, struct FileHandle *fh)
 static int32 fs_lockmode(struct FSVP *vp, int32 *res2, struct Lock *lock, int32 mode)
 {
     V_ENTER;
+    V_READY(DOSFALSE);
     *res2 = lock ? lock_mode(v, lock, mode) : ERROR_REQUIRED_ARG_MISSING;
     V_LEAVE;
     return BOOLRES(*res2);
@@ -1097,6 +1259,7 @@ static int32 fs_lockmode(struct FSVP *vp, int32 *res2, struct Lock *lock, int32 
 static int32 fs_filemode(struct FSVP *vp, int32 *res2, struct FileHandle *fh, int32 mode)
 {
     V_ENTER;
+    V_READY(DOSFALSE);
     *res2 = file_mode(v, fh_file(fh), mode);
     V_LEAVE;
     return BOOLRES(*res2);
@@ -1106,6 +1269,7 @@ static int32 fs_setdate(struct FSVP *vp, int32 *res2, struct Lock *rel, CONST_ST
                         const struct DateStamp *ds)
 {
     V_ENTER;
+    V_READY(DOSFALSE);
     *res2 = do_attr(v, lkey(v, rel), name, ATTR_DATE, 0, NULL, ds);
     V_LEAVE;
     return BOOLRES(*res2);
@@ -1114,6 +1278,7 @@ static int32 fs_setdate(struct FSVP *vp, int32 *res2, struct Lock *rel, CONST_ST
 static int32 fs_setprot(struct FSVP *vp, int32 *res2, struct Lock *rel, CONST_STRPTR name, uint32 mask)
 {
     V_ENTER;
+    V_READY(DOSFALSE);
     *res2 = do_attr(v, lkey(v, rel), name, ATTR_PROTECT, mask, NULL, NULL);
     V_LEAVE;
     return BOOLRES(*res2);
@@ -1123,6 +1288,7 @@ static int32 fs_setcomment(struct FSVP *vp, int32 *res2, struct Lock *rel, CONST
                            CONST_STRPTR comment)
 {
     V_ENTER;
+    V_READY(DOSFALSE);
     *res2 = do_attr(v, lkey(v, rel), name, ATTR_COMMENT, 0, comment, NULL);
     V_LEAVE;
     return BOOLRES(*res2);
@@ -1138,6 +1304,7 @@ static int32 fs_rename(struct FSVP *vp, int32 *res2, struct Lock *rel1, CONST_ST
                        CONST_STRPTR n2)
 {
     V_ENTER;
+    V_READY(DOSFALSE);
     *res2 = do_rename(v, lkey(v, rel1), n1, lkey(v, rel2), n2);
     V_LEAVE;
     return BOOLRES(*res2);
@@ -1146,6 +1313,7 @@ static int32 fs_rename(struct FSVP *vp, int32 *res2, struct Lock *rel1, CONST_ST
 static int32 fs_softlink(struct FSVP *vp, int32 *res2, struct Lock *rel, CONST_STRPTR name, CONST_STRPTR dest)
 {
     V_ENTER;
+    V_READY(DOSFALSE);
     *res2 = do_link(v, lkey(v, rel), name, NULL, dest);
     V_LEAVE;
     return BOOLRES(*res2);
@@ -1154,6 +1322,7 @@ static int32 fs_softlink(struct FSVP *vp, int32 *res2, struct Lock *rel, CONST_S
 static int32 fs_hardlink(struct FSVP *vp, int32 *res2, struct Lock *rel, CONST_STRPTR name, struct Lock *dest)
 {
     V_ENTER;
+    V_READY(DOSFALSE);
     *res2 = dest ? do_link(v, lkey(v, rel), name, dest, NULL) : ERROR_REQUIRED_ARG_MISSING;
     V_LEAVE;
     return BOOLRES(*res2);
@@ -1163,6 +1332,7 @@ static int32 fs_readlink(struct FSVP *vp, int32 *res2, struct Lock *rel, CONST_S
                          int32 size)
 {
     V_ENTER;
+    V_READY(-1);
     int32 r = read_link(v, lkey(v, rel), name, buf, size);
     if (r < 0) {
         *res2 = r == -2 ? ERROR_LINE_TOO_LONG : ERROR_OBJECT_NOT_FOUND;
@@ -1196,6 +1366,7 @@ static int32 fs_info(struct FSVP *vp, int32 *res2, struct InfoData *info)
 static struct ExamineData *fs_examineobj(struct FSVP *vp, int32 *res2, struct Lock *rel, CONST_STRPTR name)
 {
     V_ENTER;
+    V_READY(NULL);
     uint32 key;
     struct ExamineData *d = NULL;
     *res2 = h_locate(v, lkey(v, rel), name, &key);
@@ -1209,6 +1380,7 @@ static struct ExamineData *fs_examineobj(struct FSVP *vp, int32 *res2, struct Lo
 static struct ExamineData *fs_examinelock(struct FSVP *vp, int32 *res2, struct Lock *lock)
 {
     V_ENTER;
+    V_READY(NULL);
     struct ExamineData *d = examine_key(v, lkey(v, lock), res2, NULL);
     V_LEAVE;
     return d;
@@ -1217,6 +1389,7 @@ static struct ExamineData *fs_examinelock(struct FSVP *vp, int32 *res2, struct L
 static struct ExamineData *fs_examinefile(struct FSVP *vp, int32 *res2, struct FileHandle *fh)
 {
     V_ENTER;
+    V_READY(NULL);
     struct ExamineData *d = examine_key(v, fh_file(fh)->key, res2, NULL);
     V_LEAVE;
     return d;
@@ -1225,6 +1398,7 @@ static struct ExamineData *fs_examinefile(struct FSVP *vp, int32 *res2, struct F
 static int32 fs_examinedir(struct FSVP *vp, int32 *res2, struct PRIVATE_ExamineDirContext *ctx)
 {
     V_ENTER;
+    V_READY(DOSFALSE);
     int32 r = examine_dir(v, ctx, res2);
     V_LEAVE;
     return r;
@@ -1232,12 +1406,24 @@ static int32 fs_examinedir(struct FSVP *vp, int32 *res2, struct PRIVATE_ExamineD
 
 static int32 fs_inhibit(struct FSVP *vp, int32 *res2, int32 state)
 {
-    return DOSTRUE;
+    V_ENTER;
+    *res2 = do_inhibit(v, state != DOSFALSE);
+    V_LEAVE;
+    return BOOLRES(*res2);
+}
+
+static int32 fs_format(struct FSVP *vp, int32 *res2, CONST_STRPTR name, uint32 dostype, uint32 spare)
+{
+    V_ENTER;
+    *res2 = do_format(v, name, dostype);
+    V_LEAVE;
+    return BOOLRES(*res2);
 }
 
 static int32 fs_relabel(struct FSVP *vp, int32 *res2, CONST_STRPTR name)
 {
     V_ENTER;
+    V_READY(DOSFALSE);
     *res2 = do_relabel(v, name);
     V_LEAVE;
     return BOOLRES(*res2);
@@ -1305,6 +1491,7 @@ static const struct FileSystemVectors vectors = {
     .FSExamineFile = fs_examinefile,
     .FSExamineDir = fs_examinedir,
     .FSInhibit = fs_inhibit,
+    .FSFormat = fs_format,
     .FSRelabel = fs_relabel,
     .FSAddNotify = fs_notify,
     .FSRemoveNotify = fs_notify,
@@ -1382,26 +1569,17 @@ static int32 startup(struct Vol *v, struct DosPacket *pkt)
     bstr(fssm->fssm_Device, devname, sizeof devname);
     rq.w[CF_RQ_NAME] = (uint32)devname;
     int32 e = call(NULL, &rq, CF_OP_MOUNT);
-    if (e) {
+    if (e && e != ERROR_NOT_A_DOS_DISK) {
         if (e != ERROR_NO_DISK) {
             IExec->DebugPrintF("[celfs] mount failed: %ld\n", e);
         }
         return e;
     }
     v->vol = rq.w[CF_RQ_R0];
+    v->ndos = e == ERROR_NOT_A_DOS_DISK;
     v->dostype = rq.w[CF_RQ_R0 + 1];
     v->rootkey = rq.w[CF_RQ_R0 + 2];
-
-    struct Info in;
-    clear(&rq);
-    rq.w[CF_RQ_BUF] = (uint32)&in;
-    e = call(v, &rq, CF_OP_VOLINFO);
-    if (e) {
-        return e;
-    }
-    v->blocks_total = in.w[CF_IN_SIZELO];
-    v->blocks_used = in.w[CF_IN_BLOCKS];
-    v->writable = rq.w[CF_RQ_R0 + 1] != 0;
+    v->blocks_total = (uint32)(bytes / v->blocksize);
 
     v->sem = IExec->AllocSysObjectTags(ASOT_SEMAPHORE, TAG_END);
     if (!v->sem) {
@@ -1417,23 +1595,14 @@ static int32 startup(struct Vol *v, struct DosPacket *pkt)
         v->vp->FSV.FSPrivate = v;
         v->port = &v->vp->MP;
     }
-
-    v->volnode = IDOS->MakeDosEntry(in.name, DLT_VOLUME);
-    if (!v->volnode) {
-        return ERROR_NO_FREE_STORE;
+    if (!v->ndos && (e = vol_attach(v)) != 0) {
+        return e;
     }
-    v->volnode->dol_Port = v->port;
-    v->volnode->dol_misc.dol_volume.dol_VolumeDate.ds_Days = in.w[CF_IN_DAYS];
-    v->volnode->dol_misc.dol_volume.dol_VolumeDate.ds_Minute = in.w[CF_IN_MINS];
-    v->volnode->dol_misc.dol_volume.dol_VolumeDate.ds_Tick = in.w[CF_IN_TICKS];
-    v->volnode->dol_misc.dol_volume.dol_DOSType = v->dostype;
-    IDOS->LockDosList(LDF_VOLUMES | LDF_WRITE);
-    IDOS->AddDosEntry(v->volnode);
-    IDOS->UnLockDosList(LDF_VOLUMES | LDF_WRITE);
     dn->dn_Port = v->port;
     pkt->dp_Arg4 = (int32)v->port;
-    IExec->DebugPrintF("[celfs] %s: volume %s, dostype %08lx, %lu blocks of %lu bytes (host, %s)\n", VSTRING, in.name,
-                       v->dostype, v->blocks_total, v->blocksize, v->vp ? "vector port" : "packets");
+    IExec->DebugPrintF("[celfs] %s: %s%s, dostype %08lx, %lu blocks of %lu bytes (host, %s)\n", VSTRING,
+                       v->ndos ? "no file system on " : "volume ", nodename, v->dostype, v->blocks_total, v->blocksize,
+                       v->vp ? "vector port" : "packets");
     return 0;
 }
 
@@ -1453,6 +1622,31 @@ static void handle(struct Vol *v, struct DosPacket *pkt)
 {
     int32 r1 = DOSFALSE, r2 = 0;
     char name[512];
+
+    if (v->ndos || v->inhibit) {
+        /* no disk access: only what works without a file system */
+        switch (pkt->dp_Type) {
+        case ACTION_INHIBIT:
+        case ACTION_FORMAT:
+        case ACTION_FLUSH:
+        case ACTION_INFO:
+        case ACTION_HANDLER_INFO:
+        case ACTION_IS_FILESYSTEM:
+        case ACTION_FREE_LOCK:
+        case ACTION_END:
+        case ACTION_SAME_LOCK:
+            break;
+        case ACTION_CHANGE_FILE_POSITION64:
+        case ACTION_GET_FILE_POSITION64:
+        case ACTION_GET_FILE_SIZE64:
+        case ACTION_CHANGE_FILE_SIZE64:
+            reply64((struct DosPacket64 *)pkt, -1LL, ERROR_NOT_A_DOS_DISK);
+            return;
+        default:
+            IDOS->ReplyPkt(pkt, DOSFALSE, ERROR_NOT_A_DOS_DISK);
+            return;
+        }
+    }
 
     switch (pkt->dp_Type) {
     case ACTION_LOCATE_OBJECT: {
@@ -1587,8 +1781,17 @@ static void handle(struct Vol *v, struct DosPacket *pkt)
         r1 = MKBADDR(v->volnode);
         break;
     case ACTION_FLUSH:
+        r2 = do_flush(v);
+        r1 = BOOLRES(r2);
+        break;
     case ACTION_INHIBIT:
-        r1 = DOSTRUE;
+        r2 = do_inhibit(v, pkt->dp_Arg1 != DOSFALSE);
+        r1 = BOOLRES(r2);
+        break;
+    case ACTION_FORMAT:
+        bstr(pkt->dp_Arg1, name, sizeof name);
+        r2 = do_format(v, name, (uint32)pkt->dp_Arg2);
+        r1 = BOOLRES(r2);
         break;
     case ACTION_INHIBIT_DOS_LONGPATH_HANDLING:
         r1 = DOSFALSE;
@@ -1666,6 +1869,300 @@ static void handle(struct Vol *v, struct DosPacket *pkt)
     IDOS->ReplyPkt(pkt, r1, r2);
 }
 
+
+/* ---- dos.library fast paths ----
+ *
+ * For names that lead to a celfs volume, Lock(), Open(MODE_OLDFILE) and
+ * ExamineObject() by name are answered here: the name's prefix is looked
+ * looked up in the DOS list (every time, so assigns made meanwhile count),
+ * and the host walks the whole rest of the path in one call. Everything else goes
+ * to dos.library's own function, unchanged: other file systems, multi-
+ * directory, late and non-binding assigns, PROGDIR:, "*", soft links on the
+ * way, inhibited volumes. Open() only gets the lock here: the file handle
+ * is made by dos.library's own OpenFromLock(). Calls that change the disk
+ * stay with dos.library, so its notification sees them. With the global
+ * variable celfs-nofast set when the first volume starts: not installed.
+ */
+
+static struct Vol *fast_vols[CF_MAX_VOLUMES];
+static BPTR (*orig_Lock)(struct DOSIFace *, CONST_STRPTR, LONG);
+static BPTR (*orig_Open)(struct DOSIFace *, CONST_STRPTR, LONG);
+static struct ExamineData *(*orig_ExamineObject)(struct DOSIFace *, const struct TagItem *);
+static struct ExamineData *(*orig_ExamineObjectTags)(struct DOSIFace *, ...);
+static BOOL fast_installed;
+
+static struct Vol *fast_vol_of_port(struct MsgPort *port)
+{
+    for (int i = 0; i < CF_MAX_VOLUMES; i++) {
+        if (fast_vols[i] && fast_vols[i]->port == port) {
+            return fast_vols[i];
+        }
+    }
+    return NULL;
+}
+
+static int ieq(const char *a, const char *b, uint32 n)
+{
+    for (uint32 i = 0; i < n; i++) {
+        char x = a[i], y = b[i];
+        if (x >= 'a' && x <= 'z') {
+            x -= 32;
+        }
+        if (y >= 'a' && y <= 'z') {
+            y -= 32;
+        }
+        if (x != y) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/*
+ * The celfs volume and directory key a name starts from, and the rest of
+ * the name (a path relative to that directory); NULL: not ours, or not
+ * simple, so dos.library does it.
+ */
+static struct Vol *fast_resolve(CONST_STRPTR name, uint32 *dir, const char **rest)
+{
+    if (!name) {
+        return NULL;
+    }
+    struct Process *me = (struct Process *)IExec->FindTask(NULL);
+    if (me->pr_Task.tc_Node.ln_Type != NT_PROCESS) {
+        return NULL;
+    }
+    uint32 colon = 0, n = 0;
+    BOOL has_colon = FALSE;
+    for (; name[n]; n++) {
+        if (name[n] == ':') {
+            if (has_colon) {
+                return NULL; /* two colons: not a plain name */
+            }
+            has_colon = TRUE;
+            colon = n;
+        }
+    }
+    if (n == 0 || n > 400 || (n == 1 && name[0] == '*')) {
+        return NULL;
+    }
+    struct Vol *v = NULL;
+    if (!has_colon || colon == 0) {
+        /* relative to the current directory (":x": its volume's root) */
+        BPTR cd = me->pr_CurrentDir;
+        if (!cd) {
+            return NULL;
+        }
+        struct Lock *l = BADDR(cd);
+        v = fast_vol_of_port(l->fl_Port);
+        if (!v) {
+            return NULL;
+        }
+        *dir = has_colon ? v->rootkey : (uint32)l->fl_Key;
+        *rest = has_colon ? name + 1 : name;
+    } else {
+        if (colon == 7 && ieq(name, "PROGDIR", 7)) {
+            return NULL;
+        }
+        /* the DOS list entry of that name: a device or volume of ours, or
+           a single-directory assign to a directory of ours */
+        struct DosList *dl = IDOS->LockDosList(LDF_ALL | LDF_READ);
+        while ((dl = IDOS->NextDosEntry(dl, LDF_ALL))) {
+            const uint8 *bn = BADDR(dl->dol_Name);
+            if (!bn || bn[0] != colon || !ieq((const char *)bn + 1, name, colon)) {
+                continue;
+            }
+            if ((dl->dol_Type == DLT_DEVICE || dl->dol_Type == DLT_VOLUME) && dl->dol_Port) {
+                v = fast_vol_of_port(dl->dol_Port);
+                *dir = v ? v->rootkey : 0;
+            } else if (dl->dol_Type == DLT_LOCK && dl->dol_misc.dol_assign.dol_Lock &&
+                       !dl->dol_misc.dol_assign.dol_MultiAssignList) {
+                struct Lock *l = BADDR(dl->dol_misc.dol_assign.dol_Lock);
+                v = fast_vol_of_port(l->fl_Port);
+                *dir = v ? (uint32)l->fl_Key : 0;
+            }
+            break; /* the first entry of that name decides, as in FindDosEntry() */
+        }
+        IDOS->UnLockDosList(LDF_ALL | LDF_READ);
+        *rest = name + colon + 1;
+    }
+    if (v) {
+        uint32 rl = slen(*rest);
+        if ((*rest)[0] == '/' || (rl && (*rest)[rl - 1] == '/')) {
+            return NULL; /* "x:/..." and "file/": let dos.library decide */
+        }
+    }
+    return v;
+}
+
+/* the key the name leads to; 1: not for us after all (soft link on the
+   way or at the end, inhibited volume); else 0 or an error */
+static int32 fast_locate(struct Vol *v, uint32 dir, const char *rest, uint32 *key, struct Info *in)
+{
+    if (v->ndos || v->inhibit) {
+        return 1;
+    }
+    int32 e = h_locate(v, dir, rest, key);
+    if (e == ERROR_IS_SOFT_LINK) {
+        return 1;
+    }
+    if (!e) {
+        e = h_examine(v, *key, in);
+        if (!e && (int32)in->w[CF_IN_TYPE] == ST_SOFTLINK) {
+            return 1;
+        }
+    }
+    return e;
+}
+
+static BPTR APICALL fast_Lock(struct DOSIFace *Self, CONST_STRPTR name, LONG mode)
+{
+    uint32 dir, key;
+    const char *rest;
+    struct Info in;
+    struct Vol *v = fast_resolve(name, &dir, &rest);
+    if (!v) {
+        return orig_Lock(Self, name, mode);
+    }
+    IExec->ObtainSemaphore(v->sem);
+    int32 e = fast_locate(v, dir, rest, &key, &in);
+    struct Lock *l = NULL;
+    if (e == 0) {
+        if (mode == EXCLUSIVE_LOCK && (int32)in.w[CF_IN_TYPE] > 0) {
+            mode = SHARED_LOCK; /* directories: always shared */
+        }
+        l = new_lock(v, key, mode, &e);
+    }
+    IExec->ReleaseSemaphore(v->sem);
+    if (e == 1) {
+        return orig_Lock(Self, name, mode);
+    }
+    IDOS->SetIoErr(e);
+    return MKBADDR(l);
+}
+
+static BPTR APICALL fast_Open(struct DOSIFace *Self, CONST_STRPTR name, LONG mode)
+{
+    uint32 dir, key;
+    const char *rest;
+    struct Info in;
+    struct Vol *v = mode == MODE_OLDFILE ? fast_resolve(name, &dir, &rest) : NULL;
+    if (!v) {
+        return orig_Open(Self, name, mode);
+    }
+    IExec->ObtainSemaphore(v->sem);
+    int32 e = fast_locate(v, dir, rest, &key, &in);
+    struct Lock *l = NULL;
+    if (e == 0) {
+        if ((int32)in.w[CF_IN_TYPE] >= 0) {
+            e = ERROR_OBJECT_WRONG_TYPE;
+        } else if (in.w[CF_IN_PROTECT] & PROT_NO_READ) {
+            e = ERROR_READ_PROTECTED;
+        } else {
+            l = new_lock(v, key, SHARED_LOCK, &e);
+        }
+    }
+    IExec->ReleaseSemaphore(v->sem);
+    if (e == 1) {
+        return orig_Open(Self, name, mode);
+    }
+    if (e) {
+        IDOS->SetIoErr(e);
+        return 0;
+    }
+    /* the file handle as dos.library makes it; the lock goes into it */
+    BPTR fh = IDOS->OpenFromLock(MKBADDR(l));
+    if (!fh) {
+        int32 oe = IDOS->IoErr();
+        IDOS->UnLock(MKBADDR(l));
+        IDOS->SetIoErr(oe);
+    }
+    return fh;
+}
+
+static struct ExamineData *APICALL fast_ExamineObject(struct DOSIFace *Self, const struct TagItem *tags)
+{
+    /* only "examine this name" (plus EX_DataFields) */
+    CONST_STRPTR name = NULL;
+    for (const struct TagItem *t = tags; t;) {
+        if (t->ti_Tag == TAG_DONE) {
+            break;
+        }
+        if (t->ti_Tag == TAG_MORE) {
+            t = (const struct TagItem *)t->ti_Data;
+            continue;
+        }
+        if (t->ti_Tag == EX_StringNameInput) {
+            name = (CONST_STRPTR)t->ti_Data;
+        } else if (t->ti_Tag != EX_DataFields && t->ti_Tag != TAG_IGNORE) {
+            return orig_ExamineObject(Self, tags);
+        }
+        t++;
+    }
+    uint32 dir, key;
+    const char *rest;
+    struct Info in;
+    struct Vol *v = fast_resolve(name, &dir, &rest);
+    if (!v) {
+        return orig_ExamineObject(Self, tags);
+    }
+    IExec->ObtainSemaphore(v->sem);
+    int32 e = fast_locate(v, dir, rest, &key, &in);
+    struct ExamineData *d = NULL;
+    if (e == 0) {
+        if (key == v->rootkey) {
+            in.w[CF_IN_TYPE] = ST_ROOT;
+        }
+        d = make_exd(v, &in, key, NULL);
+        if (!d) {
+            e = ERROR_NO_FREE_STORE;
+        }
+    }
+    IExec->ReleaseSemaphore(v->sem);
+    if (e == 1) {
+        return orig_ExamineObject(Self, tags);
+    }
+    IDOS->SetIoErr(e);
+    return d;
+}
+
+static struct ExamineData *APICALL VARARGS68K fast_ExamineObjectTags(struct DOSIFace *Self, ...)
+{
+    va_list ap;
+    va_startlinear(ap, Self);
+    struct ExamineData *d = fast_ExamineObject(Self, (const struct TagItem *)__builtin_getlinearva(ap));
+    va_end(ap);
+    return d;
+}
+
+/* called by each volume's handler process once it is up */
+static void fast_add(struct Vol *v)
+{
+    char env[8];
+    IExec->Forbid();
+    for (int i = 0; i < CF_MAX_VOLUMES; i++) {
+        if (!fast_vols[i]) {
+            fast_vols[i] = v;
+            break;
+        }
+    }
+    BOOL install = !fast_installed;
+    fast_installed = TRUE;
+    IExec->Permit();
+    if (!install || IDOS->GetVar("celfs-nofast", env, sizeof env, GVF_GLOBAL_ONLY) >= 0) {
+        return;
+    }
+    struct Interface *i = (struct Interface *)IDOS;
+    IExec->Forbid();
+    orig_Lock = IExec->SetMethod(i, offsetof(struct DOSIFace, Lock), (APTR)fast_Lock);
+    orig_Open = IExec->SetMethod(i, offsetof(struct DOSIFace, Open), (APTR)fast_Open);
+    orig_ExamineObject = IExec->SetMethod(i, offsetof(struct DOSIFace, ExamineObject), (APTR)fast_ExamineObject);
+    orig_ExamineObjectTags =
+        IExec->SetMethod(i, offsetof(struct DOSIFace, ExamineObjectTags), (APTR)fast_ExamineObjectTags);
+    IExec->Permit();
+    IExec->DebugPrintF("[celfs] dos.library fast paths for celfs volumes: Lock, Open, ExamineObject\n");
+}
+
 /*
  * The entry point is the first code of the module: DOS starts a handler
  * from a Kickstart module's seglist at the start of its code (as with the
@@ -1702,6 +2199,9 @@ int32 _start(STRPTR args, int32 len, struct ExecBase *sysbase)
         return RETURN_FAIL;
     }
     IDOS->ReplyPkt(pkt, DOSTRUE, 0);
+    if (v->vp) {
+        fast_add(v);
+    }
     /* packets arrive at v->port (WaitPkt() only waits at pr_MsgPort) */
     for (;;) {
         struct Message *m;
@@ -1763,7 +2263,7 @@ static struct Library *libInit(struct Library *lib, BPTR seglist, struct ExecIFa
     lib->lib_Node.ln_Name = (STRPTR) "celfs.library";
     lib->lib_Flags = LIBF_SUMUSED | LIBF_CHANGED;
     lib->lib_Version = 0;
-    lib->lib_Revision = 4;
+    lib->lib_Revision = 5;
     lib->lib_IdString = (STRPTR)VSTRING;
     if (!find_device()) {
         return NULL;

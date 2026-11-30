@@ -302,7 +302,7 @@ static int do_write(int argc, char **argv)
 int main(int argc, char **argv)
 {
     if (argc < 3) {
-        fprintf(stderr, "usage: ffstest IMAGE[:N] info|ls PATH|tree [PATH]|cat FILE\n");
+        fprintf(stderr, "usage: ffstest IMAGE[:N] info|ls PATH|tree [PATH]|cat FILE|dccheck|format NAME DOSTYPE\n");
         return 2;
     }
     char img[4096];
@@ -319,7 +319,7 @@ int main(int argc, char **argv)
         *colon = 0;
     }
     bool wr = strcmp(argv[2], "info") && strcmp(argv[2], "ls") && strcmp(argv[2], "tree") &&
-              strcmp(argv[2], "cat");
+              strcmp(argv[2], "cat") && strcmp(argv[2], "dccheck");
     fd = open(img, wr ? O_RDWR : O_RDONLY);
     if (fd < 0) {
         perror(img);
@@ -332,12 +332,35 @@ int main(int argc, char **argv)
         return 1;
     }
     int e;
+    if (!strcmp(argv[2], "format")) {
+        /* format NAME DOSTYPE (hex, e.g. 444f5305) */
+        if (argc < 5) {
+            fprintf(stderr, "format NAME DOSTYPE\n");
+            return 2;
+        }
+        FFSDate now = { 17000, 600, 0 };
+        e = ffs_format(io, NULL, off, blocks, bsize, res, (uint32_t)strtoul(argv[4], NULL, 16), argv[3], &now);
+        if (e) {
+            fprintf(stderr, "format: error %d\n", e);
+        }
+        return e ? 1 : 0;
+    }
     vol = ffs_mount(io, NULL, off, blocks, bsize, res, !wr, &e);
     if (!vol) {
         fprintf(stderr, "mount failed: error %d\n", e);
         return 1;
     }
+    /* a small data cache, so that tests also go through eviction
+       (FFSTEST_CACHE_KB: another size, 0 = none) */
+    const char *ck = getenv("FFSTEST_CACHE_KB");
+    ffs_set_data_cache(vol, (uint64_t)(ck ? atol(ck) : 2048) << 10);
     const char *cmd = argv[2];
+    if (!strcmp(cmd, "dccheck")) {
+        /* directory caches (DOS\4, \5) against the directories */
+        int bad = ffs_check_dircache(vol, ffs_root_key(vol), 0);
+        ffs_unmount(vol);
+        return bad ? 1 : 0;
+    }
     if (!strcmp(cmd, "info")) {
         char name[64];
         FFSDate d;

@@ -648,6 +648,13 @@ static int raw_open_common(BlockDriverState *bs, QDict *options,
 #endif
     } else {
         aio_default = BLOCKDEV_AIO_OPTIONS_THREADS;
+#ifdef CONFIG_LINUX_IO_URING
+        /* Celeritas: io_uring where the host allows it (a synchronous
+           request costs far less than through the thread pool) */
+        if (aio_has_io_uring()) {
+            aio_default = BLOCKDEV_AIO_OPTIONS_IO_URING;
+        }
+#endif
     }
 
     aio = qapi_enum_parse(&BlockdevAioOptions_lookup,

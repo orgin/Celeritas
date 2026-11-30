@@ -97,6 +97,8 @@ FFSVol *ffs_mount(FFSBlockIO io, void *opaque, uint64_t part_offset,
                   uint32_t num_blocks, uint32_t block_size, uint32_t reserved,
                   bool read_only, int *err);
 void ffs_unmount(FFSVol *v);
+/* a write-through cache of file data of up to 'bytes' (0: none) */
+void ffs_set_data_cache(FFSVol *v, uint64_t bytes);
 
 uint32_t ffs_dostype(FFSVol *v);
 uint32_t ffs_root_key(FFSVol *v);
@@ -128,11 +130,20 @@ int ffs_read_softlink(FFSVol *v, uint32_t key, char *buf, uint32_t size);
 
 /*
  * Writing (only on a volume mounted read-write with a valid bitmap). Every
- * call leaves the partition consistent: data, headers and directory
- * chains first, then the bitmap and the root block. 'now' is the guest's
- * current date, used for modification dates.
+ * call, once committed (ffs_commit), leaves the partition consistent.
+ * 'now' is the guest's current date, used for modification dates.
  */
 bool ffs_writable(FFSVol *v);
+/*
+ * Writes go to the disk when ffs_commit() is called (the engine's own
+ * reads see them at once): the caller commits after each operation, or
+ * group of operations. Each block is written once, runs of consecutive
+ * blocks in one write. Returns a disk error from writing, if any.
+ */
+int ffs_commit(FFSVol *v);
+/* for tests: compares the directory caches (DOS\4, \5) below dir with
+   the directories' contents; prints differences, returns their number */
+int ffs_check_dircache(FFSVol *v, uint32_t dir, int depth);
 int ffs_create(FFSVol *v, uint32_t dir, const char *name, int32_t type, const FFSDate *now,
                uint32_t *key);
 int ffs_write(FFSVol *v, uint32_t key, uint64_t pos, const void *buf, uint32_t len,
@@ -148,6 +159,13 @@ int ffs_set_date(FFSVol *v, uint32_t key, const FFSDate *date);
 int ffs_make_link(FFSVol *v, uint32_t dir, const char *name, uint32_t target,
                   const char *soft_path, const FFSDate *now, uint32_t *key);
 int ffs_relabel(FFSVol *v, const char *name, const FFSDate *now);
+
+/*
+ * Writes a new, empty file system of type dostype (DOS\0 .. DOS\7) named
+ * name on the partition (not mounted meanwhile; mount it afterwards).
+ */
+int ffs_format(FFSBlockIO io, void *opaque, uint64_t part_offset, uint32_t num_blocks, uint32_t block_size,
+               uint32_t reserved, uint32_t dostype, const char *name, const FFSDate *now);
 
 /* "a/b/c" relative to dir: *parent = key of "a/b", *leaf points to "c"
    (inside path); a path ending in '/' or naming the root has no leaf */

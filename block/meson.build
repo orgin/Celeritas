@@ -100,6 +100,7 @@ endif
 if get_option('replication').allowed()
   block_ss.add(files('replication.c'))
 endif
+block_ss.add(when: linux_io_uring, if_true: files('io_uring.c'))
 
 block_modules = {}
 

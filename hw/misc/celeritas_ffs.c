@@ -30,6 +30,7 @@
 #define T_DATA 8
 #define T_LIST 16
 #define T_COMMENT 64
+#define T_DIRCACHE 33
 
 #define CACHE_SLOTS 4096 /* direct-mapped block cache */
 #define MIN_U64(a, b) ((a) < (b) ? (a) : (b))
@@ -45,11 +46,27 @@ struct FFSVol {
     void *opaque;
     uint64_t part_offset;
     uint32_t num_blocks, bsize, longs, reserved, root;
+    uint32_t dsize, dhdr; /* file data bytes per data block and where they start
+                             (FFS: the whole block; OFS: after a 24-byte header) */
     uint32_t dostype;
     bool ffs, intl, longname, read_only;
+    /* DOS\4, \5: directory caches. Directories whose cache must be rebuilt
+       (marked by store(), rebuilt at ffs_commit) */
+    bool dircache, dc_busy;
+    uint32_t dirty_n, dirty[1024];
+    bool dirty_all;
     uint32_t hash_size;
     CacheSlot cache[CACHE_SLOTS];
+    /* file data cache (ffs_set_data_cache): direct-mapped, write-through;
+       dc_key[i] = block + 1, 0 = empty */
+    uint32_t dc_slots, *dc_key;
+    uint8_t *dc_data;
     uint8_t *tmp; /* one block of scratch */
+    /* blocks written by the current operation, sent at ffs_commit():
+       each block once, runs of consecutive blocks in one write */
+    uint32_t pend_n, pend_cap, *pend_key, *pend_hash, pend_hsize;
+    uint8_t *pend_data;
+    int pend_err;
 
     /* allocation bitmap (writable volumes): bit set = free; bit n is
        block reserved + n */
@@ -86,13 +103,32 @@ static inline uint32_t W(FFSVol *v, const uint8_t *b, int n)
 
 /* ---- block access ---- */
 
+static int64_t pend_find(FFSVol *v, uint32_t key);
+
+/* queued writes not yet on the disk win over what the disk has */
+static void pend_overlay(FFSVol *v, uint32_t key, uint32_t count, uint8_t *buf)
+{
+    if (!v->pend_n) {
+        return;
+    }
+    for (uint32_t i = 0; i < count; i++) {
+        int64_t p = pend_find(v, key + i);
+        if (p >= 0) {
+            memcpy(buf + (uint64_t)i * v->bsize, v->pend_data + (uint64_t)p * v->bsize, v->bsize);
+        }
+    }
+}
+
 static int raw_read(FFSVol *v, uint32_t key, void *buf)
 {
     if (key >= v->num_blocks) {
         return FFS_ERR_OBJECT_NOT_FOUND;
     }
-    return v->io(v->opaque, v->part_offset + (uint64_t)key * v->bsize, buf, v->bsize, false)
-               ? FFS_ERR_NOT_A_DOS_DISK : FFS_OK;
+    if (v->io(v->opaque, v->part_offset + (uint64_t)key * v->bsize, buf, v->bsize, false)) {
+        return FFS_ERR_NOT_A_DOS_DISK;
+    }
+    pend_overlay(v, key, 1, buf);
+    return FFS_OK;
 }
 
 /* a cached block; valid until the next get_block call that maps the same
@@ -189,6 +225,19 @@ static const uint8_t *entry_name(FFSVol *v, const uint8_t *b, uint32_t *len)
 
 /* ---- mount ---- */
 
+/* the longest name of the format; longer ones are cut to it (as FFS does,
+   for new names and lookups alike) */
+static uint32_t max_name(FFSVol *v)
+{
+    return v->longname ? 107u : 30u;
+}
+
+static uint32_t name_len(FFSVol *v, const char *name)
+{
+    uint32_t n = (uint32_t)strlen(name);
+    return n > max_name(v) ? max_name(v) : n;
+}
+
 static int load_bitmap(FFSVol *v);
 
 FFSVol *ffs_mount(FFSBlockIO io, void *opaque, uint64_t part_offset,
@@ -230,22 +279,18 @@ FFSVol *ffs_mount(FFSBlockIO io, void *opaque, uint64_t part_offset,
         return NULL;
     }
     v->dostype = be32(v->tmp);
-    if ((v->dostype & 0xffffff00) != 0x444f5300 || !(v->dostype & 1) || (v->dostype & 0xff) > 7) {
-        /* only the FFS variants (odd): DOS\1, \3, \5, \7 */
+    if ((v->dostype & 0xffffff00) != 0x444f5300 || (v->dostype & 0xff) > 7) {
         ffs_unmount(v);
         *err = FFS_ERR_NOT_A_DOS_DISK;
         return NULL;
     }
     uint32_t variant = v->dostype & 0xff;
-    v->ffs = true;
+    v->ffs = variant & 1;
+    v->dhdr = v->ffs ? 0 : 24;
+    v->dsize = block_size - v->dhdr;
     v->intl = variant >= 2;
     v->longname = variant >= 6;
-    if (variant == 5) {
-        /* directory caches (DOS\5) are not supported yet */
-        ffs_unmount(v);
-        *err = FFS_ERR_NOT_A_DOS_DISK;
-        return NULL;
-    }
+    v->dircache = variant == 4 || variant == 5;
     /* root in the middle of the partition (as FFS places it) */
     v->root = (num_blocks - 1 + reserved) / 2;
     const uint8_t *r = get_header(v, v->root, &e);
@@ -267,14 +312,69 @@ void ffs_unmount(FFSVol *v)
     if (!v) {
         return;
     }
+    /* queued writes (and directory caches to rebuild) go out first */
+    if (v->bm || !v->dircache) {
+        ffs_commit(v);
+    }
     free(v->bm);
     free(v->bm_keys);
     free(v->bm_dirty);
     for (int i = 0; i < CACHE_SLOTS; i++) {
         free(v->cache[i].data);
     }
+    free(v->pend_key);
+    free(v->pend_data);
+    free(v->pend_hash);
+    free(v->dc_key);
+    free(v->dc_data);
     free(v->tmp);
     free(v);
+}
+
+void ffs_set_data_cache(FFSVol *v, uint64_t bytes)
+{
+    free(v->dc_key);
+    free(v->dc_data);
+    v->dc_key = NULL;
+    v->dc_data = NULL;
+    v->dc_slots = 0;
+    uint64_t n = bytes / v->bsize;
+    if (n > v->num_blocks) {
+        n = v->num_blocks;
+    }
+    if (n < 64) {
+        return;
+    }
+    /* calloc: the pages are only really used once filled */
+    v->dc_key = calloc(n, sizeof *v->dc_key);
+    v->dc_data = calloc(n, v->bsize);
+    if (!v->dc_key || !v->dc_data) {
+        free(v->dc_key);
+        free(v->dc_data);
+        v->dc_key = NULL;
+        v->dc_data = NULL;
+        return;
+    }
+    v->dc_slots = (uint32_t)n;
+}
+
+/* the cached data of block key, or NULL */
+static uint8_t *dc_get(FFSVol *v, uint32_t key)
+{
+    if (!v->dc_slots) {
+        return NULL;
+    }
+    uint32_t i = key % v->dc_slots;
+    return v->dc_key[i] == key + 1 ? v->dc_data + (uint64_t)i * v->bsize : NULL;
+}
+
+static void dc_put(FFSVol *v, uint32_t key, const void *data)
+{
+    if (v->dc_slots) {
+        uint32_t i = key % v->dc_slots;
+        memcpy(v->dc_data + (uint64_t)i * v->bsize, data, v->bsize);
+        v->dc_key[i] = key + 1;
+    }
 }
 
 uint32_t ffs_dostype(FFSVol *v) { return v->dostype; }
@@ -470,8 +570,8 @@ int ffs_locate(FFSVol *v, uint32_t dir, const char *path, uint32_t *key)
             }
             cur = par;
         } else {
-            if (len > (v->longname ? 107u : 30u)) {
-                return FFS_ERR_INVALID_COMPONENT_NAME;
+            if (len > max_name(v)) {
+                len = max_name(v); /* as FFS: a long name finds its cut entry */
             }
             uint32_t k = 0;
             e = dir_find(v, cur, (const uint8_t *)path, len, &k);
@@ -557,8 +657,11 @@ static int raw_read_run(FFSVol *v, uint32_t key, uint32_t count, void *buf)
     if (key >= v->num_blocks || count > v->num_blocks - key) {
         return FFS_ERR_OBJECT_NOT_FOUND;
     }
-    return v->io(v->opaque, v->part_offset + (uint64_t)key * v->bsize, buf, count * v->bsize, false)
-               ? FFS_ERR_NOT_A_DOS_DISK : FFS_OK;
+    if (v->io(v->opaque, v->part_offset + (uint64_t)key * v->bsize, buf, count * v->bsize, false)) {
+        return FFS_ERR_NOT_A_DOS_DISK;
+    }
+    pend_overlay(v, key, count, buf);
+    return FFS_OK;
 }
 
 /*
@@ -585,7 +688,7 @@ int ffs_read(FFSVol *v, uint32_t key, uint64_t pos, void *buf, uint32_t len, uin
         len = (uint32_t)(size - pos);
     }
     uint32_t per = v->longs - 56;
-    uint32_t li = (uint32_t)(pos / v->bsize); /* index in the current list block */
+    uint32_t li = (uint32_t)(pos / v->dsize); /* index in the current list block */
     const uint8_t *lb = h;
     while (li >= per) {
         uint32_t k = W(v, lb, -2);
@@ -629,23 +732,46 @@ int ffs_read(FFSVol *v, uint32_t key, uint64_t pos, void *buf, uint32_t len, uin
             e = FFS_ERR_SEEK_ERROR;
             break;
         }
-        uint32_t off = (uint32_t)(pos % v->bsize), n;
-        if (off == 0 && len >= v->bsize) {
-            /* whole blocks: as many consecutive ones as this list block has */
+        uint32_t off = (uint32_t)(pos % v->dsize), n;
+        const uint8_t *cached = dc_get(v, dk);
+        if (v->ffs && off == 0 && len >= v->bsize && cached) {
+            memcpy(out, cached, v->bsize);
+            n = v->bsize;
+            li++;
+        } else if (v->ffs && off == 0 && len >= v->bsize) {
+            /* whole blocks: as many consecutive uncached ones as this list
+               block has, in one read */
             uint32_t run = 1;
-            while (li + run < per && (run + 1) * v->bsize <= len && W(v, list, -51 - (int)(li + run)) == dk + run) {
+            while (li + run < per && (run + 1) * v->bsize <= len && W(v, list, -51 - (int)(li + run)) == dk + run &&
+                   !dc_get(v, dk + run)) {
                 run++;
             }
             e = raw_read_run(v, dk, run, out);
+            if (!e) {
+                for (uint32_t i = 0; i < run; i++) {
+                    dc_put(v, dk + i, out + (uint64_t)i * v->bsize);
+                }
+            }
             n = run * v->bsize;
             li += run;
         } else {
-            n = v->bsize - off < len ? v->bsize - off : len;
-            const uint8_t *d = get_block(v, dk, &e);
-            if (d) {
-                memcpy(out, d + off, n);
+            /* a partial block, or any OFS block (its data after the header) */
+            n = v->dsize - off < len ? v->dsize - off : len;
+            if (!cached) {
+                e = raw_read(v, dk, v->tmp);
+                if (!e) {
+                    dc_put(v, dk, v->tmp);
+                    cached = dc_get(v, dk) ? dc_get(v, dk) : v->tmp;
+                }
             }
-            if (off + n == v->bsize) {
+            if (cached && !v->ffs && W(v, cached, 0) != T_DATA) {
+                e = FFS_ERR_NOT_A_DOS_DISK;
+                cached = NULL;
+            }
+            if (cached) {
+                memcpy(out, cached + v->dhdr + off, n);
+            }
+            if (off + n == v->dsize) {
                 li++;
             }
         }
@@ -700,8 +826,155 @@ static int load(FFSVol *v, uint32_t key, uint8_t *buf)
     return FFS_OK;
 }
 
-/* writes buf as block key; chk_word: where the checksum goes (sum of all
-   words = 0), CHK_NONE for data blocks */
+static int dc_flush_dirty(FFSVol *v);
+
+static void dc_mark(FFSVol *v, uint32_t dir)
+{
+    if (!dir || v->dirty_all) {
+        return;
+    }
+    for (uint32_t i = 0; i < v->dirty_n; i++) {
+        if (v->dirty[i] == dir) {
+            return;
+        }
+    }
+    if (v->dirty_n == sizeof v->dirty / sizeof v->dirty[0]) {
+        v->dirty_all = true; /* too many: every directory at commit */
+        return;
+    }
+    v->dirty[v->dirty_n++] = dir;
+}
+
+/* the pending entry of block key, or -1 */
+static int64_t pend_find(FFSVol *v, uint32_t key)
+{
+    if (!v->pend_hsize) {
+        return -1;
+    }
+    for (uint32_t h = (key * 2654435761u) & (v->pend_hsize - 1);; h = (h + 1) & (v->pend_hsize - 1)) {
+        uint32_t i = v->pend_hash[h];
+        if (!i) {
+            return -1;
+        }
+        if (v->pend_key[i - 1] == key) {
+            return i - 1;
+        }
+    }
+}
+
+static void pend_index(FFSVol *v, uint32_t i)
+{
+    uint32_t h = (v->pend_key[i] * 2654435761u) & (v->pend_hsize - 1);
+    while (v->pend_hash[h]) {
+        h = (h + 1) & (v->pend_hsize - 1);
+    }
+    v->pend_hash[h] = i + 1;
+}
+
+/* queues block key for writing; false: out of memory */
+static bool pend_put(FFSVol *v, uint32_t key, const uint8_t *buf)
+{
+    int64_t i = pend_find(v, key);
+    if (i >= 0) {
+        memcpy(v->pend_data + (uint64_t)i * v->bsize, buf, v->bsize);
+        return true;
+    }
+    if (v->pend_n == v->pend_cap) {
+        uint32_t cap = v->pend_cap ? v->pend_cap * 2 : 64;
+        uint32_t *nk = realloc(v->pend_key, cap * sizeof *nk);
+        if (nk) {
+            v->pend_key = nk;
+        }
+        uint8_t *nd = nk ? realloc(v->pend_data, (uint64_t)cap * v->bsize) : NULL;
+        if (nd) {
+            v->pend_data = nd;
+        }
+        uint32_t *nh = nd ? calloc(cap * 2, sizeof *nh) : NULL;
+        if (!nh) {
+            return false;
+        }
+        free(v->pend_hash);
+        v->pend_hash = nh;
+        v->pend_hsize = cap * 2;
+        v->pend_cap = cap;
+        for (uint32_t j = 0; j < v->pend_n; j++) {
+            pend_index(v, j);
+        }
+    }
+    v->pend_key[v->pend_n] = key;
+    memcpy(v->pend_data + (uint64_t)v->pend_n * v->bsize, buf, v->bsize);
+    pend_index(v, v->pend_n);
+    v->pend_n++;
+    return true;
+}
+
+static int cmp_pend(const void *a, const void *b)
+{
+    uint64_t x = *(const uint64_t *)a, y = *(const uint64_t *)b;
+    return x < y ? -1 : x > y;
+}
+
+int ffs_commit(FFSVol *v)
+{
+    if (v->dircache && (v->dirty_n || v->dirty_all)) {
+        int de = dc_flush_dirty(v);
+        if (de && !v->pend_err) {
+            v->pend_err = de;
+        }
+    }
+    int e = v->pend_err;
+    v->pend_err = FFS_OK;
+    if (!v->pend_n) {
+        return e;
+    }
+    /* by block number: key << 32 | entry */
+    uint64_t *ord = malloc((uint64_t)v->pend_n * sizeof *ord);
+    uint8_t *run = ord ? malloc((uint64_t)v->pend_n * v->bsize) : NULL;
+    if (!run) {
+        /* no memory for runs: one write per block */
+        for (uint32_t i = 0; i < v->pend_n; i++) {
+            if (v->io(v->opaque, v->part_offset + (uint64_t)v->pend_key[i] * v->bsize,
+                      v->pend_data + (uint64_t)i * v->bsize, v->bsize, true)) {
+                e = FFS_ERR_DISK_WRITE_PROTECTED;
+            }
+        }
+    } else {
+        for (uint32_t i = 0; i < v->pend_n; i++) {
+            ord[i] = (uint64_t)v->pend_key[i] << 32 | i;
+        }
+        qsort(ord, v->pend_n, sizeof *ord, cmp_pend);
+        for (uint32_t i = 0; i < v->pend_n;) {
+            uint32_t first = (uint32_t)(ord[i] >> 32), n = 0;
+            while (i + n < v->pend_n && (uint32_t)(ord[i + n] >> 32) == first + n) {
+                memcpy(run + (uint64_t)n * v->bsize, v->pend_data + (uint64_t)(uint32_t)ord[i + n] * v->bsize,
+                       v->bsize);
+                n++;
+            }
+            if (v->io(v->opaque, v->part_offset + (uint64_t)first * v->bsize, run, n * v->bsize, true)) {
+                e = FFS_ERR_DISK_WRITE_PROTECTED;
+            }
+            i += n;
+        }
+    }
+    free(run);
+    free(ord);
+    v->pend_n = 0;
+    memset(v->pend_hash, 0, v->pend_hsize * sizeof *v->pend_hash);
+    /* keep a large buffer from one big write from staying around */
+    if (v->pend_cap > 4096) {
+        free(v->pend_key);
+        free(v->pend_data);
+        free(v->pend_hash);
+        v->pend_key = v->pend_hash = NULL;
+        v->pend_data = NULL;
+        v->pend_cap = v->pend_hsize = 0;
+    }
+    return e;
+}
+
+/* writes buf as block key (queued until ffs_commit; the caches have it at
+   once); chk_word: where the checksum goes (sum of all words = 0),
+   CHK_NONE for data blocks */
 static int store(FFSVol *v, uint32_t key, uint8_t *buf, int chk_word)
 {
     if (chk_word >= 0) {
@@ -712,14 +985,34 @@ static int store(FFSVol *v, uint32_t key, uint8_t *buf, int chk_word)
         }
         put_be32(buf + 4 * chk_word, (uint32_t)-sum);
     }
-    if (key >= v->num_blocks ||
-        v->io(v->opaque, v->part_offset + (uint64_t)key * v->bsize, buf, v->bsize, true)) {
+    if (key >= v->num_blocks) {
         return FFS_ERR_DISK_WRITE_PROTECTED;
     }
+    if (!pend_put(v, key, buf)) {
+        /* no memory to queue it: write it now */
+        if (v->io(v->opaque, v->part_offset + (uint64_t)key * v->bsize, buf, v->bsize, true)) {
+            return FFS_ERR_DISK_WRITE_PROTECTED;
+        }
+    }
+    if (v->dircache && !v->dc_busy && chk_word == 5 && W(v, buf, 0) == T_SHORT) {
+        /* an entry changed: its directory's cache; a directory's hash
+           table may have changed: its own */
+        int32_t st = (int32_t)W(v, buf, -1);
+        if (st == FFS_ST_ROOT || st == FFS_ST_USERDIR) {
+            dc_mark(v, key);
+        }
+        if (st != FFS_ST_ROOT) {
+            dc_mark(v, W(v, buf, -3));
+        }
+    }
     CacheSlot *s = &v->cache[key % CACHE_SLOTS];
-    memcpy(s->data, buf, v->bsize);
-    s->key = key;
-    s->valid = true;
+    if (chk_word >= 0 || (s->valid && s->key == key)) {
+        /* metadata into the block cache; data only where it was there */
+        memcpy(s->data, buf, v->bsize);
+        s->key = key;
+        s->valid = true;
+    }
+    dc_put(v, key, buf); /* every write keeps the data cache current */
     return FFS_OK;
 }
 
@@ -885,12 +1178,346 @@ static int flush_meta(FFSVol *v, const FFSDate *now)
     return store(v, v->root, b, 5);
 }
 
+/* ---- directory caches (DOS\4, \5) ----
+ * A directory's header has its first cache block in the extension field
+ * (L-2). A cache block: type 33, own key, parent, record count, next block,
+ * checksum, then records from byte 24, each: entry key, size, protection,
+ * uid, gid (16 bits), days, minutes, ticks (16 bits), secondary type (one
+ * byte), name and comment (length byte each), padded to an even length.
+ * Records do not cross blocks; a directory always has at least one block.
+ * A directory's cache is rebuilt from its hash table whenever something in
+ * it changed (dc_mark), before the operation's writes go out.
+ */
+
+/* the records of directory dir into *out (*len bytes); NULL on error */
+static uint8_t *dc_records(FFSVol *v, uint32_t dir, uint32_t *len, uint32_t *count, int *err)
+{
+    uint8_t *d = malloc(v->bsize);
+    uint32_t cap = 4096, n = 0, c = 0;
+    uint8_t *out = malloc(cap);
+    *err = FFS_OK;
+    if (!d || !out || (*err = load(v, dir, d)) != FFS_OK) {
+        *err = *err ? *err : FFS_ERR_NO_FREE_STORE;
+        free(d);
+        free(out);
+        return NULL;
+    }
+    for (uint32_t slot = 0; slot < v->hash_size && !*err; slot++) {
+        uint32_t k = W(v, d, 6 + (int)slot);
+        for (int guard = 0; k && guard < 1000000; guard++) {
+            const uint8_t *h = get_header(v, k, err);
+            if (!h) {
+                break;
+            }
+            uint32_t nlen, clen;
+            const uint8_t *nm = entry_name(v, h, &nlen);
+            const uint8_t *cm = h + 4 * (v->longs - 46);
+            clen = cm[0] > 79 ? 79 : cm[0];
+            uint32_t rlen = (25 + nlen + clen + 1) & ~1u;
+            if (n + rlen > cap) {
+                cap = (n + rlen) * 2;
+                uint8_t *no = realloc(out, cap);
+                if (!no) {
+                    *err = FFS_ERR_NO_FREE_STORE;
+                    break;
+                }
+                out = no;
+            }
+            uint8_t *r = out + n;
+            int32_t st = (int32_t)W(v, h, -1);
+            memset(r, 0, rlen);
+            put_be32(r, k);
+            put_be32(r + 4, st == FFS_ST_FILE ? W(v, h, -47) : 0);
+            put_be32(r + 8, W(v, h, -48));
+            r[16] = (uint8_t)(W(v, h, -23) >> 8);
+            r[17] = (uint8_t)W(v, h, -23);
+            r[18] = (uint8_t)(W(v, h, -22) >> 8);
+            r[19] = (uint8_t)W(v, h, -22);
+            r[20] = (uint8_t)(W(v, h, -21) >> 8);
+            r[21] = (uint8_t)W(v, h, -21);
+            r[22] = (uint8_t)st;
+            r[23] = (uint8_t)nlen;
+            memcpy(r + 24, nm, nlen);
+            r[24 + nlen] = (uint8_t)clen;
+            memcpy(r + 25 + nlen, cm + 1, clen);
+            n += rlen;
+            c++;
+            k = W(v, h, -4);
+        }
+    }
+    free(d);
+    if (*err) {
+        free(out);
+        return NULL;
+    }
+    *len = n;
+    *count = c;
+    return out;
+}
+
+/* the size of the record at r */
+static uint32_t dc_rec_len(const uint8_t *r)
+{
+    return (25 + r[23] + r[24 + r[23]] + 1) & ~1u;
+}
+
+/* the cache block chain of dir (up to max keys) */
+static uint32_t dc_chain(FFSVol *v, uint32_t dir, uint32_t *keys, uint32_t max)
+{
+    int e;
+    const uint8_t *d = get_header(v, dir, &e);
+    uint32_t n = 0, k = d ? W(v, d, -2) : 0;
+    while (k && n < max) {
+        const uint8_t *b = get_block(v, k, &e);
+        if (!b || W(v, b, 0) != T_DIRCACHE || W(v, b, 1) != k) {
+            break;
+        }
+        keys[n++] = k;
+        k = W(v, b, 4);
+    }
+    return n;
+}
+
+#define DC_MAX_BLOCKS 65536
+
+static int dc_rebuild(FFSVol *v, uint32_t dir)
+{
+    int e;
+    {
+        const uint8_t *d = get_header(v, dir, &e);
+        int32_t st = d ? (int32_t)W(v, d, -1) : 0;
+        if (!d || W(v, d, 0) != T_SHORT || (st != FFS_ST_ROOT && st != FFS_ST_USERDIR)) {
+            return FFS_OK; /* no longer a directory (deleted meanwhile) */
+        }
+    }
+    uint32_t len, count;
+    uint8_t *recs = dc_records(v, dir, &len, &count, &e);
+    if (!recs) {
+        return e;
+    }
+    uint32_t room = v->bsize - 24;
+    /* how many blocks: records do not cross blocks */
+    uint32_t need = 1;
+    for (uint32_t off = 0, used = 0; off < len;) {
+        uint32_t rl = dc_rec_len(recs + off);
+        if (used + rl > room) {
+            need++;
+            used = 0;
+        }
+        used += rl;
+        off += rl;
+    }
+    uint32_t *keys = malloc((need > 64 ? need : 64) * sizeof *keys);
+    uint32_t *old = malloc(DC_MAX_BLOCKS * sizeof *old);
+    uint8_t *b = malloc(v->bsize);
+    if (!keys || !old || !b) {
+        e = FFS_ERR_NO_FREE_STORE;
+        goto out;
+    }
+    uint32_t nold = dc_chain(v, dir, old, DC_MAX_BLOCKS);
+    for (uint32_t i = 0; i < need; i++) {
+        if (i < nold) {
+            keys[i] = old[i];
+        } else if ((e = alloc_block(v, i ? keys[i - 1] : dir, &keys[i])) != FFS_OK) {
+            goto out;
+        }
+    }
+    for (uint32_t i = need; i < nold; i++) {
+        free_block(v, old[i]);
+    }
+    uint32_t off = 0;
+    for (uint32_t i = 0; i < need; i++) {
+        memset(b, 0, v->bsize);
+        uint32_t used = 0, nrec = 0;
+        while (off < len && used + dc_rec_len(recs + off) <= room) {
+            uint32_t rl = dc_rec_len(recs + off);
+            memcpy(b + 24 + used, recs + off, rl);
+            used += rl;
+            off += rl;
+            nrec++;
+        }
+        PW(v, b, 0, T_DIRCACHE);
+        PW(v, b, 1, keys[i]);
+        PW(v, b, 2, dir);
+        PW(v, b, 3, nrec);
+        PW(v, b, 4, i + 1 < need ? keys[i + 1] : 0);
+        if ((e = store(v, keys[i], b, 5)) != FFS_OK) {
+            goto out;
+        }
+    }
+    if (!nold || old[0] != keys[0]) {
+        if ((e = load(v, dir, b)) == FFS_OK) {
+            PW(v, b, -2, keys[0]);
+            e = store(v, dir, b, 5);
+        }
+    }
+out:
+    free(recs);
+    free(keys);
+    free(old);
+    free(b);
+    return e;
+}
+
+/* frees the cache blocks of a directory that is deleted */
+static void dc_free_chain(FFSVol *v, uint32_t dir)
+{
+    uint32_t *keys = malloc(DC_MAX_BLOCKS * sizeof *keys);
+    if (keys) {
+        uint32_t n = dc_chain(v, dir, keys, DC_MAX_BLOCKS);
+        for (uint32_t i = 0; i < n; i++) {
+            free_block(v, keys[i]);
+        }
+        free(keys);
+    }
+}
+
+/* every directory below dir (for dirty_all) */
+static int dc_rebuild_tree(FFSVol *v, uint32_t dir, int depth)
+{
+    int e = dc_rebuild(v, dir);
+    uint8_t *d = malloc(v->bsize);
+    if (!d || depth > 100) {
+        free(d);
+        return e;
+    }
+    if (load(v, dir, d) == FFS_OK) {
+        for (uint32_t slot = 0; slot < v->hash_size && !e; slot++) {
+            for (uint32_t k = W(v, d, 6 + (int)slot); k && !e;) {
+                int ge;
+                const uint8_t *h = get_header(v, k, &ge);
+                if (!h) {
+                    break;
+                }
+                uint32_t next = W(v, h, -4);
+                if ((int32_t)W(v, h, -1) == FFS_ST_USERDIR) {
+                    e = dc_rebuild_tree(v, k, depth + 1);
+                }
+                k = next;
+            }
+        }
+    }
+    free(d);
+    return e;
+}
+
+static int dc_flush_dirty(FFSVol *v)
+{
+    int e = FFS_OK;
+    v->dc_busy = true;
+    if (v->dirty_all) {
+        e = dc_rebuild_tree(v, v->root, 0);
+    } else {
+        for (uint32_t i = 0; i < v->dirty_n && !e; i++) {
+            e = dc_rebuild(v, v->dirty[i]);
+        }
+    }
+    /* new or freed cache blocks: the bitmap */
+    int e2 = flush_meta(v, NULL);
+    v->dc_busy = false;
+    v->dirty_n = 0;
+    v->dirty_all = false;
+    return e ? e : e2;
+}
+
+int ffs_check_dircache(FFSVol *v, uint32_t dir, int depth)
+{
+    int e, bad = 0;
+    if (!v->dircache) {
+        return 0;
+    }
+    uint32_t len, count;
+    uint8_t *want = dc_records(v, dir, &len, &count, &e);
+    uint32_t *keys = malloc(DC_MAX_BLOCKS * sizeof *keys);
+    if (!want || !keys) {
+        free(want);
+        free(keys);
+        fprintf(stderr, "dircache: directory %u unreadable\n", dir);
+        return 1;
+    }
+    uint32_t n = dc_chain(v, dir, keys, DC_MAX_BLOCKS), have = 0;
+    if (!n) {
+        fprintf(stderr, "dircache: directory %u has no cache block\n", dir);
+        bad++;
+    }
+    /* every stored record must be one we want, and all of them there */
+    uint8_t *seen = calloc(count + 1, 1);
+    for (uint32_t i = 0; i < n && seen; i++) {
+        const uint8_t *b = get_block(v, keys[i], &e);
+        if (!b || W(v, b, 2) != dir) {
+            fprintf(stderr, "dircache: block %u of directory %u: wrong parent\n", keys[i], dir);
+            bad++;
+            continue;
+        }
+        uint32_t nr = W(v, b, 3), off = 24;
+        for (uint32_t r = 0; r < nr; r++) {
+            if (off + 25 > v->bsize || off + dc_rec_len(b + off) > v->bsize) {
+                fprintf(stderr, "dircache: block %u: record %u outside the block\n", keys[i], r);
+                bad++;
+                break;
+            }
+            uint32_t rl = dc_rec_len(b + off), wo = 0, idx = 0;
+            bool found = false;
+            while (wo < len) {
+                uint32_t wl = dc_rec_len(want + wo);
+                /* uid/gid (12..15) are not compared */
+                if (wl == rl && !memcmp(want + wo, b + off, 12) && !memcmp(want + wo + 16, b + off + 16, rl - 16)) {
+                    found = true;
+                    if (seen[idx]) {
+                        fprintf(stderr, "dircache: directory %u: record twice\n", dir);
+                        bad++;
+                    }
+                    seen[idx] = 1;
+                    break;
+                }
+                wo += wl;
+                idx++;
+            }
+            if (!found) {
+                fprintf(stderr, "dircache: directory %u: stale record for %u (%.*s)\n", dir, be32(b + off),
+                        b[off + 23], b + off + 24);
+                bad++;
+            }
+            have++;
+            off += rl;
+        }
+    }
+    for (uint32_t i = 0; seen && i < count; i++) {
+        if (!seen[i]) {
+            fprintf(stderr, "dircache: directory %u: an entry has no record\n", dir);
+            bad++;
+        }
+    }
+    free(seen);
+    free(keys);
+    free(want);
+    /* the subdirectories */
+    uint8_t *d = malloc(v->bsize);
+    if (d && load(v, dir, d) == FFS_OK && depth < 100) {
+        for (uint32_t slot = 0; slot < v->hash_size; slot++) {
+            for (uint32_t k = W(v, d, 6 + (int)slot); k;) {
+                const uint8_t *h = get_header(v, k, &e);
+                if (!h) {
+                    break;
+                }
+                uint32_t next = W(v, h, -4);
+                if ((int32_t)W(v, h, -1) == FFS_ST_USERDIR) {
+                    bad += ffs_check_dircache(v, k, depth + 1);
+                }
+                k = next;
+            }
+        }
+    }
+    free(d);
+    return bad;
+}
+
 /* ---- entry headers ---- */
 
 static int check_name(FFSVol *v, const char *name, uint32_t *len)
 {
     uint32_t n = (uint32_t)strlen(name);
-    if (n == 0 || n > (v->longname ? 107u : 30u)) {
+    if (n == 0) {
         return FFS_ERR_INVALID_COMPONENT_NAME;
     }
     for (uint32_t i = 0; i < n; i++) {
@@ -898,7 +1525,7 @@ static int check_name(FFSVol *v, const char *name, uint32_t *len)
             return FFS_ERR_INVALID_COMPONENT_NAME;
         }
     }
-    *len = n;
+    *len = name_len(v, name);
     return FFS_OK;
 }
 
@@ -907,7 +1534,7 @@ static int check_name(FFSVol *v, const char *name, uint32_t *len)
 static int put_name_comment(FFSVol *v, uint8_t *b, uint32_t key, const char *name, const char *comment)
 {
     int e;
-    uint32_t nlen = (uint32_t)strlen(name), clen = (uint32_t)strlen(comment);
+    uint32_t nlen = name_len(v, name), clen = (uint32_t)strlen(comment);
     if (v->longname) {
         uint32_t old_cb = W(v, b, -18), cb = 0;
         uint8_t *p = b + 4 * (v->longs - 46);
@@ -1012,7 +1639,7 @@ static int dir_link(FFSVol *v, uint32_t dir, uint32_t key, const char *name)
         free(h);
         return FFS_ERR_NO_FREE_STORE;
     }
-    uint32_t slot = 6 + name_hash(v, (const uint8_t *)name, (uint32_t)strlen(name));
+    uint32_t slot = 6 + name_hash(v, (const uint8_t *)name, name_len(v, name));
     e = load(v, dir, d);
     if (!e) {
         e = load(v, key, h);
@@ -1289,6 +1916,34 @@ static int bl_write(FFSVol *v, uint32_t key, BlockList *l, uint64_t size, const 
     return e;
 }
 
+/* OFS data block header of block idx of file key (list l, file size) */
+static void ofs_data_header(FFSVol *v, uint8_t *b, uint32_t key, const BlockList *l, uint32_t idx, uint64_t size)
+{
+    uint64_t start = (uint64_t)idx * v->dsize;
+    uint32_t n = size > start ? (uint32_t)MIN_U64(size - start, v->dsize) : 0;
+    PW(v, b, 0, T_DATA);
+    PW(v, b, 1, key);
+    PW(v, b, 2, idx + 1);
+    PW(v, b, 3, n);
+    PW(v, b, 4, idx + 1 < l->n ? l->data[idx + 1] : 0);
+}
+
+/* rewrites the header of OFS data block idx (next pointer, data size) */
+static int ofs_fix_block(FFSVol *v, uint32_t key, const BlockList *l, uint32_t idx, uint64_t size)
+{
+    uint8_t *b = malloc(v->bsize);
+    if (!b) {
+        return FFS_ERR_NO_FREE_STORE;
+    }
+    int e = load(v, l->data[idx], b);
+    if (!e) {
+        ofs_data_header(v, b, key, l, idx, size);
+        e = store(v, l->data[idx], b, 5);
+    }
+    free(b);
+    return e;
+}
+
 int ffs_write(FFSVol *v, uint32_t key, uint64_t pos, const void *buf, uint32_t len,
               const FFSDate *now, uint32_t *done)
 {
@@ -1318,7 +1973,8 @@ int ffs_write(FFSVol *v, uint32_t key, uint64_t pos, const void *buf, uint32_t l
         return e;
     }
     uint64_t end = pos + len;
-    uint32_t need = (uint32_t)((end + v->bsize - 1) / v->bsize);
+    uint32_t need = (uint32_t)((end + v->dsize - 1) / v->dsize);
+    uint32_t old_n = l.n;
     /* new data blocks, following the last one */
     if (need > l.n) {
         uint32_t *nd = realloc(l.data, need * 4);
@@ -1336,28 +1992,34 @@ int ffs_write(FFSVol *v, uint32_t key, uint64_t pos, const void *buf, uint32_t l
             l.n++;
         }
     }
-    uint32_t avail = l.n * v->bsize > pos ? (uint32_t)MIN_U64((uint64_t)l.n * v->bsize - pos, len) : 0;
+    uint32_t avail = (uint64_t)l.n * v->dsize > pos ? (uint32_t)MIN_U64((uint64_t)l.n * v->dsize - pos, len) : 0;
+    uint64_t new_size = pos + avail > size ? pos + avail : size;
     uint8_t *b = malloc(v->bsize);
     const uint8_t *in = buf;
     uint64_t p = pos;
+    uint32_t first_idx = (uint32_t)(pos / v->dsize);
     while (!e && *done < avail) {
-        uint32_t idx = (uint32_t)(p / v->bsize), off = (uint32_t)(p % v->bsize);
-        uint32_t n = v->bsize - off < avail - *done ? v->bsize - off : avail - *done;
-        if (off == 0 && n == v->bsize) {
-            memcpy(b, in, v->bsize);
+        uint32_t idx = (uint32_t)(p / v->dsize), off = (uint32_t)(p % v->dsize);
+        uint32_t n = v->dsize - off < avail - *done ? v->dsize - off : avail - *done;
+        if (off == 0 && n == v->dsize) {
+            memset(b, 0, v->dhdr);
+            memcpy(b + v->dhdr, in, v->dsize);
         } else {
             /* partial block: keep what is there (beyond the old end: zeros) */
-            if ((uint64_t)idx * v->bsize < size) {
+            if ((uint64_t)idx * v->dsize < size) {
                 e = load(v, l.data[idx], b);
             } else {
                 memset(b, 0, v->bsize);
             }
             if (!e) {
-                memcpy(b + off, in, n);
+                memcpy(b + v->dhdr + off, in, n);
             }
         }
+        if (!e && !v->ffs) {
+            ofs_data_header(v, b, key, &l, idx, new_size);
+        }
         if (!e) {
-            e = store(v, l.data[idx], b, CHK_NONE);
+            e = store(v, l.data[idx], b, v->ffs ? CHK_NONE : 5);
         }
         if (!e) {
             in += n;
@@ -1366,11 +2028,23 @@ int ffs_write(FFSVol *v, uint32_t key, uint64_t pos, const void *buf, uint32_t l
         }
     }
     free(b);
-    uint64_t new_size = pos + *done > size ? pos + *done : size;
+    new_size = pos + *done > size ? pos + *done : size;
     /* blocks allocated beyond what was written (disk full part way) */
-    uint32_t used = (uint32_t)((new_size + v->bsize - 1) / v->bsize);
+    uint32_t used = (uint32_t)((new_size + v->dsize - 1) / v->dsize);
     while (l.n > used) {
         free_block(v, l.data[--l.n]);
+    }
+    if (!v->ffs) {
+        /* OFS: the block before the written range (its next pointer, and
+           its size when it was the last one) and the new last block */
+        if (first_idx > 0 && first_idx - 1 < l.n && first_idx - 1 < old_n) {
+            int ex = ofs_fix_block(v, key, &l, first_idx - 1, new_size);
+            e = e ? e : ex;
+        }
+        if (l.n) {
+            int ex = ofs_fix_block(v, key, &l, l.n - 1, new_size);
+            e = e ? e : ex;
+        }
     }
     int e2 = bl_write(v, key, &l, new_size, now);
     bl_free(&l);
@@ -1417,9 +2091,17 @@ int ffs_set_size(FFSVol *v, uint32_t key, uint64_t size, const FFSDate *now)
     if (e) {
         return e;
     }
-    uint32_t need = (uint32_t)((size + v->bsize - 1) / v->bsize);
+    uint32_t need = (uint32_t)((size + v->dsize - 1) / v->dsize);
     while (l.n > need) {
         free_block(v, l.data[--l.n]);
+    }
+    if (!v->ffs && l.n) {
+        /* OFS: the new last block ends the chain */
+        e = ofs_fix_block(v, key, &l, l.n - 1, size);
+        if (e) {
+            bl_free(&l);
+            return e;
+        }
     }
     e = bl_write(v, key, &l, size, now);
     bl_free(&l);
@@ -1428,6 +2110,73 @@ int ffs_set_size(FFSVol *v, uint32_t key, uint64_t size, const FFSDate *now)
 }
 
 /* ---- delete, rename ---- */
+
+/*
+ * Deleting an object that hard links point at: the object takes the place
+ * of the first link in its chain (the newest one), with that link's name,
+ * protection, date and comment (as FFS does), keeping its own header block
+ * (so data blocks and the other links stay valid). The link's block is
+ * freed.
+ */
+static int move_to_link(FFSVol *v, uint32_t dir, uint32_t key, uint8_t *b, const FFSDate *now)
+{
+    int e;
+    uint32_t lk = W(v, b, -10);
+    uint8_t *lb = malloc(v->bsize);
+    char lname[112], comment[256];
+    if (!lb) {
+        return FFS_ERR_NO_FREE_STORE;
+    }
+    e = load(v, lk, lb);
+    if (e) {
+        goto out;
+    }
+    int32_t lt = (int32_t)W(v, lb, -1);
+    if ((lt != FFS_ST_LINKFILE && lt != FFS_ST_LINKDIR) || W(v, lb, -11) != key) {
+        e = FFS_ERR_NOT_A_DOS_DISK;
+        goto out;
+    }
+    uint32_t ldir = W(v, lb, -3), lnext = W(v, lb, -10), nlen;
+    const uint8_t *n = entry_name(v, lb, &nlen);
+    memcpy(lname, n, nlen);
+    lname[nlen] = 0;
+    get_comment(v, lk, comment);
+    uint32_t lprot = W(v, lb, -48);
+    int dat = v->longname ? -15 : -23;
+    FFSDate ldate = { W(v, lb, dat), W(v, lb, dat + 1), W(v, lb, dat + 2) };
+    e = dir_unlink(v, dir, key);
+    if (!e) {
+        e = dir_unlink(v, ldir, lk);
+    }
+    if (!e) {
+        e = load(v, key, b);
+    }
+    if (!e) {
+        e = put_name_comment(v, b, key, lname, comment);
+    }
+    if (!e) {
+        PW(v, b, -10, lnext);
+        PW(v, b, -48, lprot);
+        put_date(v, b, &ldate);
+        e = store(v, key, b, 5);
+    }
+    if (!e) {
+        e = dir_link(v, ldir, key, lname);
+    }
+    if (!e) {
+        if (v->longname && W(v, lb, -18)) {
+            free_block(v, W(v, lb, -18));
+        }
+        free_block(v, lk);
+        e = touch_dir(v, dir, now);
+    }
+    if (!e && ldir != dir) {
+        e = touch_dir(v, ldir, now);
+    }
+out:
+    free(lb);
+    return e;
+}
 
 int ffs_delete(FFSVol *v, uint32_t dir, const char *name, const FFSDate *now)
 {
@@ -1460,11 +2209,6 @@ int ffs_delete(FFSVol *v, uint32_t dir, const char *name, const FFSDate *now)
         e = FFS_ERR_DELETE_PROTECTED;
         goto out;
     }
-    if (W(v, b, -10) && (t == FFS_ST_FILE || t == FFS_ST_USERDIR)) {
-        /* the object has hard links pointing at it */
-        e = FFS_ERR_OBJECT_LINKED;
-        goto out;
-    }
     if (t == FFS_ST_USERDIR) {
         for (uint32_t i = 0; i < v->hash_size; i++) {
             if (W(v, b, 6 + (int)i)) {
@@ -1472,6 +2216,11 @@ int ffs_delete(FFSVol *v, uint32_t dir, const char *name, const FFSDate *now)
                 goto out;
             }
         }
+    }
+    if (W(v, b, -10) && (t == FFS_ST_FILE || t == FFS_ST_USERDIR)) {
+        /* hard links point at the object: it moves to its newest link */
+        e = move_to_link(v, dir, key, b, now);
+        goto out;
     }
     if (t == FFS_ST_LINKFILE || t == FFS_ST_LINKDIR) {
         /* take this link out of the target's link chain */
@@ -1518,6 +2267,9 @@ int ffs_delete(FFSVol *v, uint32_t dir, const char *name, const FFSDate *now)
     }
     if (v->longname && W(v, b, -18)) {
         free_block(v, W(v, b, -18));
+    }
+    if (t == FFS_ST_USERDIR && v->dircache) {
+        dc_free_chain(v, key);
     }
     free_block(v, key);
     e = touch_dir(v, dir, now);
@@ -1830,4 +2582,134 @@ int ffs_split_path(FFSVol *v, uint32_t dir, const char *path, uint32_t *parent, 
     }
     *leaf = slash + 1;
     return *leaf[0] ? FFS_OK : FFS_ERR_OBJECT_WRONG_TYPE;
+}
+
+/* ---- formatting ---- */
+
+int ffs_format(FFSBlockIO io, void *opaque, uint64_t part_offset, uint32_t num_blocks, uint32_t block_size,
+               uint32_t reserved, uint32_t dostype, const char *name, const FFSDate *now)
+{
+    uint32_t longs = block_size / 4, nlen = (uint32_t)strlen(name);
+    if (block_size < 512 || block_size > 65536 || (block_size & 3) || num_blocks < reserved + 8) {
+        return FFS_ERR_NOT_A_DOS_DISK;
+    }
+    if ((dostype & 0xffffff00) != 0x444f5300 || (dostype & 0xff) > 7) {
+        return FFS_ERR_NOT_A_DOS_DISK;
+    }
+    if (nlen == 0 || nlen > 30 || strchr(name, ':') || strchr(name, '/')) {
+        return FFS_ERR_INVALID_COMPONENT_NAME;
+    }
+    uint32_t variant = dostype & 0xff;
+    bool dc = variant == 4 || variant == 5;
+    uint32_t root = (num_blocks - 1 + reserved) / 2;
+    uint32_t bits = num_blocks - reserved, per = longs - 1;
+    uint32_t nbm = (bits + 32 * per - 1) / (32 * per);
+    uint32_t next = nbm > 25 ? (nbm - 25 + per - 1) / per : 0;
+    /* root, the bitmap extension blocks, the bitmap blocks, the root's
+       directory cache block: one after another from the root on */
+    uint32_t used_end = root + 1 + next + nbm + (dc ? 1 : 0);
+    if (used_end > num_blocks) {
+        return FFS_ERR_DISK_FULL;
+    }
+    uint8_t *b = calloc(1, block_size);
+    uint32_t *map = calloc(nbm * per, 4);
+    if (!b || !map) {
+        free(b);
+        free(map);
+        return FFS_ERR_NO_FREE_STORE;
+    }
+    int e = FFS_OK;
+#define FPUT(k, buf) (io(opaque, part_offset + (uint64_t)(k) * block_size, (buf), block_size, true) ? \
+                      FFS_ERR_DISK_WRITE_PROTECTED : FFS_OK)
+#define FW(i, val) put_be32(b + 4 * ((i) < 0 ? (int)longs + (i) : (i)), (val))
+    /* bitmap: everything free but our blocks */
+    memset(map, 0xff, (size_t)nbm * per * 4);
+    for (uint32_t k = root; k < used_end; k++) {
+        uint32_t bit = k - reserved;
+        map[bit / 32] &= ~(1u << (bit % 32));
+    }
+    /* boot block(s): the dostype, no boot code */
+    for (uint32_t k = 0; k < reserved && !e; k++) {
+        memset(b, 0, block_size);
+        if (k == 0) {
+            put_be32(b, dostype);
+            put_be32(b + 8, root); /* where the root block is (as AmigaDOS writes it) */
+        }
+        e = FPUT(k, b);
+    }
+    /* bitmap blocks */
+    uint32_t bm0 = root + 1 + next;
+    for (uint32_t i = 0; i < nbm && !e; i++) {
+        memset(b, 0, block_size);
+        uint32_t sum = 0;
+        for (uint32_t j = 0; j < per; j++) {
+            put_be32(b + 4 * (1 + j), map[i * per + j]);
+            sum += map[i * per + j];
+        }
+        put_be32(b, (uint32_t)-sum);
+        e = FPUT(bm0 + i, b);
+    }
+    /* bitmap extension blocks: bitmap pointers after the root's 25 */
+    for (uint32_t x = 0; x < next && !e; x++) {
+        memset(b, 0, block_size);
+        for (uint32_t j = 0; j < per && 25 + x * per + j < nbm; j++) {
+            put_be32(b + 4 * j, bm0 + 25 + x * per + j);
+        }
+        put_be32(b + 4 * per, x + 1 < next ? root + 2 + x : 0);
+        e = FPUT(root + 1 + x, b);
+    }
+    /* the root's (empty) directory cache */
+    uint32_t dcb = dc ? used_end - 1 : 0;
+    if (dc && !e) {
+        memset(b, 0, block_size);
+        FW(0, T_DIRCACHE);
+        FW(1, dcb);
+        FW(2, root);
+        uint32_t sum = 0;
+        for (uint32_t i = 0; i < longs; i++) {
+            sum += be32(b + 4 * i);
+        }
+        FW(5, (uint32_t)-sum);
+        e = FPUT(dcb, b);
+    }
+    /* the root block */
+    if (!e) {
+        memset(b, 0, block_size);
+        FW(0, T_SHORT);
+        FW(3, longs - 56);
+        FW(-50, 0xffffffff);
+        for (uint32_t i = 0; i < nbm && i < 25; i++) {
+            FW(-49 + (int)i, bm0 + i);
+        }
+        FW(-24, next ? root + 1 : 0);
+        FW(-23, now->days);
+        FW(-22, now->mins);
+        FW(-21, now->ticks);
+        FW(-10, now->days);
+        FW(-9, now->mins);
+        FW(-8, now->ticks);
+        FW(-7, now->days);
+        FW(-6, now->mins);
+        FW(-5, now->ticks);
+        uint8_t *nm = b + 4 * (longs - 20);
+        nm[0] = (uint8_t)nlen;
+        memcpy(nm + 1, name, nlen);
+        FW(-2, dcb);
+        if (variant >= 6) {
+            FW(-11, used_end - root);
+            FW(-4, dostype);
+        }
+        FW(-1, (uint32_t)FFS_ST_ROOT);
+        uint32_t sum = 0;
+        for (uint32_t i = 0; i < longs; i++) {
+            sum += be32(b + 4 * i);
+        }
+        FW(5, (uint32_t)-sum);
+        e = FPUT(root, b);
+    }
+#undef FPUT
+#undef FW
+    free(b);
+    free(map);
+    return e;
 }

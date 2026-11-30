@@ -10,7 +10,8 @@ checks that
 
   stress.py FFSTEST XDFTOOL IMAGE BLOCKSIZE OPS SEED
   (NOLINKS=1: without link operations, which amitools' fsck reports as
-  invalid blocks although they are valid)
+  invalid blocks although they are valid; LONGNAMES=0: names of at most
+  30 characters, for formats without long names)
 
 SPDX-License-Identifier: GPL-2.0-or-later
 """
@@ -41,10 +42,15 @@ def run(*args, ok=True):
     return r
 
 
+# names over 30 characters only where the format has long names (DOS\6, \7)
+LONGNAMES = os.environ.get("LONGNAMES", "1") != "0"
+
+
 def name(longok=True):
-    base = rnd.choice(["a", "file", "Data", "x", "Long name with spaces", "émile", "test.info"])
+    base = rnd.choice(["a", "file", "Data", "x", "Long name with spaces" if LONGNAMES else "Name with spaces",
+                       "émile", "test.info"])
     n = f"{base}{rnd.randrange(1000)}"
-    if longok and rnd.random() < 0.2:
+    if longok and LONGNAMES and rnd.random() < 0.2:
         n += "_" + "y" * rnd.randrange(20, 80)
     return n
 
@@ -102,12 +108,19 @@ for i in range(OPS):
         files[p]["data"] = old[:size] + bytes(max(0, size - len(old)))
     elif op == "rm" and files:
         p = rnd.choice(sorted(files))
-        if any(t == p for t in hard.values()):
-            r = run("rm", p, ok=False)
-            assert r.returncode != 0, "delete of a linked file succeeded"
-            continue
         run("rm", p)
-        del files[p]
+        linked = [h for h, t in hard.items() if t == p]
+        if linked:
+            # as FFS: the file moves to its newest hard link, which stops
+            # being a link; the other links now point at the new place
+            # (with the link's protection and comment: the defaults here)
+            newp = linked[-1]
+            del hard[newp]
+            files[newp] = {"data": files.pop(p)["data"], "prot": 0, "comment": ""}
+            for h in linked[:-1]:
+                hard[h] = newp
+        else:
+            del files[p]
     elif op == "rmdir" and len(dirs) > 1:
         p = rnd.choice(sorted(dirs - {""}))
         if children(p) or any(t == p for t in hard.values()):
@@ -218,6 +231,11 @@ for p, f in list(files.items())[:400]:
     if r.returncode != 0 or open(out, "rb").read() != f["data"]:
         print("XDFTOOL READ MISMATCH", p, r.stderr[-200:])
         fail += 1
+# directory caches (DOS\4, \5): what each directory's cache should hold
+r = run("dccheck", ok=False)
+if r.returncode != 0:
+    print("DIRCACHE:", r.stderr[-2000:])
+    fail += 1
 print(f"seed {SEED}: {OPS} ops, {len(files)} files, {len(dirs) - 1} dirs, {len(links)} soft, {len(hard)} hard links; "
       f"fsck {'clean' if clean else 'NOT CLEAN'}; {fail} problems")
 sys.exit(1 if fail else 0)

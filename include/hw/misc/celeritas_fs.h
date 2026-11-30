@@ -38,7 +38,10 @@
                              (CF_MOUNT_*) | unit << 8, name = exec device
                              name -> r0 volume, r1 dostype, r2 root;
                              ERROR_NO_DISK (226) for a partition that is not
-                             on the device's drive (properties devname, unit) */
+                             on the device's drive (properties devname, unit);
+                             ERROR_NOT_A_DOS_DISK (225) with r0 set: the
+                             volume slot is kept (no file system yet: only
+                             FORMAT, REMOUNT, FLUSH and UNMOUNT work) */
 #define CF_OP_UNMOUNT  2
 #define CF_OP_VOLINFO  3  /* buf: struct CFInfo (name, date = creation,
                              size = blocks total, blocks = used); r0 block
@@ -64,6 +67,12 @@
 #define CF_OP_MAKELINK   18 /* a0 dir, name, a1 target key (hard link) or
                                a2 = 1 and name2 = soft link text -> r0 key */
 #define CF_OP_RELABEL    19 /* name */
+#define CF_OP_FLUSH      20 /* the volume's queued writes to the disk now */
+#define CF_OP_FORMAT     21 /* name = volume name, a1 dostype, a3..a5 date: a new,
+                               empty file system; then mounted -> r1 dostype,
+                               r2 root */
+#define CF_OP_REMOUNT    22 /* reads the partition again (after an inhibit)
+                               -> r1 dostype, r2 root */
 
 #define CF_MOUNT_READONLY 1
 

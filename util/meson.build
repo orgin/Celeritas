@@ -24,6 +24,7 @@ if host_os != 'windows'
 else
   util_ss.add(winmm, pathcch, synchronization)
 endif
+util_ss.add(when: linux_io_uring, if_true: files('fdmon-io_uring.c'))
 if glib_has_gslice
 endif
 util_ss.add(files('defer-call.c'))

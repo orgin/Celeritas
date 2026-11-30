@@ -177,6 +177,78 @@ int main(int argc, char **argv)
     b = eclock_now();
     report("create+write+delete", b - a, n / 4);
 
+    /* where dos.library's time goes (the parts of a Lock or Examine) */
+    char dev[300];
+    snprintf(dev, sizeof dev, "%s", argv[1]);
+    char *colon = strchr(dev, ':');
+    if (colon) {
+        colon[1] = 0;
+    }
+    a = eclock_now();
+    for (long i = 0; i < n; i++) {
+        struct DevProc *dp = IDOS->GetDeviceProcFlags(file, NULL, 0);
+        IDOS->FreeDeviceProc(dp);
+    }
+    b = eclock_now();
+    report("part:getdeviceproc", b - a, n);
+    if (colon) {
+        *colon = 0; /* the device or volume name alone */
+        a = eclock_now();
+        for (long i = 0; i < n; i++) {
+            struct DosList *dl = IDOS->LockDosList(LDF_ALL | LDF_READ);
+            IDOS->FindDosEntry(dl, dev, LDF_ALL);
+            IDOS->UnLockDosList(LDF_ALL | LDF_READ);
+        }
+        b = eclock_now();
+        report("part:finddosentry", b - a, n);
+    }
+    a = eclock_now();
+    for (long i = 0; i < n; i++) {
+        IDOS->FreeDosObject(DOS_LOCK, IDOS->AllocDosObjectTags(DOS_LOCK, TAG_END));
+    }
+    b = eclock_now();
+    report("part:alloc-lock", b - a, n);
+    a = eclock_now();
+    for (long i = 0; i < n; i++) {
+        IDOS->FreeDosObject(DOS_EXAMINEDATA,
+                            IDOS->AllocDosObjectTags(DOS_EXAMINEDATA, ADO_ExamineData_NameSize, 8,
+                                                     ADO_ExamineData_CommentSize, 1, ADO_ExamineData_LinkSize, 1,
+                                                     TAG_END));
+    }
+    b = eclock_now();
+    report("part:alloc-examinedata", b - a, n);
+    a = eclock_now();
+    for (long i = 0; i < n; i++) {
+        IDOS->FreeDosObject(DOS_FILEHANDLE, IDOS->AllocDosObjectTags(DOS_FILEHANDLE, TAG_END));
+    }
+    b = eclock_now();
+    report("part:alloc-filehandle", b - a, n);
+    /* the file system's own Lock, called directly (the floor without DOS) */
+    l = IDOS->Lock(base, SHARED_LOCK);
+    struct FileSystemVectorPort *vp =
+        IDOS->GetFileSystemVectorPort(((struct Lock *)BADDR(l))->fl_Port, FS_VECTORPORT_VERSION);
+    if (vp && vp->FSV.FSLock && vp->FSV.FSUnLock) {
+        struct Lock *rel = BADDR(l);
+        a = eclock_now();
+        for (long i = 0; i < n; i++) {
+            int32 r2 = 0;
+            struct Lock *x = vp->FSV.FSLock(vp, &r2, rel, "file", SHARED_LOCK);
+            vp->FSV.FSUnLock(vp, &r2, x);
+        }
+        b = eclock_now();
+        report("part:vector-lock+unlock", b - a, n);
+        if (vp->FSV.FSExamineObj) {
+            a = eclock_now();
+            for (long i = 0; i < n; i++) {
+                int32 r2 = 0;
+                IDOS->FreeDosObject(DOS_EXAMINEDATA, vp->FSV.FSExamineObj(vp, &r2, rel, "file"));
+            }
+            b = eclock_now();
+            report("part:vector-examine", b - a, n);
+        }
+    }
+    IDOS->UnLock(l);
+
     for (int i = 0; i < 100; i++) {
         char p[700];
         snprintf(p, sizeof p, "%s/entry%03d", dname, i);
