@@ -208,10 +208,11 @@ static int cf_call(CFState *s, CPUState *cpu, uint32_t *rq)
     case CF_OP_READ: {
         uint64_t pos = ((uint64_t)a[1] << 32) | a[2];
         uint32_t len = rq[CF_RQ_LEN], va = rq[CF_RQ_BUF], total = 0;
-        uint8_t chunk[65536];
+        uint32_t csize = MIN(len, 1u << 20);
+        g_autofree uint8_t *chunk = g_malloc(csize ? csize : 1);
         r[0] = 0;
         while (len > 0) {
-            uint32_t n = MIN(len, (uint32_t)sizeof chunk), done;
+            uint32_t n = MIN(len, csize), done;
             e = ffs_read(v, a[0], pos, chunk, n, &done);
             if (e) {
                 return e;

@@ -129,7 +129,12 @@ for i in range(OPS):
                 hard[h] = np
     elif op == "comment" and files:
         p = rnd.choice(sorted(files))
-        c = rnd.choice(["", "short", "a comment of medium length " * 2, "z" * rnd.randrange(70, 79)])
+        c = rnd.choice(["", "short", "a comment of medium length " * 2, "z" * rnd.randrange(70, 80), "long" * 25])
+        if len(c) > 79:
+            # FFS allows 79 characters at most: refused, comment unchanged
+            r = run("comment", p, c, ok=False)
+            assert r.returncode != 0, "a comment over 79 characters was accepted"
+            continue
         run("comment", p, c)
         files[p]["comment"] = c
     elif op == "prot" and files:

@@ -23,6 +23,7 @@ enum {
     FFS_ERR_OBJECT_NOT_FOUND = 205,
     FFS_ERR_BAD_STREAM_NAME = 206,
     FFS_ERR_OBJECT_TOO_LARGE = 207,
+    FFS_ERR_COMMENT_TOO_BIG = 220,
     FFS_ERR_ACTION_NOT_KNOWN = 209,
     FFS_ERR_INVALID_COMPONENT_NAME = 210,
     FFS_ERR_INVALID_LOCK = 211,
@@ -60,6 +61,10 @@ enum {
 #define FFS_PROT_WRITE   (1u << 2)
 #define FFS_PROT_READ    (1u << 3)
 
+/* the longest comment, for every format: FFS (53.2) refuses longer ones and
+   cannot read them, even where a DOS\6/\7 comment block would hold more */
+#define FFS_MAX_COMMENT 79
+
 typedef struct FFSDate {
     uint32_t days, mins, ticks;
 } FFSDate;
@@ -75,7 +80,7 @@ typedef struct FFSInfo {
     FFSDate date;
     uint32_t parent;
     char name[112];         /* up to 107 characters (long names) */
-    char comment[256];      /* up to 79 (or 220 with long names) */
+    char comment[256];      /* up to FFS_MAX_COMMENT */
 } FFSInfo;
 
 typedef int (*FFSBlockIO)(void *opaque, uint64_t byte_offset, void *buf,

@@ -551,34 +551,21 @@ int ffs_dir_next(FFSVol *v, uint32_t dir, uint64_t *cursor, FFSInfo *info)
 
 /* ---- file data ---- */
 
-/* the key of data block number idx of file header key */
-static int data_block(FFSVol *v, uint32_t key, uint32_t idx, uint32_t *out)
+/* count blocks from key on, read in one go */
+static int raw_read_run(FFSVol *v, uint32_t key, uint32_t count, void *buf)
 {
-    int e;
-    uint32_t per = v->longs - 56;
-    uint32_t k = key;
-    const uint8_t *b = get_header(v, k, &e);
-    if (!b) {
-        return e;
+    if (key >= v->num_blocks || count > v->num_blocks - key) {
+        return FFS_ERR_OBJECT_NOT_FOUND;
     }
-    while (idx >= per) {
-        k = W(v, b, -2);
-        idx -= per;
-        if (!k) {
-            return FFS_ERR_SEEK_ERROR;
-        }
-        b = get_block(v, k, &e);
-        if (!b) {
-            return e;
-        }
-        if (W(v, b, 0) != T_LIST || W(v, b, 1) != k) {
-            return FFS_ERR_NOT_A_DOS_DISK;
-        }
-    }
-    *out = W(v, b, -51 - (int)idx);
-    return *out ? FFS_OK : FFS_ERR_SEEK_ERROR;
+    return v->io(v->opaque, v->part_offset + (uint64_t)key * v->bsize, buf, count * v->bsize, false)
+               ? FFS_ERR_NOT_A_DOS_DISK : FFS_OK;
 }
 
+/*
+ * Walks the file's block list once (header, then extension blocks) and
+ * reads runs of consecutive data blocks with one disk read each; partial
+ * first and last blocks go through the cache.
+ */
 int ffs_read(FFSVol *v, uint32_t key, uint64_t pos, void *buf, uint32_t len, uint32_t *done)
 {
     int e;
@@ -597,33 +584,81 @@ int ffs_read(FFSVol *v, uint32_t key, uint64_t pos, void *buf, uint32_t len, uin
     if (len > size - pos) {
         len = (uint32_t)(size - pos);
     }
-    uint8_t *out = buf;
-    while (len > 0) {
-        uint32_t idx = (uint32_t)(pos / v->bsize), off = (uint32_t)(pos % v->bsize);
-        uint32_t n = v->bsize - off < len ? v->bsize - off : len;
-        uint32_t dk = 0;
-        e = data_block(v, key, idx, &dk);
-        if (e) {
+    uint32_t per = v->longs - 56;
+    uint32_t li = (uint32_t)(pos / v->bsize); /* index in the current list block */
+    const uint8_t *lb = h;
+    while (li >= per) {
+        uint32_t k = W(v, lb, -2);
+        li -= per;
+        if (!k) {
+            return FFS_ERR_SEEK_ERROR;
+        }
+        lb = get_block(v, k, &e);
+        if (!lb) {
             return e;
         }
-        /* whole blocks go straight to the caller; partial ones via the cache */
-        if (off == 0 && n == v->bsize) {
-            e = raw_read(v, dk, out);
+        if (W(v, lb, 0) != T_LIST || W(v, lb, 1) != k) {
+            return FFS_ERR_NOT_A_DOS_DISK;
+        }
+    }
+    /* our own copy: partial blocks below go through the cache */
+    uint8_t *list = malloc(v->bsize);
+    if (!list) {
+        return FFS_ERR_NO_FREE_STORE;
+    }
+    memcpy(list, lb, v->bsize);
+    uint8_t *out = buf;
+    e = FFS_OK;
+    while (len > 0) {
+        if (li == per) {
+            uint32_t k = W(v, list, -2);
+            const uint8_t *nb = k ? get_block(v, k, &e) : NULL;
+            if (!nb) {
+                e = k ? e : FFS_ERR_SEEK_ERROR;
+                break;
+            }
+            if (W(v, nb, 0) != T_LIST || W(v, nb, 1) != k) {
+                e = FFS_ERR_NOT_A_DOS_DISK;
+                break;
+            }
+            memcpy(list, nb, v->bsize);
+            li = 0;
+        }
+        uint32_t dk = W(v, list, -51 - (int)li);
+        if (!dk) {
+            e = FFS_ERR_SEEK_ERROR;
+            break;
+        }
+        uint32_t off = (uint32_t)(pos % v->bsize), n;
+        if (off == 0 && len >= v->bsize) {
+            /* whole blocks: as many consecutive ones as this list block has */
+            uint32_t run = 1;
+            while (li + run < per && (run + 1) * v->bsize <= len && W(v, list, -51 - (int)(li + run)) == dk + run) {
+                run++;
+            }
+            e = raw_read_run(v, dk, run, out);
+            n = run * v->bsize;
+            li += run;
         } else {
+            n = v->bsize - off < len ? v->bsize - off : len;
             const uint8_t *d = get_block(v, dk, &e);
             if (d) {
                 memcpy(out, d + off, n);
             }
+            if (off + n == v->bsize) {
+                li++;
+            }
         }
         if (e) {
-            return e;
+            break;
         }
         out += n;
         pos += n;
         len -= n;
         *done += n;
     }
-    return FFS_OK;
+    free(list);
+    return e;
 }
 
 int ffs_read_softlink(FFSVol *v, uint32_t key, char *buf, uint32_t size)
@@ -879,8 +914,8 @@ static int put_name_comment(FFSVol *v, uint8_t *b, uint32_t key, const char *nam
         memset(p, 0, 112);
         p[0] = nlen;
         memcpy(p + 1, name, nlen);
-        if (clen > 220) {
-            clen = 220;
+        if (clen > FFS_MAX_COMMENT) {
+            clen = FFS_MAX_COMMENT;
         }
         if (nlen + clen <= 110) {
             p[1 + nlen] = clen;
@@ -915,8 +950,8 @@ static int put_name_comment(FFSVol *v, uint8_t *b, uint32_t key, const char *nam
         }
         PW(v, b, -18, cb);
     } else {
-        if (clen > 79) {
-            clen = 79;
+        if (clen > FFS_MAX_COMMENT) {
+            clen = FFS_MAX_COMMENT;
         }
         uint8_t *c = b + 4 * (v->longs - 46);
         memset(c, 0, 80);
@@ -1618,8 +1653,8 @@ int ffs_set_comment(FFSVol *v, uint32_t key, const char *comment)
     if (!key || key == v->root) {
         return FFS_ERR_OBJECT_WRONG_TYPE;
     }
-    if (strlen(comment) > (v->longname ? 220u : 79u)) {
-        return FFS_ERR_OBJECT_TOO_LARGE;
+    if (strlen(comment) > FFS_MAX_COMMENT) {
+        return FFS_ERR_COMMENT_TOO_BIG;
     }
     FFSInfo fi;
     int e = ffs_examine(v, key, &fi);

@@ -1,5 +1,6 @@
 /* fsinfo: prints FileSystem.resource entries and the DOS device nodes
-   (seglist, globvec, startup), to see which file system code DOS uses.
+   (seglist, globvec, startup, port and whether it is a
+   file system vector port), to see which file system code DOS uses.
    SPDX-License-Identifier: GPL-2.0-or-later */
 #include <stdio.h>
 #include <proto/exec.h>
@@ -28,6 +29,14 @@ int main(void)
         printf("DEV %-8.*s port %p seglist %08lx globvec %ld startup %08lx handler %08lx\n",
                nm ? nm[0] : 0, nm ? (const char *)nm + 1 : "", dn->dn_Port, (uint32)dn->dn_SegList,
                dn->dn_GlobVec, (uint32)dn->dn_Startup, (uint32)dn->dn_Handler);
+        if (dn->dn_Port) {
+            /* the handler's port: a vector port (FSVP) or a plain one */
+            struct MsgPort *mp = dn->dn_Port;
+            struct Task *t = mp->mp_SigTask;
+            printf("    port type %d name %s task %s fsvp %p\n", mp->mp_Node.ln_Type,
+                   mp->mp_Node.ln_Name ? mp->mp_Node.ln_Name : "-", t && t->tc_Node.ln_Name ? t->tc_Node.ln_Name : "-",
+                   IDOS->GetFileSystemVectorPort(mp, FS_VECTORPORT_VERSION));
+        }
     }
     IDOS->UnLockDosList(LDF_DEVICES | LDF_READ);
     return 0;

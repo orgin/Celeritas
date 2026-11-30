@@ -11,6 +11,7 @@ stock QEMU and on Celeritas.
 | --- | --- |
 | `guest/bsdsocket.c` | `bsdsocket.library` 4.900: the socket API passed through to the host (device `celeritas-net`, PCI 1b36:00ce). Same "main" interface as Roadshow; the vector table (`vectors.h`) is generated from the SDK's `bsdsocket.xml` by `guest/gen_vectors.py`. |
 | `guest/celaccel.c` | `celaccel.library` 1.1: memory copies done by the host (device `celeritas-accel`, PCI 1b36:00cf). It replaces exec's `CopyMem`/`CopyMemQuick` and the `memcpy`, `memmove` and `bcopy` of newlib.library and clib4.library (their shared "main" interfaces) with `SetMethod`. Copies from 320 bytes up go to the host (newlib's `memmove`/`bcopy`: 512); smaller ones stay with the original functions. |
+| `guest/celfs.c` | `celfs-handler` 0.4: FFS partitions done by the host (device `celeritas-fs`, PCI 1b36:00d0). A file system vector port: dos.library calls its functions in the caller's task, each one call to the host, without DOS packets; packets sent directly are still answered. Also the Kickstart module `celfs.kmod`, which takes over the DOS\7 file system for the partitions of the device's drive (the boot partition too) and passes all others to the FastFileSystem. With the global variable `celfs-packets` set it uses packets only (for comparisons). |
 | `guest/celprobe.c` | `CelProbe`: run from the startup script. Loads `SYS:Celeritas/bsdsocket.library` when the socket device is there (return code 0; 5 means start Roadshow as usual), then `SYS:Celeritas/celaccel.library` when the accelerator is there. |
 
 ## Tests and measurements
@@ -22,6 +23,9 @@ stock QEMU and on Celeritas.
 | `guest/ifprobe.c` | shows whether newlib's and clib4's interfaces are shared and where their copy slots point |
 | `guest/timeit.c` | runs a command and prints its time (timer.device E-clock) to the debug output |
 | `guest/crc32.c` | prints a file's size and CRC-32 to the debug output |
+| `guest/treecrc.c` | walks a directory tree with ExamineDir() and prints type, size, protection, CRC, path and comment of each entry, to compare file systems |
+| `guest/fsinfo.c` | prints a volume's InfoData |
+| `guest/dosbench.c` | time per dos.library call (Lock, Examine, Open, Read, Seek, ExamineDir, create and delete) on one volume; `tests/celeritas-ffs/dosbench-native.c` is its host counterpart |
 | `guest/celaddr.c`, `guest/sptest.c` | small probes used while profiling |
 | `bench/netbench.c` | network benchmark; one source for AmigaOS 4 and Linux |
 | `bench/netserv.c` | its server, for the host (Linux) |
