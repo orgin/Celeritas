@@ -5,7 +5,7 @@ SDK = /opt/ppc-amigaos/ppc-amigaos/SDK/include
 LIBFLAGS = -O2 -Wall -Wno-unused-parameter -fno-builtin -nostdlib -nostartfiles \
 	-I../../include/hw/misc -I$(SDK)/netinclude
 
-all: build/bsdsocket.library build/celaccel.library build/CelProbe build/timeit build/crc32 build/memtest build/ifprobe build/copybench build/memtest4 build/celfs-handler build/treecrc build/fsinfo build/dosbench build/nametest build/ifdump build/primbench build/allocbench build/dostrace build/walkbench build/matchtrace
+all: build/bsdsocket.library build/celaccel.library build/CelProbe build/timeit build/crc32 build/memtest build/ifprobe build/copybench build/memtest4 build/celfs-handler build/treecrc build/fsinfo build/dosbench build/nametest build/ifdump build/primbench build/allocbench build/dostrace build/walkbench build/matchtrace build/notifytest build/modtest
 
 build/bsdsocket.library: bsdsocket.c vectors.h ../../include/hw/misc/celeritas_net.h
 	@mkdir -p build
@@ -105,4 +105,14 @@ build/walkbench: walkbench.c eclock.h
 build/matchtrace: matchtrace.c
 	@mkdir -p build
 	$(CC) -mcrt=newlib -O2 -Wall -o $@ matchtrace.c
+	ppc-amigaos-strip $@
+
+build/notifytest: notifytest.c
+	@mkdir -p build
+	$(CC) -mcrt=newlib -O2 -Wall -o $@ notifytest.c
+	ppc-amigaos-strip $@
+
+build/modtest: modtest.c
+	@mkdir -p build
+	$(CC) -mcrt=newlib -O2 -Wall -o $@ modtest.c
 	ppc-amigaos-strip $@

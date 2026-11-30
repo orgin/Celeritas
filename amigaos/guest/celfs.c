@@ -34,12 +34,14 @@
 #include <resources/filesysres.h>
 #include <interfaces/exec.h>
 #include <interfaces/dos.h>
+#include <interfaces/utility.h>
+#include <dos/notify.h>
 #include <interfaces/expansion.h>
 #include <stdarg.h>
 #include <stddef.h>
 #include "celeritas_fs.h"
 
-#define VSTRING "celfs-handler 0.9 (30.11.2026) Celeritas"
+#define VSTRING "celfs-handler 0.10 (30.11.2026) Celeritas"
 static const char USED verstag[] = "$VER: " VSTRING;
 
 struct ExecIFace *IExec;
@@ -68,6 +70,8 @@ struct Vol {
     uint32 inhibit; /* Inhibit() count: no disk access while > 0 */
     struct MinList files;
     struct Info *batch; /* directory entries from CF_OP_DIRBATCH */
+    struct MinList nreqs; /* notification requests (struct NReq) */
+    uint32 nnreqs;
     BOOL nobatch;       /* the host has no CF_OP_DIRBATCH */
     uint32 nlocks;
     BPTR locklist; /* our locks, chained through fl_Link */
@@ -192,6 +196,7 @@ struct OpenFile {
     BOOL noread; /* read-protected: Read() fails (Open() does not, as with FFS) */
     int64 pos;
     int64 size;
+    BOOL changed; /* created, truncated or written: notify at close */
 };
 
 /* is key used by a lock or an open file (exclusive_only: by an exclusive one) */
@@ -560,6 +565,241 @@ static int32 key_call(struct Vol *v, uint32 op, uint32 key, uint32 a1, const cha
     return call(v, &rq, op);
 }
 
+/* ---- notification ----
+ * celfs does notification itself (FSAddNotify), so that changes made
+ * through its fast paths, which bypass dos.library, are seen. The rules
+ * are dos.library's own (recorded with notifytest): a change of object
+ * NAME in directory DIR notifies the requests on that object and the
+ * requests on DIR; a file's contents notify once, when it is closed after
+ * being created, truncated or written.
+ */
+struct NReq {
+    struct MinNode node;
+    struct NotifyRequest *nr;
+    uint32 parent;   /* directory key; 0 while the directory does not exist */
+    uint32 objkey;   /* the object's key when it is a directory, else 0 */
+    BOOL root;       /* the request is on the volume's root */
+    char name[112];  /* the object's name in parent */
+    char path[256];  /* the path below the root, for resolving again */
+};
+
+static struct UtilityIFace *IUtility;
+
+static int nameeq(const char *a, const char *b)
+{
+    for (;; a++, b++) {
+        char x = *a, y = *b;
+        if (x >= 'a' && x <= 'z') {
+            x -= 32;
+        }
+        if (y >= 'a' && y <= 'z') {
+            y -= 32;
+        }
+        if ((uint8)x >= 0xe0 && (uint8)x <= 0xfe && (uint8)x != 0xf7) {
+            x -= 32;
+        }
+        if ((uint8)y >= 0xe0 && (uint8)y <= 0xfe && (uint8)y != 0xf7) {
+            y -= 32;
+        }
+        if (x != y) {
+            return 0;
+        }
+        if (!x) {
+            return 1;
+        }
+    }
+}
+
+/* finds the request's directory and object again (they may have appeared) */
+static void nreq_resolve(struct Vol *v, struct NReq *n)
+{
+    n->parent = n->objkey = 0;
+    if (n->root) {
+        n->objkey = v->rootkey;
+        return;
+    }
+    uint32 len = slen(n->path), cut = len;
+    while (cut > 0 && n->path[cut - 1] != '/') {
+        cut--;
+    }
+    scopy(n->name, n->path + cut, sizeof n->name);
+    if (cut == 0) {
+        n->parent = v->rootkey;
+    } else {
+        char pp[256];
+        scopy(pp, n->path, cut); /* without the '/' */
+        uint32 k;
+        struct Info in;
+        if (h_locate(v, v->rootkey, pp, &k) || h_examine(v, k, &in) || (int32)in.w[CF_IN_TYPE] <= 0 ||
+            (int32)in.w[CF_IN_TYPE] == ST_SOFTLINK) {
+            return;
+        }
+        n->parent = k;
+    }
+    uint32 k;
+    struct Info in;
+    if (!h_locate(v, n->parent, n->name, &k) && !h_examine(v, k, &in) && (int32)in.w[CF_IN_TYPE] > 0 &&
+        (int32)in.w[CF_IN_TYPE] != ST_SOFTLINK) {
+        n->objkey = k;
+    }
+}
+
+static void nreq_fire(struct Vol *v, struct NReq *n, int32 action)
+{
+    struct NotifyRequest *nr = n->nr;
+    if (nr->nr_Flags & NRF_SEND_MESSAGE) {
+        if ((nr->nr_Flags & NRF_WAIT_REPLY) && nr->nr_MsgCount) {
+            return;
+        }
+        struct NotifyMessage *m =
+            IExec->AllocVecTags(sizeof *m, AVT_Type, MEMF_SHARED, AVT_ClearWithValue, 0, TAG_END);
+        if (!m) {
+            return;
+        }
+        m->nm_ExecMessage.mn_Node.ln_Type = NT_MESSAGE;
+        m->nm_ExecMessage.mn_ReplyPort = v->port;
+        m->nm_ExecMessage.mn_Length = sizeof *m;
+        m->nm_Class = NOTIFY_CLASS;
+        m->nm_Code = NOTIFY_CODE;
+        m->nm_NReq = nr;
+        nr->nr_MsgCount++;
+        IExec->PutMsg(nr->nr_stuff.nr_Msg.nr_Port, &m->nm_ExecMessage);
+    } else if (nr->nr_Flags & NRF_SEND_SIGNAL) {
+        IExec->Signal(nr->nr_stuff.nr_Signal.nr_Task, 1UL << nr->nr_stuff.nr_Signal.nr_SignalNum);
+    } else if (nr->nr_Flags & NRF_CALL_HOOK) {
+        if (!IUtility) {
+            struct Library *ub = IExec->OpenLibrary("utility.library", 50);
+            if (ub) {
+                IUtility = (struct UtilityIFace *)IExec->GetInterface(ub, "main", 1, NULL);
+            }
+        }
+        if (IUtility && nr->nr_stuff.nr_CallHook.nr_Hook) {
+            struct NotifyHookMsg hm = {sizeof hm, action, nr->nr_FullName};
+            IUtility->CallHookPkt(nr->nr_stuff.nr_CallHook.nr_Hook, nr, &hm);
+        }
+    }
+}
+
+/* object 'name' in directory 'dir' was added, changed or removed (the
+   caller holds v->sem); name may be a path below dir */
+static void notify(struct Vol *v, uint32 dir, const char *name, int32 action)
+{
+    if (!v->nnreqs || !name) {
+        return;
+    }
+    const char *last = name;
+    for (const char *q = name; *q; q++) {
+        if (*q == '/' || *q == ':') {
+            last = q + 1;
+        }
+    }
+    if (last != name) {
+        /* a path: the directory it ends in */
+        char pp[256];
+        uint32 cut = (uint32)(last - name);
+        if (cut >= sizeof pp) {
+            return;
+        }
+        scopy(pp, name, cut); /* without the last separator */
+        uint32 k;
+        if (name[cut - 1] == ':') {
+            dir = v->rootkey;
+        } else if (h_locate(v, dir, pp, &k)) {
+            return;
+        } else {
+            dir = k;
+        }
+    }
+    for (struct MinNode *nd = v->nreqs.mlh_Head; nd->mln_Succ; nd = nd->mln_Succ) {
+        struct NReq *n = (struct NReq *)nd;
+        if (!n->parent && !n->root) {
+            nreq_resolve(v, n);
+        }
+        BOOL self = !n->root && n->parent == dir && nameeq(n->name, last);
+        if (self || (n->objkey && n->objkey == dir)) {
+            nreq_fire(v, n, self ? action : NHM_ACTION_CHANGE);
+            if (self) {
+                nreq_resolve(v, n);
+            }
+        }
+    }
+}
+
+/* the change of an object known by key (a file closed after writing) */
+static void notify_key(struct Vol *v, uint32 key)
+{
+    uint32 par;
+    struct Info in;
+    if (!v->nnreqs || key == v->rootkey || h_parent(v, key, &par) || h_examine(v, key, &in)) {
+        return;
+    }
+    notify(v, par, in.name, NHM_ACTION_CHANGE);
+}
+
+static int32 do_add_notify(struct Vol *v, struct NotifyRequest *nr)
+{
+    if (nr->nr_Flags & NRF_DOS_NOTIFY_ONLY) {
+        return ERROR_ACTION_NOT_KNOWN;
+    }
+    struct NReq *n = IExec->AllocVecTags(sizeof *n, AVT_Type, MEMF_SHARED, AVT_ClearWithValue, 0, TAG_END);
+    if (!n) {
+        return ERROR_NO_FREE_STORE;
+    }
+    n->nr = nr;
+    const char *full = nr->nr_FullName ? (const char *)nr->nr_FullName : (const char *)nr->nr_Name;
+    const char *rest = full;
+    for (const char *q = full; *q; q++) {
+        if (*q == ':') {
+            rest = q + 1;
+        }
+    }
+    scopy(n->path, rest, sizeof n->path);
+    uint32 l = slen(n->path);
+    while (l && n->path[l - 1] == '/') {
+        n->path[--l] = 0;
+    }
+    n->root = l == 0;
+    nreq_resolve(v, n);
+    nr->nr_FSPrivate = n;
+    nr->nr_MsgCount = 0;
+    IExec->AddTail((struct List *)&v->nreqs, (struct Node *)n);
+    v->nnreqs++;
+    if (nr->nr_Flags & NRF_NOTIFY_INITIAL) {
+        nreq_fire(v, n, NHM_ACTION_INITIAL);
+    }
+    return 0;
+}
+
+static int32 do_remove_notify(struct Vol *v, struct NotifyRequest *nr)
+{
+    for (struct MinNode *nd = v->nreqs.mlh_Head; nd->mln_Succ; nd = nd->mln_Succ) {
+        struct NReq *n = (struct NReq *)nd;
+        if (n->nr == nr) {
+            IExec->Remove((struct Node *)n);
+            v->nnreqs--;
+            IExec->FreeVec(n);
+            nr->nr_FSPrivate = NULL;
+            return 0;
+        }
+    }
+    return 0;
+}
+
+/* a notification message came back (in the handler process) */
+static void notify_replied(struct Vol *v, struct NotifyMessage *m)
+{
+    IExec->ObtainSemaphore(v->sem);
+    for (struct MinNode *nd = v->nreqs.mlh_Head; nd->mln_Succ; nd = nd->mln_Succ) {
+        struct NReq *n = (struct NReq *)nd;
+        if (n->nr == m->nm_NReq && n->nr->nr_MsgCount) {
+            n->nr->nr_MsgCount--;
+            break;
+        }
+    }
+    IExec->ReleaseSemaphore(v->sem);
+    IExec->FreeVec(m);
+}
+
 static struct OpenFile *open_file(struct Vol *v, uint32 key, int32 mode, int32 *err)
 {
     struct Info in;
@@ -595,9 +835,12 @@ static struct OpenFile *open_file(struct Vol *v, uint32 key, int32 mode, int32 *
     return f;
 }
 
-static void close_file(struct OpenFile *f)
+static void close_file(struct Vol *v, struct OpenFile *f)
 {
     IExec->Remove((struct Node *)f);
+    if (f->changed) {
+        notify_key(v, f->key);
+    }
     IExec->FreeVec(f);
 }
 
@@ -623,12 +866,14 @@ static struct OpenFile *open_write(struct Vol *v, uint32 dir, const char *name, 
         return NULL;
     }
     int32 e = h_locate(v, dir, name, &key);
+    BOOL created = FALSE;
     if (e == ERROR_OBJECT_NOT_FOUND) {
         e = name_call(v, CF_OP_CREATE, dir, name, (uint32)ST_FILE, &key);
         if (e) {
             *err = e;
             return NULL;
         }
+        created = TRUE;
     } else if (e) {
         *err = e;
         return NULL;
@@ -653,6 +898,9 @@ static struct OpenFile *open_write(struct Vol *v, uint32 dir, const char *name, 
         }
     }
     struct OpenFile *f = open_file(v, key, truncate ? EXCLUSIVE_LOCK : SHARED_LOCK, err);
+    if (f && (created || truncate)) {
+        f->changed = TRUE;
+    }
     if (f && truncate && f->size) {
         struct Req rq;
         clear(&rq);
@@ -660,7 +908,7 @@ static struct OpenFile *open_write(struct Vol *v, uint32 dir, const char *name, 
         stamp(&rq);
         *err = call(v, &rq, CF_OP_SETSIZE);
         if (*err) {
-            close_file(f);
+            close_file(v, f);
             return NULL;
         }
         f->size = 0;
@@ -744,6 +992,9 @@ static int32 do_write(struct Vol *v, struct OpenFile *f, CONST_APTR buf, int32 l
     stamp(&rq);
     *err = call(v, &rq, CF_OP_WRITE);
     int32 n = (int32)rq.w[CF_RQ_R0];
+    if (n > 0) {
+        f->changed = TRUE;
+    }
     f->pos += n;
     if (f->pos > f->size) {
         f->size = f->pos;
@@ -796,6 +1047,7 @@ static int32 do_setsize(struct Vol *v, struct OpenFile *f, int32 mode, int64 ns)
     if (e) {
         return e;
     }
+    f->changed = TRUE;
     f->size = ns;
     if (f->pos > ns) {
         f->pos = ns;
@@ -826,7 +1078,11 @@ static int32 do_delete(struct Vol *v, uint32 dir, const char *name)
     if (key_in_use(v, key, FALSE, 0)) {
         return ERROR_OBJECT_IN_USE;
     }
-    return name_call(v, CF_OP_DELETE, dir, name, 0, NULL);
+    e = name_call(v, CF_OP_DELETE, dir, name, 0, NULL);
+    if (!e) {
+        notify(v, dir, name, NHM_ACTION_DELETE);
+    }
+    return e;
 }
 
 static int32 do_rename(struct Vol *v, uint32 d1, const char *n1, uint32 d2, const char *n2)
@@ -841,7 +1097,12 @@ static int32 do_rename(struct Vol *v, uint32 d1, const char *n1, uint32 d2, cons
     rq.w[CF_RQ_NAME] = (uint32)n1;
     rq.w[CF_RQ_NAME2] = (uint32)n2;
     stamp(&rq);
-    return call(v, &rq, CF_OP_RENAME);
+    int32 e = call(v, &rq, CF_OP_RENAME);
+    if (!e) {
+        notify(v, d1, n1, NHM_ACTION_DELETE);
+        notify(v, d2, n2, NHM_ACTION_ADD);
+    }
+    return e;
 }
 
 static struct Lock *do_mkdir(struct Vol *v, uint32 dir, const char *name, int32 *err)
@@ -852,6 +1113,9 @@ static struct Lock *do_mkdir(struct Vol *v, uint32 dir, const char *name, int32 
         return NULL;
     }
     *err = name_call(v, CF_OP_CREATE, dir, name, (uint32)ST_USERDIR, &key);
+    if (!*err) {
+        notify(v, dir, name, NHM_ACTION_ADD);
+    }
     return *err ? NULL : new_lock(v, key, SHARED_LOCK, err);
 }
 
@@ -869,18 +1133,22 @@ static int32 do_attr(struct Vol *v, uint32 dir, const char *name, int what, uint
         return e;
     }
     if (what == ATTR_PROTECT) {
-        return key_call(v, CF_OP_SETPROT, key, prot, NULL);
+        e = key_call(v, CF_OP_SETPROT, key, prot, NULL);
+    } else if (what == ATTR_COMMENT) {
+        e = key_call(v, CF_OP_SETCOMMENT, key, 0, comment);
+    } else {
+        struct Req rq;
+        clear(&rq);
+        rq.w[CF_RQ_A0] = key;
+        rq.w[CF_RQ_A0 + 3] = ds->ds_Days;
+        rq.w[CF_RQ_A0 + 4] = ds->ds_Minute;
+        rq.w[CF_RQ_A0 + 5] = ds->ds_Tick;
+        e = call(v, &rq, CF_OP_SETDATE);
     }
-    if (what == ATTR_COMMENT) {
-        return key_call(v, CF_OP_SETCOMMENT, key, 0, comment);
+    if (!e) {
+        notify(v, dir, name, NHM_ACTION_CHANGE);
     }
-    struct Req rq;
-    clear(&rq);
-    rq.w[CF_RQ_A0] = key;
-    rq.w[CF_RQ_A0 + 3] = ds->ds_Days;
-    rq.w[CF_RQ_A0 + 4] = ds->ds_Minute;
-    rq.w[CF_RQ_A0 + 5] = ds->ds_Tick;
-    return call(v, &rq, CF_OP_SETDATE);
+    return e;
 }
 
 /* hard link to target, or (target NULL) a soft link with the text soft */
@@ -903,7 +1171,11 @@ static int32 do_link(struct Vol *v, uint32 dir, const char *name, const struct L
         rq.w[CF_RQ_A0 + 1] = (uint32)target->fl_Key;
     }
     stamp(&rq);
-    return call(v, &rq, CF_OP_MAKELINK);
+    int32 e = call(v, &rq, CF_OP_MAKELINK);
+    if (!e) {
+        notify(v, dir, name, NHM_ACTION_ADD);
+    }
+    return e;
 }
 
 static int32 do_relabel(struct Vol *v, const char *name)
@@ -1293,7 +1565,7 @@ static int32 fs_close(struct FSVP *vp, int32 *res2, struct FileHandle *fh)
     V_ENTER;
     struct OpenFile *f = fh_file(fh);
     if (f) {
-        close_file(f);
+        close_file(v, f);
     }
     V_LEAVE;
     return DOSTRUE;
@@ -1558,8 +1830,18 @@ static int32 fs_relabel(struct FSVP *vp, int32 *res2, CONST_STRPTR name)
 /* left to dos.library's own notification and record locking */
 static int32 fs_notify(struct FSVP *vp, int32 *res2, struct NotifyRequest *nr)
 {
-    *res2 = ERROR_ACTION_NOT_KNOWN;
-    return DOSFALSE;
+    V_ENTER;
+    *res2 = do_add_notify(v, nr);
+    V_LEAVE;
+    return BOOLRES(*res2);
+}
+
+static int32 fs_unnotify(struct FSVP *vp, int32 *res2, struct NotifyRequest *nr)
+{
+    V_ENTER;
+    *res2 = do_remove_notify(v, nr);
+    V_LEAVE;
+    return BOOLRES(*res2);
 }
 
 static int32 fs_lockrecord(struct FSVP *vp, int32 *res2, struct FileHandle *fh, int64 off, int64 len, uint32 mode,
@@ -1620,7 +1902,7 @@ static const struct FileSystemVectors vectors = {
     .FSFormat = fs_format,
     .FSRelabel = fs_relabel,
     .FSAddNotify = fs_notify,
-    .FSRemoveNotify = fs_notify,
+    .FSRemoveNotify = fs_unnotify,
     .FSLockRecord = fs_lockrecord,
     .FSUnLockRecord = fs_unlockrecord,
     .End_Marker = -1,
@@ -1817,6 +2099,14 @@ static void handle(struct Vol *v, struct DosPacket *pkt)
     case ACTION_EXAMINEDATA_FH:
         r1 = (int32)examine_key(v, ((struct OpenFile *)pkt->dp_Arg1)->key, &r2, NULL);
         break;
+    case ACTION_ADD_NOTIFY:
+        r2 = do_add_notify(v, (struct NotifyRequest *)pkt->dp_Arg1);
+        r1 = BOOLRES(r2);
+        break;
+    case ACTION_REMOVE_NOTIFY:
+        r2 = do_remove_notify(v, (struct NotifyRequest *)pkt->dp_Arg1);
+        r1 = BOOLRES(r2);
+        break;
     case ACTION_EXAMINEDATA_DIR:
         r1 = examine_dir(v, (struct PRIVATE_ExamineDirContext *)pkt->dp_Arg1, &r2);
         break;
@@ -1852,7 +2142,7 @@ static void handle(struct Vol *v, struct DosPacket *pkt)
     case ACTION_END: {
         struct OpenFile *f = (struct OpenFile *)pkt->dp_Arg1;
         if (f) {
-            close_file(f);
+            close_file(v, f);
         }
         r1 = DOSTRUE;
         break;
@@ -2016,6 +2306,7 @@ static BPTR (*orig_Open)(struct DOSIFace *, CONST_STRPTR, LONG);
 static struct ExamineData *(*orig_ExamineObject)(struct DOSIFace *, const struct TagItem *);
 static struct ExamineData *(*orig_ExamineObjectTags)(struct DOSIFace *, ...);
 static BOOL fast_installed;
+static BOOL fast_modify; /* the calls that change the disk are taken too */
 
 static struct Vol *fast_vol_of_port(struct MsgPort *port)
 {
@@ -2159,8 +2450,18 @@ static BPTR APICALL fast_Lock(struct DOSIFace *Self, CONST_STRPTR name, LONG mod
     return MKBADDR(l);
 }
 
+static BPTR fast_open_write(struct DOSIFace *Self, CONST_STRPTR name, LONG mode, BOOL *done);
+
 static BPTR APICALL fast_Open(struct DOSIFace *Self, CONST_STRPTR name, LONG mode)
 {
+    if (fast_modify && (mode == MODE_NEWFILE || mode == MODE_READWRITE)) {
+        BOOL done;
+        BPTR fh = fast_open_write(Self, name, mode, &done);
+        if (done) {
+            return fh;
+        }
+        return orig_Open(Self, name, mode);
+    }
     uint32 dir, key;
     const char *rest;
     struct Info in;
@@ -2944,6 +3245,247 @@ static void APICALL fast_MatchEnd(struct DOSIFace *Self, struct AnchorPath *ap)
     ms_end(m);
 }
 
+/*
+ * Calls that change the disk, by name: Delete, Rename, CreateDir,
+ * SetProtection, SetComment, SetDate and Open for writing. Through
+ * dos.library each costs 40-110 us in the guest; here the name is split
+ * into its directory and last part (the host walks the path) and the same
+ * internal functions as dos.library's route are called, so results and
+ * errors are the same. celfs does notification itself (see notify()),
+ * so nothing is lost by bypassing dos.library. Anything unusual (soft
+ * links on the way, missing directories, trailing '/', inhibited
+ * volumes) goes to dos.library.
+ */
+static BOOL (*orig_Delete)(struct DOSIFace *, CONST_STRPTR);
+static BOOL (*orig_Rename)(struct DOSIFace *, CONST_STRPTR, CONST_STRPTR);
+static BPTR (*orig_CreateDir)(struct DOSIFace *, CONST_STRPTR);
+static BOOL (*orig_SetProtection)(struct DOSIFace *, CONST_STRPTR, uint32);
+static BOOL (*orig_SetComment)(struct DOSIFace *, CONST_STRPTR, CONST_STRPTR);
+static BOOL (*orig_SetDate)(struct DOSIFace *, CONST_STRPTR, const struct DateStamp *);
+
+/* the volume, the directory and the last part of a name; NULL: not ours.
+   On success v->sem is held (released by the caller). */
+static struct Vol *fast_parent(CONST_STRPTR name, uint32 *dir, char *last, uint32 lastsize)
+{
+    uint32 d0;
+    const char *rest;
+    struct Vol *v = fast_resolve(name, &d0, &rest);
+    if (!v) {
+        return NULL;
+    }
+    uint32 len = slen(rest);
+    if (len == 0 || rest[len - 1] == '/' || rest[0] == '/') {
+        return NULL;
+    }
+    uint32 cut = len;
+    while (cut > 0 && rest[cut - 1] != '/') {
+        cut--;
+    }
+    if (len - cut + 1 > lastsize) {
+        return NULL;
+    }
+    scopy(last, rest + cut, lastsize);
+    IExec->ObtainSemaphore(v->sem);
+    if (v->ndos || v->inhibit || !v->writable) {
+        IExec->ReleaseSemaphore(v->sem);
+        return NULL;
+    }
+    if (cut == 0) {
+        *dir = d0;
+        return v;
+    }
+    char pp[408];
+    if (cut > sizeof pp) {
+        IExec->ReleaseSemaphore(v->sem);
+        return NULL;
+    }
+    scopy(pp, rest, cut); /* without the '/' */
+    for (uint32 i = 0; pp[i]; i++) {
+        if (pp[i] == '/' && (pp[i + 1] == '/' || pp[i + 1] == 0)) {
+            IExec->ReleaseSemaphore(v->sem);
+            return NULL;
+        }
+    }
+    uint32 k;
+    struct Info in;
+    if (h_locate(v, d0, pp, &k) || h_examine(v, k, &in) || (int32)in.w[CF_IN_TYPE] <= 0 ||
+        (int32)in.w[CF_IN_TYPE] == ST_SOFTLINK) {
+        IExec->ReleaseSemaphore(v->sem);
+        return NULL;
+    }
+    *dir = k;
+    return v;
+}
+
+static BOOL fast_result(int32 e)
+{
+    if (e) {
+        IDOS->SetIoErr(e);
+        return DOSFALSE;
+    }
+    return DOSTRUE;
+}
+
+static BOOL APICALL fast_Delete(struct DOSIFace *Self, CONST_STRPTR name)
+{
+    uint32 dir;
+    char last[112];
+    struct Vol *v = fast_parent(name, &dir, last, sizeof last);
+    if (!v) {
+        return orig_Delete(Self, name);
+    }
+    int32 e = do_delete(v, dir, last);
+    IExec->ReleaseSemaphore(v->sem);
+    return fast_result(e);
+}
+
+static BOOL APICALL fast_SetProtection(struct DOSIFace *Self, CONST_STRPTR name, uint32 prot)
+{
+    uint32 dir;
+    char last[112];
+    struct Vol *v = fast_parent(name, &dir, last, sizeof last);
+    if (!v) {
+        return orig_SetProtection(Self, name, prot);
+    }
+    int32 e = do_attr(v, dir, last, ATTR_PROTECT, prot, NULL, NULL);
+    IExec->ReleaseSemaphore(v->sem);
+    return fast_result(e);
+}
+
+static BOOL APICALL fast_SetComment(struct DOSIFace *Self, CONST_STRPTR name, CONST_STRPTR comment)
+{
+    uint32 dir;
+    char last[112];
+    struct Vol *v = comment ? fast_parent(name, &dir, last, sizeof last) : NULL;
+    if (!v) {
+        return orig_SetComment(Self, name, comment);
+    }
+    int32 e = do_attr(v, dir, last, ATTR_COMMENT, 0, comment, NULL);
+    IExec->ReleaseSemaphore(v->sem);
+    return fast_result(e);
+}
+
+static BOOL APICALL fast_SetDate(struct DOSIFace *Self, CONST_STRPTR name, const struct DateStamp *ds)
+{
+    uint32 dir;
+    char last[112];
+    struct Vol *v = ds ? fast_parent(name, &dir, last, sizeof last) : NULL;
+    if (!v) {
+        return orig_SetDate(Self, name, ds);
+    }
+    int32 e = do_attr(v, dir, last, ATTR_DATE, 0, NULL, ds);
+    IExec->ReleaseSemaphore(v->sem);
+    return fast_result(e);
+}
+
+static BPTR APICALL fast_CreateDir(struct DOSIFace *Self, CONST_STRPTR name)
+{
+    uint32 dir;
+    char last[112];
+    struct Vol *v = fast_parent(name, &dir, last, sizeof last);
+    if (!v) {
+        return orig_CreateDir(Self, name);
+    }
+    int32 e = 0;
+    struct Lock *l = do_mkdir(v, dir, last, &e);
+    IExec->ReleaseSemaphore(v->sem);
+    if (!l) {
+        IDOS->SetIoErr(e);
+        return 0;
+    }
+    return MKBADDR(l);
+}
+
+static BOOL APICALL fast_Rename(struct DOSIFace *Self, CONST_STRPTR from, CONST_STRPTR to)
+{
+    uint32 d1, d2;
+    char l1[112], l2[112];
+    struct Vol *v = fast_parent(from, &d1, l1, sizeof l1);
+    if (!v) {
+        return orig_Rename(Self, from, to);
+    }
+    IExec->ReleaseSemaphore(v->sem);
+    struct Vol *v2 = fast_parent(to, &d2, l2, sizeof l2);
+    if (v2 != v) {
+        if (v2) {
+            IExec->ReleaseSemaphore(v2->sem);
+        }
+        return orig_Rename(Self, from, to);
+    }
+    int32 e = do_rename(v, d1, l1, d2, l2);
+    IExec->ReleaseSemaphore(v->sem);
+    return fast_result(e);
+}
+
+/* Open() for MODE_NEWFILE and MODE_READWRITE: the file is made (or
+   truncated) here, the handle comes from dos.library's OpenFromLock() */
+static BPTR fast_open_write(struct DOSIFace *Self, CONST_STRPTR name, LONG mode, BOOL *done)
+{
+    uint32 dir, key;
+    char last[112];
+    *done = FALSE;
+    struct Vol *v = fast_parent(name, &dir, last, sizeof last);
+    if (!v) {
+        return 0;
+    }
+    BOOL truncate = mode == MODE_NEWFILE, created = FALSE;
+    struct Info in;
+    int32 e = h_locate(v, dir, last, &key);
+    if (e == ERROR_OBJECT_NOT_FOUND) {
+        e = name_call(v, CF_OP_CREATE, dir, last, (uint32)ST_FILE, &key);
+        created = !e;
+    } else if (!e) {
+        e = h_examine(v, key, &in);
+        if (!e && (int32)in.w[CF_IN_TYPE] == ST_SOFTLINK) {
+            IExec->ReleaseSemaphore(v->sem);
+            return 0; /* dos.library follows it */
+        }
+        if (!e && (int32)in.w[CF_IN_TYPE] >= 0) {
+            e = ERROR_OBJECT_WRONG_TYPE;
+        }
+        if (!e && (in.w[CF_IN_PROTECT] & PROT_NO_WRITE)) {
+            e = ERROR_WRITE_PROTECTED;
+        }
+        if (!e && truncate && key_in_use(v, in.w[CF_IN_REALKEY], FALSE, 0)) {
+            e = ERROR_OBJECT_IN_USE;
+        }
+    }
+    struct Lock *l = NULL;
+    if (!e) {
+        l = new_lock(v, key, truncate ? EXCLUSIVE_LOCK : SHARED_LOCK, &e);
+    }
+    if (l && truncate && !created && ((in.w[CF_IN_SIZEHI] | in.w[CF_IN_SIZELO]) != 0)) {
+        struct Req rq;
+        clear(&rq);
+        rq.w[CF_RQ_A0] = in.w[CF_IN_REALKEY];
+        stamp(&rq);
+        e = call(v, &rq, CF_OP_SETSIZE);
+        if (e) {
+            free_lock(v, l);
+            l = NULL;
+        }
+    }
+    IExec->ReleaseSemaphore(v->sem);
+    *done = TRUE;
+    if (!l) {
+        IDOS->SetIoErr(e);
+        return 0;
+    }
+    BPTR fh = IDOS->OpenFromLock(MKBADDR(l));
+    if (!fh) {
+        int32 oe = IDOS->IoErr();
+        IDOS->UnLock(MKBADDR(l));
+        IDOS->SetIoErr(oe);
+        return 0;
+    }
+    struct FileHandle *h = BADDR(fh);
+    struct OpenFile *f = fh_file(h);
+    if (f && (created || truncate)) {
+        f->changed = TRUE;
+    }
+    return fh;
+}
+
 /* called by each volume's handler process once it is up */
 static void fast_add(struct Vol *v)
 {
@@ -2963,6 +3505,7 @@ static void fast_add(struct Vol *v)
     }
     exd_stats_on = IDOS->GetVar("celfs-stats", env, sizeof env, GVF_GLOBAL_ONLY) >= 0;
     BOOL match = IDOS->GetVar("celfs-nomatch", env, sizeof env, GVF_GLOBAL_ONLY) < 0;
+    BOOL modify = IDOS->GetVar("celfs-nomodify", env, sizeof env, GVF_GLOBAL_ONLY) < 0;
     struct Interface *i = (struct Interface *)IDOS;
     IExec->Forbid();
     orig_Lock = IExec->SetMethod(i, offsetof(struct DOSIFace, Lock), (APTR)fast_Lock);
@@ -2971,6 +3514,15 @@ static void fast_add(struct Vol *v)
     orig_ExamineObjectTags =
         IExec->SetMethod(i, offsetof(struct DOSIFace, ExamineObjectTags), (APTR)fast_ExamineObjectTags);
     orig_FreeDosObject = IExec->SetMethod(i, offsetof(struct DOSIFace, FreeDosObject), (APTR)fast_FreeDosObject);
+    if (modify) {
+        orig_Delete = IExec->SetMethod(i, offsetof(struct DOSIFace, Delete), (APTR)fast_Delete);
+        orig_Rename = IExec->SetMethod(i, offsetof(struct DOSIFace, Rename), (APTR)fast_Rename);
+        orig_CreateDir = IExec->SetMethod(i, offsetof(struct DOSIFace, CreateDir), (APTR)fast_CreateDir);
+        orig_SetProtection = IExec->SetMethod(i, offsetof(struct DOSIFace, SetProtection), (APTR)fast_SetProtection);
+        orig_SetComment = IExec->SetMethod(i, offsetof(struct DOSIFace, SetComment), (APTR)fast_SetComment);
+        orig_SetDate = IExec->SetMethod(i, offsetof(struct DOSIFace, SetDate), (APTR)fast_SetDate);
+        fast_modify = TRUE;
+    }
     if (match) {
         orig_MatchFirst = IExec->SetMethod(i, offsetof(struct DOSIFace, MatchFirst), (APTR)fast_MatchFirst);
         orig_MatchNext = IExec->SetMethod(i, offsetof(struct DOSIFace, MatchNext), (APTR)fast_MatchNext);
@@ -2979,7 +3531,8 @@ static void fast_add(struct Vol *v)
     exd_cache_on = TRUE;
     IExec->Permit();
     IExec->DebugPrintF("[celfs] dos.library fast paths for celfs volumes: Lock, Open, ExamineObject, "
-                       "%sExamineData cache\n", match ? "MatchFirst/Next/End, " : "");
+                       "%s%sExamineData cache\n", match ? "MatchFirst/Next/End, " : "",
+                       modify ? "Delete/Rename/CreateDir/SetProtection/SetComment/SetDate/Open for writing, " : "");
 }
 
 /*
@@ -3003,6 +3556,7 @@ int32 _start(STRPTR args, int32 len, struct ExecBase *sysbase)
     }
     v->port = &me->pr_MsgPort;
     IExec->NewMinList(&v->files);
+    IExec->NewMinList(&v->nreqs);
     v->batch = IExec->AllocVecTags(64 * sizeof(struct Info), AVT_Type, MEMF_SHARED, TAG_END);
 
     struct DosPacket *pkt = IDOS->WaitPkt(&me->pr_MsgPort);
@@ -3028,6 +3582,10 @@ int32 _start(STRPTR args, int32 len, struct ExecBase *sysbase)
         struct Message *m;
         IExec->WaitPort(v->port);
         while ((m = IExec->GetMsg(v->port))) {
+            if (m->mn_Node.ln_Type == NT_REPLYMSG && ((struct NotifyMessage *)m)->nm_Class == NOTIFY_CLASS) {
+                notify_replied(v, (struct NotifyMessage *)m);
+                continue;
+            }
             struct DosPacket *p = (struct DosPacket *)m->mn_Node.ln_Name;
             if (!p || p->dp_Link != m) {
                 IExec->ReplyMsg(m); /* not a DOS packet */
