@@ -143,6 +143,13 @@ bool ffs_writable(FFSVol *v);
  * blocks in one write. Returns a disk error from writing, if any.
  */
 int ffs_commit(FFSVol *v);
+/* the queued writes handed to aw(), which must call ffs_write_done() for
+   each write when it has finished; *busy: an earlier commit is still in
+   flight, nothing was started */
+typedef void (*FFSAsyncWrite)(void *opaque, FFSVol *v, uint64_t byte_offset, void *buf, uint32_t len);
+int ffs_commit_async(FFSVol *v, FFSAsyncWrite aw, bool *busy);
+void ffs_write_done(FFSVol *v, bool ok);
+bool ffs_commit_in_flight(FFSVol *v);
 /* for tests: compares the directory caches (DOS\4, \5) below dir with
    the directories' contents; prints differences, returns their number */
 int ffs_check_dircache(FFSVol *v, uint32_t dir, int depth);

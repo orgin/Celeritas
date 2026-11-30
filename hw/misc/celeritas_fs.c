@@ -174,8 +174,91 @@ static void put_info(CPUState *cpu, uint32_t va, const FFSInfo *fi)
 
 /* ---- calls ---- */
 
+/* one asynchronous write of a commit */
+typedef struct CFWrite {
+    CFState *s;
+    FFSVol *v;
+    QEMUIOVector qiov;
+    uint32_t len;
+    int64_t t0;
+} CFWrite;
+
+static void cf_write_done(void *opaque, int ret)
+{
+    CFWrite *w = opaque;
+    if (stats.on) {
+        stats.io_n[1]++;
+        stats.io_bytes[1] += w->len;
+        stats.io_ns[1] += get_clock() - w->t0;
+    }
+    if (ret < 0) {
+        warn_report("celeritas-fs: writing to the disk failed (%d)", ret);
+    }
+    ffs_write_done(w->v, ret >= 0);
+    qemu_iovec_destroy(&w->qiov);
+    g_free(w);
+}
+
+static void cf_write_async(void *opaque, FFSVol *v, uint64_t off, void *buf, uint32_t len)
+{
+    CFState *s = opaque;
+    CFWrite *w = g_new0(CFWrite, 1);
+    w->s = s;
+    w->v = v;
+    w->len = len;
+    w->t0 = stats.on ? get_clock() : 0;
+    qemu_iovec_init_buf(&w->qiov, buf, len);
+    blk_aio_pwritev(s->blk, off, &w->qiov, 0, cf_write_done, w);
+}
+
+static void cf_commit_all(CFState *s);
+
+/*
+ * The queued writes of all volumes to the disk without waiting: the
+ * guest goes on while QEMU's block layer writes them. A volume whose
+ * previous commit is still being written waits for the next round.
+ */
+static void cf_commit_async_all(CFState *s)
+{
+    static int sync = -1;
+    if (sync < 0) {
+        const char *e = getenv("CELERITAS_FS_SYNC"); /* 1: commit synchronously, for comparisons */
+        sync = e && *e == '1';
+    }
+    if (sync) {
+        cf_commit_all(s);
+        return;
+    }
+    bool again = false;
+    for (int i = 0; i < CF_MAX_VOLUMES; i++) {
+        if (s->vol[i]) {
+            bool busy;
+            int e = ffs_commit_async(s->vol[i], cf_write_async, &busy);
+            if (e) {
+                warn_report("celeritas-fs: writing to the disk failed (error %d)", e);
+            }
+            again |= busy;
+        }
+    }
+    s->pending_ops = 0;
+    if (again) {
+        timer_mod(s->commit_timer, qemu_clock_get_ms(QEMU_CLOCK_REALTIME) + CF_COMMIT_DELAY_MS);
+    } else if (s->commit_timer) {
+        timer_del(s->commit_timer);
+    }
+}
+
+/* everything on the disk before returning (VM stop, exit, reset,
+   unmount, an explicit flush) */
 static void cf_commit_all(CFState *s)
 {
+    bool inflight = false;
+    for (int i = 0; i < CF_MAX_VOLUMES; i++) {
+        inflight |= s->vol[i] && ffs_commit_in_flight(s->vol[i]);
+    }
+    if (inflight && s->blk) {
+        blk_drain(s->blk);
+    }
     for (int i = 0; i < CF_MAX_VOLUMES; i++) {
         if (s->vol[i]) {
             int e = ffs_commit(s->vol[i]);
@@ -192,7 +275,7 @@ static void cf_commit_all(CFState *s)
 
 static void cf_commit_timer(void *opaque)
 {
-    cf_commit_all(opaque);
+    cf_commit_async_all(opaque);
 }
 
 static void cf_vm_state(void *opaque, bool running, RunState state)
@@ -284,7 +367,12 @@ static int cf_call(CFState *s, CPUState *cpu, uint32_t *rq)
     if (vi >= CF_MAX_VOLUMES || !s->slot[vi].used) {
         return FFS_ERR_NOT_A_DOS_DISK;
     }
-    /* operations that also work without a file system */
+    /* operations that also work without a file system; those that unmount
+       or commit at once wait for writes still in flight */
+    if ((op == CF_OP_UNMOUNT || op == CF_OP_FLUSH || op == CF_OP_REMOUNT || op == CF_OP_FORMAT) && s->vol[vi] &&
+        ffs_commit_in_flight(s->vol[vi])) {
+        blk_drain(s->blk);
+    }
     switch (op) {
     case CF_OP_UNMOUNT:
         ffs_unmount(s->vol[vi]);
@@ -538,7 +626,7 @@ static void cf_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
        block once, however many operations wrote it) */
     if (op >= CF_OP_CREATE && op <= CF_OP_RELABEL) {
         if (++s->pending_ops >= CF_COMMIT_MAX_OPS) {
-            cf_commit_all(s);
+            cf_commit_async_all(s);
         } else if (!timer_pending(s->commit_timer)) {
             timer_mod(s->commit_timer, qemu_clock_get_ms(QEMU_CLOCK_REALTIME) + CF_COMMIT_DELAY_MS);
         }

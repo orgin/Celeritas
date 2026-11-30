@@ -73,6 +73,10 @@ struct FFSVol {
     uint32_t pend_n, pend_cap, *pend_key, *pend_hash, pend_hsize;
     uint8_t *pend_data;
     int pend_err;
+    /* blocks of an asynchronous commit still being written (sorted keys);
+       reads see them under the queued writes */
+    uint32_t infl_n, infl_out, *infl_key;
+    uint8_t *infl_data;
 
     /* allocation bitmap (writable volumes): bit set = free; bit n is
        block reserved + n */
@@ -111,9 +115,33 @@ static inline uint32_t W(FFSVol *v, const uint8_t *b, int n)
 
 static int64_t pend_find(FFSVol *v, uint32_t key);
 
-/* queued writes not yet on the disk win over what the disk has */
+/* the in-flight index of block key, or -1 */
+static int64_t infl_find(FFSVol *v, uint32_t key)
+{
+    uint32_t lo = 0, hi = v->infl_n;
+    while (lo < hi) {
+        uint32_t mid = (lo + hi) / 2;
+        if (v->infl_key[mid] < key) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    return lo < v->infl_n && v->infl_key[lo] == key ? (int64_t)lo : -1;
+}
+
+/* queued writes not yet on the disk win over what the disk has (those in
+   flight first, then the newer queued ones) */
 static void pend_overlay(FFSVol *v, uint32_t key, uint32_t count, uint8_t *buf)
 {
+    if (v->infl_n) {
+        for (uint32_t i = 0; i < count; i++) {
+            int64_t p = infl_find(v, key + i);
+            if (p >= 0) {
+                memcpy(buf + (uint64_t)i * v->bsize, v->infl_data + (uint64_t)p * v->bsize, v->bsize);
+            }
+        }
+    }
     if (!v->pend_n) {
         return;
     }
@@ -378,6 +406,8 @@ void ffs_unmount(FFSVol *v)
     free(v->pend_key);
     free(v->pend_data);
     free(v->pend_hash);
+    free(v->infl_key);
+    free(v->infl_data);
     free(v->dc_key);
     free(v->dc_data);
     free(v->tmp);
@@ -1023,6 +1053,97 @@ int ffs_commit(FFSVol *v)
         v->pend_cap = v->pend_hsize = 0;
     }
     return e;
+}
+
+/*
+ * As ffs_commit, but the writes are handed to aw() and the call returns at
+ * once; the device calls ffs_write_done() for each one. While a commit is
+ * in flight another one does not start (*busy): writes of the same block
+ * must reach the disk in order.
+ */
+int ffs_commit_async(FFSVol *v, FFSAsyncWrite aw, bool *busy)
+{
+    *busy = false;
+    if (v->infl_out) {
+        *busy = true;
+        return FFS_OK;
+    }
+    if (v->dircache && (v->dirty_n || v->dirty_all)) {
+        int de = dc_flush_dirty(v);
+        if (de && !v->pend_err) {
+            v->pend_err = de;
+        }
+    }
+    int e = v->pend_err;
+    v->pend_err = FFS_OK;
+    if (!v->pend_n) {
+        return e;
+    }
+    uint64_t *ord = malloc((uint64_t)v->pend_n * sizeof *ord);
+    uint32_t *keys = ord ? malloc((uint64_t)v->pend_n * sizeof *keys) : NULL;
+    uint8_t *data = keys ? malloc((uint64_t)v->pend_n * v->bsize) : NULL;
+    if (!data) {
+        free(ord);
+        free(keys);
+        int se = ffs_commit(v);
+        return e ? e : se;
+    }
+    for (uint32_t i = 0; i < v->pend_n; i++) {
+        ord[i] = (uint64_t)v->pend_key[i] << 32 | i;
+    }
+    qsort(ord, v->pend_n, sizeof *ord, cmp_pend);
+    uint32_t n = v->pend_n, runs = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        keys[i] = (uint32_t)(ord[i] >> 32);
+        memcpy(data + (uint64_t)i * v->bsize, v->pend_data + (uint64_t)(uint32_t)ord[i] * v->bsize, v->bsize);
+        if (i == 0 || keys[i] != keys[i - 1] + 1) {
+            runs++;
+        }
+    }
+    free(ord);
+    v->infl_key = keys;
+    v->infl_data = data;
+    v->infl_n = n;
+    v->infl_out = runs;
+    v->pend_n = 0;
+    memset(v->pend_hash, 0, v->pend_hsize * sizeof *v->pend_hash);
+    if (v->pend_cap > 4096) {
+        free(v->pend_key);
+        free(v->pend_data);
+        free(v->pend_hash);
+        v->pend_key = v->pend_hash = NULL;
+        v->pend_data = NULL;
+        v->pend_cap = v->pend_hsize = 0;
+    }
+    for (uint32_t i = 0; i < n;) {
+        uint32_t c = 1;
+        while (i + c < n && keys[i + c] == keys[i] + c) {
+            c++;
+        }
+        aw(v->opaque, v, v->part_offset + (uint64_t)keys[i] * v->bsize, data + (uint64_t)i * v->bsize,
+           c * v->bsize);
+        i += c;
+    }
+    return e;
+}
+
+void ffs_write_done(FFSVol *v, bool ok)
+{
+    if (!ok && !v->pend_err) {
+        v->pend_err = FFS_ERR_DISK_WRITE_PROTECTED;
+    }
+    if (v->infl_out && --v->infl_out == 0) {
+        free(v->infl_key);
+        free(v->infl_data);
+        v->infl_key = NULL;
+        v->infl_data = NULL;
+        v->infl_n = 0;
+    }
+}
+
+bool ffs_commit_in_flight(FFSVol *v)
+{
+    return v->infl_out != 0;
 }
 
 /* writes buf as block key (queued until ffs_commit; the caches have it at
