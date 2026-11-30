@@ -99,6 +99,8 @@ FFSVol *ffs_mount(FFSBlockIO io, void *opaque, uint64_t part_offset,
 void ffs_unmount(FFSVol *v);
 /* a write-through cache of file data of up to 'bytes' (0: none) */
 void ffs_set_data_cache(FFSVol *v, uint64_t bytes);
+/* the metadata block cache: about 'bytes' (default 4096 blocks) */
+void ffs_set_meta_cache(FFSVol *v, uint64_t bytes);
 
 uint32_t ffs_dostype(FFSVol *v);
 uint32_t ffs_root_key(FFSVol *v);

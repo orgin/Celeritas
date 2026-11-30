@@ -354,6 +354,11 @@ int main(int argc, char **argv)
        (FFSTEST_CACHE_KB: another size, 0 = none) */
     const char *ck = getenv("FFSTEST_CACHE_KB");
     ffs_set_data_cache(vol, (uint64_t)(ck ? atol(ck) : 2048) << 10);
+    /* FFSTEST_META_KB: the metadata cache (default: the engine's 4096 blocks) */
+    const char *mk = getenv("FFSTEST_META_KB");
+    if (mk) {
+        ffs_set_meta_cache(vol, (uint64_t)atol(mk) << 10);
+    }
     const char *cmd = argv[2];
     if (!strcmp(cmd, "dccheck")) {
         /* directory caches (DOS\4, \5) against the directories */

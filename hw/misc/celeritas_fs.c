@@ -40,6 +40,7 @@ struct CFState {
     char *devname;      /* the AmigaOS device and unit the drive is */
     uint32_t unit;
     uint32_t cache_mb;  /* file data cache per volume */
+    uint32_t meta_mb;   /* metadata block cache per volume */
     BlockBackend *blk;
     /* mounted partitions; a slot stays in use (vol NULL) for a partition
        that holds no file system yet, so that it can be formatted */
@@ -233,6 +234,7 @@ static int cf_mount_slot(CFState *s, uint32_t vi, uint32_t *r)
         return e;
     }
     ffs_set_data_cache(v, (uint64_t)s->cache_mb << 20);
+    ffs_set_meta_cache(v, (uint64_t)s->meta_mb << 20);
     s->vol[vi] = v;
     r[1] = ffs_dostype(v);
     r[2] = ffs_root_key(v);
@@ -359,6 +361,23 @@ static int cf_call(CFState *s, CPUState *cpu, uint32_t *rq)
             put_info(cpu, rq[CF_RQ_BUF], &fi);
         }
         return e;
+    }
+    case CF_OP_DIRBATCH: {
+        uint64_t cur = ((uint64_t)a[1] << 32) | a[2];
+        uint32_t max = MIN(rq[CF_RQ_LEN], 256u), n = 0;
+        for (; n < max; n++) {
+            uint64_t next = cur;
+            e = ffs_dir_next(v, a[0], &next, &fi);
+            if (e) {
+                break;
+            }
+            cur = next;
+            put_info(cpu, rq[CF_RQ_BUF] + n * CF_IN_BYTES, &fi);
+        }
+        r[0] = cur >> 32;
+        r[1] = (uint32_t)cur;
+        r[2] = n;
+        return n ? 0 : e;
     }
     case CF_OP_PARENT:
         return ffs_parent(v, a[0], &r[0]);
@@ -576,6 +595,7 @@ static const Property cf_props[] = {
     DEFINE_PROP_STRING("devname", CFState, devname),
     DEFINE_PROP_UINT32("unit", CFState, unit, 0),
     DEFINE_PROP_UINT32("cache-mb", CFState, cache_mb, 64),
+    DEFINE_PROP_UINT32("meta-mb", CFState, meta_mb, 64),
 };
 
 static void cf_class_init(ObjectClass *klass, const void *data)

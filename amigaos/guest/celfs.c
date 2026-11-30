@@ -39,7 +39,7 @@
 #include <stddef.h>
 #include "celeritas_fs.h"
 
-#define VSTRING "celfs-handler 0.7 (30.11.2026) Celeritas"
+#define VSTRING "celfs-handler 0.8 (30.11.2026) Celeritas"
 static const char USED verstag[] = "$VER: " VSTRING;
 
 struct ExecIFace *IExec;
@@ -67,6 +67,8 @@ struct Vol {
     BOOL ndos;      /* the partition holds no (known) file system: Format it */
     uint32 inhibit; /* Inhibit() count: no disk access while > 0 */
     struct MinList files;
+    struct Info *batch; /* directory entries from CF_OP_DIRBATCH */
+    BOOL nobatch;       /* the host has no CF_OP_DIRBATCH */
     uint32 nlocks;
     BPTR locklist; /* our locks, chained through fl_Link */
 };
@@ -135,6 +137,7 @@ struct Info {
     char name[112];
     char comment[256];
 };
+_Static_assert(sizeof(struct Info) == CF_IN_BYTES, "struct Info is the host's CFInfo");
 
 static int32 h_locate(struct Vol *v, uint32 dir, const char *name, uint32 *key)
 {
@@ -429,8 +432,45 @@ static int32 examine_dir(struct Vol *v, struct PRIVATE_ExamineDirContext *ctx, i
         ctx->FSPrivate[0] = 1;
         ctx->FSPrivate[1] = 0;
         ctx->FSPrivate[2] = 0;
+        ctx->FSPrivate[3] = 0;
     }
-    for (int i = 0; i < 64; i++) {
+    /* a scan's first batch is small: MatchFirst() and the like often need
+       only the first entry */
+    uint32 want = ctx->FSPrivate[3] ? 64 : 8;
+    ctx->FSPrivate[3] = 1;
+    if (v->batch && !v->nobatch) {
+        struct Req rq;
+        clear(&rq);
+        rq.w[CF_RQ_A0] = dir;
+        rq.w[CF_RQ_A0 + 1] = ctx->FSPrivate[1];
+        rq.w[CF_RQ_A0 + 2] = ctx->FSPrivate[2];
+        rq.w[CF_RQ_BUF] = (uint32)v->batch;
+        rq.w[CF_RQ_LEN] = want;
+        int32 e = call(v, &rq, CF_OP_DIRBATCH);
+        if (e != ERROR_ACTION_NOT_KNOWN) {
+            if (e) {
+                ctx->FSPrivate[0] = 2;
+                *err = e;
+                return FALSE;
+            }
+            ctx->FSPrivate[1] = rq.w[CF_RQ_R0];
+            ctx->FSPrivate[2] = rq.w[CF_RQ_R0 + 1];
+            if (rq.w[CF_RQ_R0 + 2] < want) {
+                ctx->FSPrivate[0] = 2; /* that was all: no call just to hear it */
+            }
+            for (uint32 i = 0; i < rq.w[CF_RQ_R0 + 2]; i++) {
+                struct ExamineData *d = make_exd(v, &v->batch[i], v->batch[i].w[CF_IN_KEY], ctx);
+                if (!d) {
+                    *err = ERROR_NO_FREE_STORE;
+                    return FALSE;
+                }
+                IExec->AddTail((struct List *)&ctx->FreshNodeList, (struct Node *)d);
+            }
+            return DOSTRUE;
+        }
+        v->nobatch = TRUE; /* an older host: one entry per call */
+    }
+    for (uint32 i = 0; i < want; i++) {
         struct Req rq;
         struct Info in;
         clear(&rq);
@@ -2278,12 +2318,14 @@ int32 _start(STRPTR args, int32 len, struct ExecBase *sysbase)
     }
     v->port = &me->pr_MsgPort;
     IExec->NewMinList(&v->files);
+    v->batch = IExec->AllocVecTags(64 * sizeof(struct Info), AVT_Type, MEMF_SHARED, TAG_END);
 
     struct DosPacket *pkt = IDOS->WaitPkt(&me->pr_MsgPort);
     int32 e = startup(v, pkt);
     if (e && ffs_seglist) {
         /* not ours: the FastFileSystem takes this partition, startup
            packet and all */
+        IExec->FreeVec(v->batch);
         IExec->FreeVec(v);
         IExec->PutMsg(&me->pr_MsgPort, pkt->dp_Link);
         return IDOS->RunCommand(ffs_seglist, 65536, "", 0);

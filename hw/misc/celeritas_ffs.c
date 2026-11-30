@@ -32,7 +32,8 @@
 #define T_COMMENT 64
 #define T_DIRCACHE 33
 
-#define CACHE_SLOTS 4096 /* direct-mapped block cache */
+#define CACHE_SLOTS_MIN 4096 /* direct-mapped block cache: at mount, and the least */
+#define READ_AHEAD 16        /* blocks read at once on a cache miss (aligned) */
 #define MIN_U64(a, b) ((a) < (b) ? (a) : (b))
 
 typedef struct CacheSlot {
@@ -56,7 +57,12 @@ struct FFSVol {
     uint32_t dirty_n, dirty[1024];
     bool dirty_all;
     uint32_t hash_size;
-    CacheSlot cache[CACHE_SLOTS];
+    /* metadata block cache (ffs_set_meta_cache): direct-mapped; a miss reads
+       the aligned run of READ_AHEAD blocks around it and keeps the blocks
+       whose slots are free */
+    CacheSlot *cache;
+    uint32_t cache_mask;
+    uint8_t *cache_mem, *ra_buf;
     /* file data cache (ffs_set_data_cache): direct-mapped, write-through;
        dc_key[i] = block + 1, 0 = empty */
     uint32_t dc_slots, *dc_key;
@@ -135,8 +141,26 @@ static int raw_read(FFSVol *v, uint32_t key, void *buf)
    slot, so callers copy what they need before reading another block */
 static const uint8_t *get_block(FFSVol *v, uint32_t key, int *err)
 {
-    CacheSlot *s = &v->cache[key % CACHE_SLOTS];
+    CacheSlot *s = &v->cache[key & v->cache_mask];
     if (s->valid && s->key == key) {
+        return s->data;
+    }
+    /* one read for the aligned run around it: FFS keeps headers and
+       directory blocks close together. The other blocks go only into free
+       slots, so no block a caller holds is replaced. */
+    uint32_t base = key & ~(uint32_t)(READ_AHEAD - 1);
+    uint32_t n = MIN_U64(READ_AHEAD, v->num_blocks - base);
+    if (key < v->num_blocks && n > 1 &&
+        !v->io(v->opaque, v->part_offset + (uint64_t)base * v->bsize, v->ra_buf, (uint64_t)n * v->bsize, false)) {
+        pend_overlay(v, base, n, v->ra_buf);
+        for (uint32_t i = 0; i < n; i++) {
+            CacheSlot *o = &v->cache[(base + i) & v->cache_mask];
+            if (base + i == key || !o->valid) {
+                memcpy(o->data, v->ra_buf + (uint64_t)i * v->bsize, v->bsize);
+                o->key = base + i;
+                o->valid = true;
+            }
+        }
         return s->data;
     }
     *err = raw_read(v, key, s->data);
@@ -147,6 +171,37 @@ static const uint8_t *get_block(FFSVol *v, uint32_t key, int *err)
     s->key = key;
     s->valid = true;
     return s->data;
+}
+
+/* (re)sizes the metadata block cache to about 'bytes' (emptied) */
+static int meta_cache_alloc(FFSVol *v, uint64_t bytes)
+{
+    uint64_t want = bytes / v->bsize, slots = CACHE_SLOTS_MIN;
+    while (slots * 2 <= want && slots < v->num_blocks) {
+        slots *= 2;
+    }
+    CacheSlot *c = calloc(slots, sizeof *c);
+    uint8_t *mem = malloc(slots * v->bsize);
+    if (!c || !mem) {
+        free(c);
+        free(mem);
+        return FFS_ERR_NO_FREE_STORE;
+    }
+    for (uint64_t i = 0; i < slots; i++) {
+        c[i].data = mem + i * v->bsize;
+    }
+    free(v->cache);
+    free(v->cache_mem);
+    v->cache = c;
+    v->cache_mem = mem;
+    v->cache_mask = slots - 1;
+    return FFS_OK;
+}
+
+void ffs_set_meta_cache(FFSVol *v, uint64_t bytes)
+{
+    /* the cache holds no unwritten data (queued writes are kept apart) */
+    meta_cache_alloc(v, bytes);
 }
 
 static bool checksum_ok(FFSVol *v, const uint8_t *b, int chk_word)
@@ -263,13 +318,11 @@ FFSVol *ffs_mount(FFSBlockIO io, void *opaque, uint64_t part_offset,
     v->read_only = read_only;
     v->hash_size = v->longs - 56;
     v->tmp = malloc(block_size);
-    for (int i = 0; i < CACHE_SLOTS; i++) {
-        v->cache[i].data = malloc(block_size);
-        if (!v->cache[i].data) {
-            ffs_unmount(v);
-            *err = FFS_ERR_NO_FREE_STORE;
-            return NULL;
-        }
+    v->ra_buf = malloc((size_t)block_size * READ_AHEAD);
+    if (!v->tmp || !v->ra_buf || meta_cache_alloc(v, (uint64_t)CACHE_SLOTS_MIN * block_size)) {
+        ffs_unmount(v);
+        *err = FFS_ERR_NO_FREE_STORE;
+        return NULL;
     }
     /* the boot block holds the dostype */
     int e = raw_read(v, 0, v->tmp);
@@ -319,9 +372,9 @@ void ffs_unmount(FFSVol *v)
     free(v->bm);
     free(v->bm_keys);
     free(v->bm_dirty);
-    for (int i = 0; i < CACHE_SLOTS; i++) {
-        free(v->cache[i].data);
-    }
+    free(v->cache);
+    free(v->cache_mem);
+    free(v->ra_buf);
     free(v->pend_key);
     free(v->pend_data);
     free(v->pend_hash);
@@ -1005,7 +1058,7 @@ static int store(FFSVol *v, uint32_t key, uint8_t *buf, int chk_word)
             dc_mark(v, W(v, buf, -3));
         }
     }
-    CacheSlot *s = &v->cache[key % CACHE_SLOTS];
+    CacheSlot *s = &v->cache[key & v->cache_mask];
     if (chk_word >= 0 || (s->valid && s->key == key)) {
         /* metadata into the block cache; data only where it was there */
         memcpy(s->data, buf, v->bsize);

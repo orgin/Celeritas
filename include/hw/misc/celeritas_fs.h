@@ -73,6 +73,11 @@
                                r2 root */
 #define CF_OP_REMOUNT    22 /* reads the partition again (after an inhibit)
                                -> r1 dostype, r2 root */
+#define CF_OP_DIRBATCH   23 /* as DIRNEXT for up to len entries: a0 dir, a1/a2
+                               cursor in -> r0/r1 cursor out, r2 count; buf:
+                               count CFInfo, CF_IN_BYTES apart. An error only
+                               when no entry comes (ERROR_NO_MORE_ENTRIES at
+                               the end) */
 
 #define CF_MOUNT_READONLY 1
 
