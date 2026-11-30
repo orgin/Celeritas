@@ -24,7 +24,10 @@ typedef struct TBSite {
     uint32_t gen;
 } TBSite;
 
-/* a new slot (zeroed), or NULL when none is left until the next tb_flush;
+/* the pc of an empty slot: not an address a guest can jump to */
+#define TB_SITE_EMPTY UINT64_MAX
+
+/* a new slot (empty), or NULL when none is left until the next tb_flush;
    NULL also when sites are turned off (CELERITAS_TB_SITES=0) */
 TBSite *tb_site_new(void);
 /* all slots free again (tb_flush) */

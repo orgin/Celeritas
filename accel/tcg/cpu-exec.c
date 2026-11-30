@@ -431,13 +431,21 @@ TBSite *tb_site_new(void)
     if (tb_sites_used == TB_SITES_MAX) {
         return NULL;
     }
-    return &tb_sites[tb_sites_used++];
+    TBSite *site = &tb_sites[tb_sites_used++];
+    /* an empty slot must never match: a jump to guest address 0 would
+       otherwise "hit" it and run a NULL block */
+    site->pc = TB_SITE_EMPTY;
+    site->tb = NULL;
+    return site;
 }
 
 void tb_site_reset(void)
 {
     if (tb_sites) {
         memset(tb_sites, 0, tb_sites_used * sizeof(TBSite));
+        for (size_t i = 0; i < tb_sites_used; i++) {
+            tb_sites[i].pc = TB_SITE_EMPTY;
+        }
     }
     tb_sites_used = 0;
 }
