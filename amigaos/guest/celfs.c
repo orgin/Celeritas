@@ -39,7 +39,7 @@
 #include <stddef.h>
 #include "celeritas_fs.h"
 
-#define VSTRING "celfs-handler 0.6 (30.11.2026) Celeritas"
+#define VSTRING "celfs-handler 0.7 (30.11.2026) Celeritas"
 static const char USED verstag[] = "$VER: " VSTRING;
 
 struct ExecIFace *IExec;
@@ -324,7 +324,7 @@ static void fill_exd(struct ExamineData *d, const struct Info *in, const char *l
 static const char exd_mark[] = "celfs";
 static struct ExamineData *exd_cache[EXD_CACHE_MAX];
 static uint32 exd_cached;
-static uint32 st_obtain, st_simple, st_hit, st_reset, st_release, st_parked, st_exd_hit, st_exd_back;
+static uint32 st_exd_hit, st_exd_back;
 static BOOL exd_cache_on; /* the FreeDosObject() hook is in */
 
 static struct ExamineData *cached_exd(void)
@@ -2211,247 +2211,15 @@ static struct ExamineData *APICALL VARARGS68K fast_ExamineObjectTags(struct DOSI
     return d;
 }
 
-/*
- * Directory contexts. A new one from dos.library's ObtainDirContext()
- * costs about 170 us in the guest (it maps and unmaps 17 pages), resetting
- * one (EX_ResetContext) 2.5 us; MatchNext() takes one or two new contexts
- * per entry it returns. Contexts of celfs directories asked for with only
- * a lock or a name are therefore kept when released: parked on the root of
- * RAM: (so no lock of the caller's stays in them) and reset to the next
- * directory asked for. They stay dos.library's own contexts throughout,
- * which its other functions use directly.
- */
-#define CTX_LIVE 64  /* contexts handed out that may be kept */
-#define CTX_KEPT 16  /* contexts kept for reuse */
-static APTR ctx_live[CTX_LIVE];
-static APTR ctx_kept[CTX_KEPT];
-static uint32 ctx_nkept;
-static BPTR ctx_park; /* RAM: root */
-static BOOL ctx_stats_on; /* global variable celfs-stats: counts to the debug output */
-static void ctx_stats(void)
-{
-    if (ctx_stats_on && (st_obtain & 1023) == 0) {
-        IExec->DebugPrintF("[celfs] ctx obtain %lu simple %lu hit %lu reset %lu release %lu parked %lu exd hit %lu back %lu\n",
-                           st_obtain, st_simple, st_hit, st_reset, st_release, st_parked, st_exd_hit, st_exd_back);
-    }
-}
-static APTR (*orig_ObtainDirContext)(struct DOSIFace *, const struct TagItem *);
-static APTR (*orig_ObtainDirContextTags)(struct DOSIFace *, ...);
-static void (*orig_ReleaseDirContext)(struct DOSIFace *, APTR);
 static void (*orig_FreeDosObject)(struct DOSIFace *, uint32, APTR);
-
-/* takes 'ctx' out of the live table; TRUE if it was there */
-static BOOL ctx_unlive(APTR ctx)
-{
-    BOOL found = FALSE;
-    IExec->Forbid();
-    for (int i = 0; i < CTX_LIVE; i++) {
-        if (ctx_live[i] == ctx) {
-            ctx_live[i] = NULL;
-            found = TRUE;
-            break;
-        }
-    }
-    IExec->Permit();
-    return found;
-}
-
-static void ctx_add_live(APTR ctx)
-{
-    IExec->Forbid();
-    for (int i = 0; i < CTX_LIVE; i++) {
-        if (!ctx_live[i]) {
-            ctx_live[i] = ctx;
-            break;
-        }
-    }
-    IExec->Permit();
-}
-
-/* TRUE: a directory of ours (a lock or a name, not a file, soft link or
-   missing object: dos.library gives those their errors) */
-static BOOL ctx_ours(BPTR lock, CONST_STRPTR name, BOOL has_lock)
-{
-    struct Vol *v;
-    struct Info in;
-    uint32 key;
-    int32 e;
-    if (has_lock) {
-        struct Lock *l = BADDR(lock);
-        if (!l || !(v = fast_vol_of_port(l->fl_Port))) {
-            return FALSE;
-        }
-        key = l->fl_Key;
-        IExec->ObtainSemaphore(v->sem);
-        e = (v->ndos || v->inhibit) ? 1 : h_examine(v, key, &in);
-        IExec->ReleaseSemaphore(v->sem);
-    } else {
-        const char *rest;
-        uint32 dir;
-        if (!(v = fast_resolve(name, &dir, &rest))) {
-            return FALSE;
-        }
-        IExec->ObtainSemaphore(v->sem);
-        e = fast_locate(v, dir, rest, &key, &in);
-        IExec->ReleaseSemaphore(v->sem);
-    }
-    if (e) {
-        return FALSE;
-    }
-    int32 type = (int32)in.w[CF_IN_TYPE];
-    return key == v->rootkey || (type > 0 && type != ST_SOFTLINK);
-}
-
-static APTR APICALL fast_ObtainDirContext(struct DOSIFace *Self, const struct TagItem *tags)
-{
-    CONST_STRPTR name = NULL;
-    BPTR lock = 0;
-    APTR reset = NULL;
-    BOOL has_name = FALSE, has_lock = FALSE, other = FALSE;
-    uint32 ntags = 0;
-    for (const struct TagItem *t = tags; t;) {
-        if (t->ti_Tag == TAG_DONE) {
-            break;
-        }
-        if (t->ti_Tag == TAG_MORE) {
-            t = (const struct TagItem *)t->ti_Data;
-            continue;
-        }
-        switch (t->ti_Tag) {
-        case EX_StringNameInput:
-            name = (CONST_STRPTR)t->ti_Data;
-            has_name = TRUE;
-            break;
-        case EX_LockInput:
-            lock = (BPTR)t->ti_Data;
-            has_lock = TRUE;
-            break;
-        case EX_ResetContext:
-            reset = (APTR)t->ti_Data;
-            break;
-        case EX_DataFields:
-        case TAG_IGNORE:
-            break;
-        default:
-            other = TRUE; /* current directory, match hooks and patterns, file handles */
-            break;
-        }
-        ntags++;
-        t++;
-    }
-    BOOL simple = !other && has_lock != has_name && ctx_ours(lock, name, has_lock);
-    st_obtain++;
-    st_simple += simple;
-    st_reset += reset != NULL;
-    ctx_stats();
-    if (reset) {
-        /* the caller resets its own context: still one we may keep? */
-        BOOL was = ctx_unlive(reset);
-        APTR r = orig_ObtainDirContext(Self, tags);
-        if (r && was && simple) {
-            ctx_add_live(r);
-        }
-        return r;
-    }
-    APTR kept = NULL;
-    if (simple && ntags < 16) {
-        IExec->Forbid();
-        if (ctx_nkept) {
-            kept = ctx_kept[--ctx_nkept];
-        }
-        IExec->Permit();
-    }
-    APTR r;
-    if (kept) {
-        st_hit++;
-        struct TagItem copy[18];
-        uint32 n = 0;
-        for (const struct TagItem *t = tags; t;) {
-            if (t->ti_Tag == TAG_DONE) {
-                break;
-            }
-            if (t->ti_Tag == TAG_MORE) {
-                t = (const struct TagItem *)t->ti_Data;
-                continue;
-            }
-            copy[n++] = *t;
-            t++;
-        }
-        copy[n].ti_Tag = EX_ResetContext;
-        copy[n].ti_Data = (uint32)kept;
-        copy[n + 1].ti_Tag = TAG_DONE;
-        int32 err = IDOS->IoErr();
-        r = orig_ObtainDirContext(Self, copy);
-        if (!r) {
-            /* not expected (checked above); a new one as dos.library would */
-            IDOS->SetIoErr(err);
-            r = orig_ObtainDirContext(Self, tags);
-        }
-    } else {
-        r = orig_ObtainDirContext(Self, tags);
-    }
-    if (r && simple) {
-        ctx_add_live(r);
-    }
-    return r;
-}
-
-static APTR APICALL VARARGS68K fast_ObtainDirContextTags(struct DOSIFace *Self, ...)
-{
-    va_list ap;
-    va_startlinear(ap, Self);
-    APTR r = fast_ObtainDirContext(Self, (const struct TagItem *)__builtin_getlinearva(ap));
-    va_end(ap);
-    return r;
-}
-
-static void APICALL fast_ReleaseDirContext(struct DOSIFace *Self, APTR ctx)
-{
-    struct Process *me = (struct Process *)IExec->FindTask(NULL);
-    st_release++;
-    if (!ctx || !ctx_unlive(ctx) || me->pr_Task.tc_Node.ln_Type != NT_PROCESS || ctx_nkept >= CTX_KEPT) {
-        orig_ReleaseDirContext(Self, ctx);
-        return;
-    }
-    if (!ctx_park) {
-        BPTR l = orig_Lock(Self, "RAM:", SHARED_LOCK);
-        IExec->Forbid();
-        if (!ctx_park) {
-            ctx_park = l;
-            l = 0;
-        }
-        IExec->Permit();
-        if (l) {
-            IDOS->UnLock(l);
-        }
-    }
-    int32 err = IDOS->IoErr();
-    struct TagItem park[] = {{EX_ResetContext, (uint32)ctx}, {EX_LockInput, (uint32)ctx_park}, {TAG_DONE, 0}};
-    APTR r = ctx_park ? orig_ObtainDirContext(Self, park) : NULL;
-    IDOS->SetIoErr(err);
-    if (r != ctx) {
-        if (r) {
-            orig_ReleaseDirContext(Self, r);
-        } else {
-            orig_ReleaseDirContext(Self, ctx);
-        }
-        return;
-    }
-    IExec->Forbid();
-    if (ctx_nkept < CTX_KEPT) {
-        ctx_kept[ctx_nkept++] = ctx;
-        ctx = NULL;
-        st_parked++;
-    }
-    IExec->Permit();
-    if (ctx) {
-        orig_ReleaseDirContext(Self, ctx);
-    }
-}
+static BOOL exd_stats_on; /* global variable celfs-stats: cache counts to the debug output */
 
 static void APICALL fast_FreeDosObject(struct DOSIFace *Self, uint32 type, APTR obj)
 {
     if (type == DOS_EXAMINEDATA && uncache_exd(obj)) {
+        if (exd_stats_on && (st_exd_back & 1023) == 0) {
+            IExec->DebugPrintF("[celfs] ExamineData cache: %lu reused, %lu returned\n", st_exd_hit, st_exd_back);
+        }
         return;
     }
     orig_FreeDosObject(Self, type, obj);
@@ -2474,8 +2242,7 @@ static void fast_add(struct Vol *v)
     if (!install || IDOS->GetVar("celfs-nofast", env, sizeof env, GVF_GLOBAL_ONLY) >= 0) {
         return;
     }
-    BOOL contexts = IDOS->GetVar("celfs-nocontexts", env, sizeof env, GVF_GLOBAL_ONLY) < 0;
-    ctx_stats_on = IDOS->GetVar("celfs-stats", env, sizeof env, GVF_GLOBAL_ONLY) >= 0;
+    exd_stats_on = IDOS->GetVar("celfs-stats", env, sizeof env, GVF_GLOBAL_ONLY) >= 0;
     struct Interface *i = (struct Interface *)IDOS;
     IExec->Forbid();
     orig_Lock = IExec->SetMethod(i, offsetof(struct DOSIFace, Lock), (APTR)fast_Lock);
@@ -2485,17 +2252,9 @@ static void fast_add(struct Vol *v)
         IExec->SetMethod(i, offsetof(struct DOSIFace, ExamineObjectTags), (APTR)fast_ExamineObjectTags);
     orig_FreeDosObject = IExec->SetMethod(i, offsetof(struct DOSIFace, FreeDosObject), (APTR)fast_FreeDosObject);
     exd_cache_on = TRUE;
-    if (contexts) {
-        orig_ObtainDirContext =
-            IExec->SetMethod(i, offsetof(struct DOSIFace, ObtainDirContext), (APTR)fast_ObtainDirContext);
-        orig_ObtainDirContextTags =
-            IExec->SetMethod(i, offsetof(struct DOSIFace, ObtainDirContextTags), (APTR)fast_ObtainDirContextTags);
-        orig_ReleaseDirContext =
-            IExec->SetMethod(i, offsetof(struct DOSIFace, ReleaseDirContext), (APTR)fast_ReleaseDirContext);
-    }
     IExec->Permit();
-    IExec->DebugPrintF("[celfs] dos.library fast paths for celfs volumes: Lock, Open, ExamineObject, %s"
-                       "ExamineData cache\n", orig_ReleaseDirContext ? "directory contexts kept, " : "");
+    IExec->DebugPrintF("[celfs] dos.library fast paths for celfs volumes: Lock, Open, ExamineObject, "
+                       "ExamineData cache\n");
 }
 
 /*
