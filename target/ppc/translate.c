@@ -3684,8 +3684,8 @@ static void gen_lookup_site_and_goto_ptr(DisasContext *ctx)
 {
     TBSite *site = NULL;
 
-    if (!ctx->singlestep_enabled && !(ctx->base.tb->flags & CF_NO_GOTO_PTR) &&
-        !(tb_cflags(ctx->base.tb) & (CF_USE_ICOUNT | CF_PCREL))) {
+    if (!ctx->singlestep_enabled &&
+        !(tb_cflags(ctx->base.tb) & (CF_NO_GOTO_PTR | CF_USE_ICOUNT | CF_PCREL))) {
         site = tb_site_new();
     }
     if (!site) {

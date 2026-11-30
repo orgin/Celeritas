@@ -2574,7 +2574,8 @@ void tcg_gen_lookup_site_and_goto_ptr(void *site, TCGv_i64 pc)
     TCGv_ptr tbp = tcg_temp_new_ptr();
     TCGv_ptr gp = tcg_temp_new_ptr();
     TCGv_i32 a = tcg_temp_new_i32();
-    TCGv_i32 b = tcg_temp_new_i32();
+    TCGv_i64 ga = tcg_temp_new_i64();
+    TCGv_i64 gb = tcg_temp_new_i64();
     TCGv_ptr code = tcg_temp_new_ptr();
 
     tcg_gen_ld_i64(have, sp, offsetof(TBSite, pc));
@@ -2584,9 +2585,9 @@ void tcg_gen_lookup_site_and_goto_ptr(void *site, TCGv_i64 pc)
     tcg_gen_andi_i32(a, a, CF_INVALID);
     tcg_gen_brcondi_i32(TCG_COND_NE, a, 0, miss);
     tcg_gen_ld_ptr(gp, sp, offsetof(TBSite, genp));
-    tcg_gen_ld_i32(a, gp, 0);
-    tcg_gen_ld_i32(b, sp, offsetof(TBSite, gen));
-    tcg_gen_brcond_i32(TCG_COND_NE, a, b, miss);
+    tcg_gen_ld_i64(ga, gp, 0);
+    tcg_gen_ld_i64(gb, sp, offsetof(TBSite, gen));
+    tcg_gen_brcond_i64(TCG_COND_NE, ga, gb, miss);
     tcg_gen_ld_ptr(code, tbp, offsetof(TranslationBlock, tc.ptr));
     tcg_gen_op1i(INDEX_op_goto_ptr, TCG_TYPE_PTR, tcgv_ptr_arg(code));
     gen_set_label(miss);

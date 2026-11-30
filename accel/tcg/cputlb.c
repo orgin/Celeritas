@@ -159,6 +159,12 @@ static void tb_jmp_cache_clear_page(CPUState *cpu, vaddr page_addr)
     for (i = 0; i < TB_JMP_PAGE_SIZE; i++) {
         qatomic_set(&jc->array[i0 + i].tb, NULL);
     }
+    /* Celeritas: the indirect jump sites (exec/tb-site.h) that hold blocks
+       of this page, or of the page before it (a block can run on into
+       this one), go stale by a new generation of those classes */
+    unsigned c = (page_addr >> TARGET_PAGE_BITS) & (TB_JMP_CLASSES - 1);
+    jc->class_gen[c]++;
+    jc->class_gen[(c - 1) & (TB_JMP_CLASSES - 1)]++;
 }
 
 /**

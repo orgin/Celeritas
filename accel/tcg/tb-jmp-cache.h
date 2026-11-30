@@ -35,9 +35,9 @@ typedef struct CPUJumpCache {
     struct {
         TranslationBlock *tb;
         vaddr pc;
-        uint32_t gen;
+        uint64_t gen;
     } array[TB_JMP_CACHE_SIZE];
-    uint32_t class_gen[TB_JMP_CLASSES];
+    uint64_t class_gen[TB_JMP_CLASSES]; /* 64 bits: never wraps */
 } CPUJumpCache;
 
 #endif /* ACCEL_TCG_TB_JMP_CACHE_H */

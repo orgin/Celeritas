@@ -20,8 +20,8 @@
 typedef struct TBSite {
     uint64_t pc;
     TranslationBlock *tb;
-    uint32_t *genp;
-    uint32_t gen;
+    uint64_t *genp;
+    uint64_t gen;
 } TBSite;
 
 /* the pc of an empty slot: not an address a guest can jump to */

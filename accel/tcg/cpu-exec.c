@@ -425,6 +425,10 @@ TBSite *tb_site_new(void)
     if (!tb_sites_on) {
         return NULL;
     }
+    /* a site keeps the generation of the CPU that filled it: one CPU only */
+    if (first_cpu && CPU_NEXT(first_cpu)) {
+        return NULL;
+    }
     if (!tb_sites) {
         tb_sites = g_new0(TBSite, TB_SITES_MAX);
     }
