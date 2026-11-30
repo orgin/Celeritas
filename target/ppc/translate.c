@@ -4011,6 +4011,55 @@ static bool sc_fast_ok(DisasContext *ctx)
 }
 #endif
 
+/*
+ * The AmigaOS 4 kernel's MSR helper (Disable(), Enable(), Supervisor() go
+ * through it):
+ *     mr r5,r4 ; mr r4,r3 ; lis r3,R@h ; ori r3,r3,R@l ; sc ; blr
+ * where the kernel runs routine R in supervisor mode on the saved frame:
+ *     lwz r0,8(r3) ; stw r0,28(r3) ; or r0,r0,r4 ; or r0,r0,r5 ;
+ *     xor r0,r0,r5 ; stw r0,8(r3) ; blr
+ * i.e. the saved MSR gets r4's bits set and r5's cleared and r3 returns
+ * the old one. When both sequences are there byte for byte, sc goes to
+ * helper_sc_msr, which does just that (CELERITAS_MSRSC=0: off). Returns
+ * R's address, or 0.
+ */
+static target_ulong sc_msr_routine(DisasContext *ctx)
+{
+    static const uint32_t before[2] = { 0x7c852378, 0x7c641b78 };
+    static const uint32_t routine[7] = { 0x80030008, 0x9003001c, 0x7c002378, 0x7c002b78,
+                                         0x7c002a78, 0x90030008, 0x4e800020 };
+    static int on = -1;
+    CPUState *cs = ctx->base.tb ? current_cpu : NULL;
+    uint8_t b[16];
+    uint32_t w[4];
+
+    if (on < 0) {
+        const char *e = getenv("CELERITAS_MSRSC");
+        on = !(e && *e == '0');
+    }
+    if (!on || !cs || ctx->cia < 16 || cpu_memory_rw_debug(cs, ctx->cia - 16, b, 16, false)) {
+        return 0;
+    }
+    for (int i = 0; i < 4; i++) {
+        w[i] = ldl_be_p(b + 4 * i);
+    }
+    if (w[0] != before[0] || w[1] != before[1] || (w[2] & 0xffff0000) != 0x3c600000 ||
+        (w[3] & 0xffff0000) != 0x60630000) {
+        return 0;
+    }
+    target_ulong r = ((w[2] & 0xffff) << 16) | (w[3] & 0xffff);
+    uint8_t rb[28];
+    if (cpu_memory_rw_debug(cs, r, rb, sizeof rb, false)) {
+        return 0;
+    }
+    for (int i = 0; i < 7; i++) {
+        if (ldl_be_p(rb + 4 * i) != routine[i]) {
+            return 0;
+        }
+    }
+    return r;
+}
+
 static void gen_sc(DisasContext *ctx)
 {
     uint32_t lev;
@@ -4023,9 +4072,15 @@ static void gen_sc(DisasContext *ctx)
     lev = (ctx->opcode >> 5) & 0x1;
 #if !defined(CONFIG_USER_ONLY)
     if (lev == 0 && sc_fast_ok(ctx)) {
-        /* deliver it here and go on at the vector (helper_sc_fast) */
+        target_ulong r = sc_msr_routine(ctx);
         gen_update_nip(ctx, ctx->cia);
-        gen_helper_sc_fast(tcg_env, tcg_constant_i32(lev));
+        if (r) {
+            /* the kernel's MSR helper: its effect directly */
+            gen_helper_sc_msr(tcg_env, tcg_constant_tl(r));
+        } else {
+            /* deliver it here and go on at the vector (helper_sc_fast) */
+            gen_helper_sc_fast(tcg_env, tcg_constant_i32(lev));
+        }
         ctx->base.is_jmp = DISAS_CHAIN;
         return;
     }

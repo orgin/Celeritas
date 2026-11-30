@@ -509,6 +509,146 @@ void helper_sc_fast(CPUPPCState *env, uint32_t lev)
     ppc_cpu_do_interrupt(cs);
 }
 
+/*
+ * The AmigaOS 4 kernel's MSR helper (see sc_msr_routine in translate.c):
+ * what the kernel's sc path ends with, without the exception, the handler
+ * and its rfi:
+ *   - r3 = the MSR that the exception would have saved in SRR1;
+ *   - MSR = (that | r4) & ~r5, as the kernel's rfi would set it;
+ *   - SRR0/SRR1 as that rfi left them, SPRG1-3 as the handler leaves them
+ *     (LR, r1, R); execution goes on after the sc.
+ * CELERITAS_MSRSC=check: run the kernel's path instead and compare its
+ * result at the rfi with this prediction (counts printed at exit).
+ */
+static struct {
+    bool init, check, pending;
+    uint64_t calls, checked, mismatches, unmatched, other_r3;
+    target_ulong gpr[32], nip, msr, srr0, srr1, lr, ctr, xer, sprg[4];
+    uint64_t cr;
+} msrsc;
+
+static void msrsc_report(void)
+{
+    fprintf(stderr, "celeritas msrsc: %" PRIu64 " calls, %" PRIu64 " checked, %" PRIu64 " mismatches, %" PRIu64
+            " not returned, %" PRIu64 " with another r3\n", msrsc.calls, msrsc.checked, msrsc.mismatches,
+            msrsc.unmatched, msrsc.other_r3);
+}
+
+static target_ulong msrsc_rfi_msr(CPUPPCState *env, target_ulong msr)
+{
+    msr &= ~(1ULL << MSR_POW);
+    if (env->flags & POWERPC_FLAG_TGPR) {
+        msr &= ~(1ULL << MSR_TGPR);
+    }
+    return msr & 0xfffffffful;
+}
+
+/* the rfi back from the kernel's path: compare with the prediction */
+static void msrsc_check_rfi(CPUPPCState *env)
+{
+    static int shown;
+    if (!msrsc.pending || env->nip != msrsc.nip || env->gpr[1] != msrsc.gpr[1]) {
+        return;
+    }
+    msrsc.pending = false;
+    msrsc.checked++;
+    char what[256] = "";
+    for (int i = 0; i < 32; i++) {
+        if (env->gpr[i] != msrsc.gpr[i]) {
+            snprintf(what + strlen(what), sizeof what - strlen(what), " r%d=%" PRIx64 "/%" PRIx64, i,
+                     (uint64_t)env->gpr[i], (uint64_t)msrsc.gpr[i]);
+        }
+    }
+    if (env->msr != msrsc.msr) {
+        snprintf(what + strlen(what), sizeof what - strlen(what), " msr=%" PRIx64 "/%" PRIx64,
+                 (uint64_t)env->msr, (uint64_t)msrsc.msr);
+    }
+    if (ppc_get_cr(env) != msrsc.cr) {
+        snprintf(what + strlen(what), sizeof what - strlen(what), " cr");
+    }
+    if (env->lr != msrsc.lr || env->ctr != msrsc.ctr || cpu_read_xer(env) != msrsc.xer) {
+        snprintf(what + strlen(what), sizeof what - strlen(what), " lr/ctr/xer");
+    }
+    if (env->spr[SPR_SRR0] != msrsc.srr0 || env->spr[SPR_SRR1] != msrsc.srr1) {
+        snprintf(what + strlen(what), sizeof what - strlen(what), " srr0=%" PRIx64 "/%" PRIx64 " srr1=%" PRIx64
+                 "/%" PRIx64, (uint64_t)env->spr[SPR_SRR0], (uint64_t)msrsc.srr0,
+                 (uint64_t)env->spr[SPR_SRR1], (uint64_t)msrsc.srr1);
+    }
+    for (int i = 0; i < 4; i++) {
+        if (env->spr[SPR_SPRG0 + i] != msrsc.sprg[i]) {
+            snprintf(what + strlen(what), sizeof what - strlen(what), " sprg%d=%" PRIx64 "/%" PRIx64, i,
+                     (uint64_t)env->spr[SPR_SPRG0 + i], (uint64_t)msrsc.sprg[i]);
+        }
+    }
+    if (what[0]) {
+        msrsc.mismatches++;
+        if (shown++ < 20) {
+            fprintf(stderr, "celeritas msrsc mismatch at %" PRIx64 " (kernel/predicted):%s\n",
+                    (uint64_t)msrsc.nip - 4, what);
+        }
+    }
+}
+
+void helper_sc_msr(CPUPPCState *env, target_ulong routine)
+{
+    if (!msrsc.init) {
+        const char *e = getenv("CELERITAS_MSRSC");
+        msrsc.init = true;
+        msrsc.check = e && !strcmp(e, "check");
+        if (msrsc.check) {
+            atexit(msrsc_report);
+        }
+    }
+    msrsc.calls++;
+    if (env->gpr[3] != routine) {
+        /* entered in the middle: the kernel's way */
+        msrsc.other_r3++;
+        helper_sc_fast(env, 0);
+        return;
+    }
+    /* env->nip is the sc's address (gen_update_nip) */
+    target_ulong srr1 = env->msr & ~0x783f0000ULL;
+    target_ulong newmsr = msrsc_rfi_msr(env, ((srr1 | env->gpr[4]) | env->gpr[5]) ^ env->gpr[5]);
+    target_ulong next = env->nip + 4;
+    if (msrsc.check) {
+        if (msrsc.pending) {
+            msrsc.unmatched++;
+        }
+        memcpy(msrsc.gpr, env->gpr, sizeof msrsc.gpr);
+        msrsc.gpr[3] = srr1;
+        msrsc.nip = next;
+        msrsc.msr = newmsr;
+        msrsc.srr0 = next;
+        msrsc.srr1 = ((srr1 | env->gpr[4]) | env->gpr[5]) ^ env->gpr[5];
+        msrsc.lr = env->lr;
+        msrsc.ctr = env->ctr;
+        msrsc.xer = cpu_read_xer(env);
+        msrsc.cr = ppc_get_cr(env);
+        for (int i = 0; i < 4; i++) {
+            msrsc.sprg[i] = env->spr[SPR_SPRG0 + i];
+        }
+        msrsc.sprg[1] = env->lr;
+        msrsc.sprg[2] = env->gpr[1];
+        msrsc.sprg[3] = routine;
+        msrsc.pending = true;
+        helper_sc_fast(env, 0);
+        return;
+    }
+    env->gpr[3] = srr1;
+    /* the scratch registers as the kernel's handler leaves them */
+    env->spr[SPR_SPRG1] = env->lr;
+    env->spr[SPR_SPRG2] = env->gpr[1];
+    env->spr[SPR_SPRG3] = routine;
+    env->spr[SPR_SRR0] = next;
+    env->spr[SPR_SRR1] = ((srr1 | env->gpr[4]) | env->gpr[5]) ^ env->gpr[5];
+    env->nip = next;
+    hreg_store_msr_tb_exits(env, newmsr, 1);
+    env->reserve_addr = -1;
+    check_tlb_flush(env, false);
+    /* interrupts may have just been enabled */
+    ppc_maybe_interrupt(env);
+}
+
 static void do_rfi(CPUPPCState *env, target_ulong nip, target_ulong msr)
 {
     /* MSR:POW cannot be set by any form of rfi */
@@ -543,6 +683,9 @@ static void do_rfi(CPUPPCState *env, target_ulong nip, target_ulong msr)
 
     /* Context synchronizing: check if TCG TLB needs flush */
     check_tlb_flush(env, false);
+    if (unlikely(msrsc.pending)) {
+        msrsc_check_rfi(env);
+    }
 }
 
 void helper_rfi(CPUPPCState *env)
