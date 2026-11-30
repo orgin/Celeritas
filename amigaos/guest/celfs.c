@@ -39,7 +39,7 @@
 #include <stddef.h>
 #include "celeritas_fs.h"
 
-#define VSTRING "celfs-handler 0.8 (30.11.2026) Celeritas"
+#define VSTRING "celfs-handler 0.9 (30.11.2026) Celeritas"
 static const char USED verstag[] = "$VER: " VSTRING;
 
 struct ExecIFace *IExec;
@@ -2265,6 +2265,685 @@ static void APICALL fast_FreeDosObject(struct DOSIFace *Self, uint32 type, APTR 
     orig_FreeDosObject(Self, type, obj);
 }
 
+/*
+ * MatchFirst/MatchNext/MatchEnd for patterns on celfs volumes. In dos.library
+ * one MatchFirst costs 1-2.5 ms in the guest (a directory context and about
+ * 17 mapped pages per path level) and List starts one per directory. Here a
+ * level costs a lock and one host call per batch of entries.
+ *
+ * Taken: anchors from AllocDosObject, patterns "[VOL:]a/b/c/LAST" whose
+ * fixed part leads through celfs directories (no soft links) and whose
+ * last part may be a pattern. Everything else (wildcards in the middle,
+ * "//", PROGDIR:, a bare "VOL:", missing objects and other errors, hard
+ * link following) goes to dos.library, which gives its own results.
+ * The behaviour follows dos.library's as recorded with matchtrace: one
+ * AChain per path level (V40 layout, an_Info filled), DirChanged on
+ * entering, a directory returned again with DIDDIR when done, soft links
+ * followed on DODIR.
+ */
+#define ML_BATCH 16
+
+static void cpy(void *d, const void *src, uint32 n)
+{
+    uint32 *a = d;
+    const uint32 *b = src;
+    for (n /= 4; n--;) {
+        *a++ = *b++;
+    }
+}
+
+static void zero(void *p, uint32 n)
+{
+    uint8 *b = p;
+    while (n--) {
+        *b++ = 0;
+    }
+}
+
+struct MLevel {
+    struct AChain ac;              /* an_Child, an_Parent, an_Lock */
+    struct FileInfoBlock an_Info;  /* the V40 layout, for old programs */
+    uint8 an_Flags, pad[3];
+    struct MLevel *nextfree;
+    struct Vol *v;                 /* directory listed: celfs volume and key */
+    uint32 dirkey;
+    APTR ctx;                      /* or a dos.library context (another FS) */
+    BOOL ownlock;                  /* an_Lock made by new_lock() */
+    BOOL lists;                    /* lists a directory (else one object) */
+    BOOL wild;                     /* entries filtered by the pattern */
+    BOOL child;                    /* entered with DODIR */
+    BOOL done;                     /* no more entries */
+    BOOL entered;                  /* the current entry was entered */
+    uint32 cur[2], n, idx;
+    uint32 pathlen;                /* path length of this level's directory part */
+    struct Info ent;               /* the current entry */
+    char link[256];
+    struct Info batch[ML_BATCH];
+};
+
+struct MState {
+    struct AnchorPath *ap;
+    struct MLevel *top;
+    struct ExamineData *exd;
+    char *pat;                     /* parsed last component */
+    uint32 bsize;
+    char path[1024];
+};
+
+#define MS_MAX 32
+static struct MState *ms_tab[MS_MAX];
+static struct MLevel *ml_free;
+static uint32 ml_nfree;
+static int32 (*orig_MatchFirst)(struct DOSIFace *, CONST_STRPTR, struct AnchorPath *);
+static int32 (*orig_MatchNext)(struct DOSIFace *, struct AnchorPath *);
+static void (*orig_MatchEnd)(struct DOSIFace *, struct AnchorPath *);
+
+static struct MState *ms_of(struct AnchorPath *ap)
+{
+    struct MState *m = NULL;
+    IExec->Forbid();
+    for (int i = 0; i < MS_MAX; i++) {
+        if (ms_tab[i] && ms_tab[i]->ap == ap) {
+            m = ms_tab[i];
+            break;
+        }
+    }
+    IExec->Permit();
+    return m;
+}
+
+static struct MLevel *ml_new(void)
+{
+    struct MLevel *l = NULL;
+    IExec->Forbid();
+    if (ml_free) {
+        l = ml_free;
+        ml_free = l->nextfree;
+        ml_nfree--;
+    }
+    IExec->Permit();
+    if (!l) {
+        l = IExec->AllocVecTags(sizeof *l, AVT_Type, MEMF_SHARED, TAG_END);
+        if (!l) {
+            return NULL;
+        }
+    }
+    l->ac.an_Child = l->ac.an_Parent = NULL;
+    l->ac.an_Lock = 0;
+    zero(&l->an_Info, sizeof l->an_Info);
+    l->an_Flags = 0;
+    l->v = NULL;
+    l->ctx = NULL;
+    l->ownlock = l->lists = l->wild = l->child = l->done = l->entered = FALSE;
+    l->cur[0] = l->cur[1] = l->n = l->idx = 0;
+    l->link[0] = 0;
+    return l;
+}
+
+static void ml_free_level(struct MLevel *l)
+{
+    if (l->ctx) {
+        IDOS->ReleaseDirContext(l->ctx);
+    }
+    if (l->ac.an_Lock) {
+        if (l->ownlock) {
+            IExec->ObtainSemaphore(l->v->sem);
+            free_lock(l->v, BADDR(l->ac.an_Lock));
+            IExec->ReleaseSemaphore(l->v->sem);
+        } else {
+            IDOS->UnLock(l->ac.an_Lock);
+        }
+    }
+    IExec->Forbid();
+    if (ml_nfree < 32) {
+        l->nextfree = ml_free;
+        ml_free = l;
+        ml_nfree++;
+        l = NULL;
+    }
+    IExec->Permit();
+    IExec->FreeVec(l);
+}
+
+static void ms_end(struct MState *m)
+{
+    struct AnchorPath *ap = m->ap;
+    struct MLevel *l = m->top;
+    while (l) {
+        struct MLevel *p = (struct MLevel *)l->ac.an_Parent;
+        ml_free_level(l);
+        l = p;
+    }
+    IExec->Forbid();
+    for (int i = 0; i < MS_MAX; i++) {
+        if (ms_tab[i] == m) {
+            ms_tab[i] = NULL;
+        }
+    }
+    IExec->Permit();
+    if (ap->ap_ExData == m->exd) {
+        ap->ap_ExData = NULL;
+    }
+    if (m->exd) {
+        IDOS->FreeDosObject(DOS_EXAMINEDATA, m->exd);
+    }
+    IExec->FreeVec(m->pat);
+    IExec->FreeVec(m);
+    ap->ap_Base = ap->ap_Current = NULL;
+}
+
+/* a level's lock on celfs directory 'key' (the caller holds v->sem) */
+static BOOL ml_lock(struct MLevel *l, struct Vol *v, uint32 key)
+{
+    int32 e;
+    struct Lock *lk = new_lock(v, key, SHARED_LOCK, &e);
+    if (!lk) {
+        return FALSE;
+    }
+    l->ac.an_Lock = MKBADDR(lk);
+    l->ownlock = TRUE;
+    l->v = v;
+    l->dirkey = key;
+    return TRUE;
+}
+
+static int32 st_of(const struct Info *in)
+{
+    int32 type = (int32)in->w[CF_IN_TYPE];
+    BOOL hard = in->w[CF_IN_REALKEY] != in->w[CF_IN_KEY];
+    if (type < 0) {
+        return hard ? ST_LINKFILE : ST_FILE;
+    }
+    if (type == ST_SOFTLINK) {
+        return ST_SOFTLINK;
+    }
+    return hard ? ST_LINKDIR : ST_USERDIR;
+}
+
+static void fill_fib(struct FileInfoBlock *f, const struct Info *in, uint32 bsize)
+{
+    f->fib_DiskKey = in->w[CF_IN_KEY];
+    f->fib_DirEntryType = st_of(in);
+    f->fib_Obsolete = f->fib_DirEntryType;
+    scopy(f->fib_FileName, in->name, sizeof f->fib_FileName);
+    f->fib_Protection = in->w[CF_IN_PROTECT];
+    uint64 size = (int32)in->w[CF_IN_TYPE] < 0 ? ((uint64)in->w[CF_IN_SIZEHI] << 32 | in->w[CF_IN_SIZELO]) : 0;
+    f->fib_Size = size > 0xffffffffULL ? 0xffffffffUL : (uint32)size;
+    uint64 blocks = (size + bsize - 1) / bsize;
+    f->fib_NumBlocks = blocks ? (uint32)blocks : 1;
+    f->fib_Date.ds_Days = in->w[CF_IN_DAYS];
+    f->fib_Date.ds_Minute = in->w[CF_IN_MINS];
+    f->fib_Date.ds_Tick = in->w[CF_IN_TICKS];
+    scopy(f->fib_Comment, in->comment, sizeof f->fib_Comment);
+    f->fib_OwnerUID = f->fib_OwnerGID = 0;
+}
+
+/* the ExamineData of another file system as our struct Info */
+static void info_of_exd(struct Info *in, const struct ExamineData *d, char *link, uint32 lsize)
+{
+    zero(in, sizeof *in);
+    uint32 t = d->Type & FSO_TYPE_MASK;
+    in->w[CF_IN_KEY] = in->w[CF_IN_REALKEY] = (uint32)d->ObjectID;
+    if (d->Type & FSOF_LINK) {
+        in->w[CF_IN_REALKEY] = in->w[CF_IN_KEY] + 1;
+    }
+    if (t == FSO_TYPE_SOFTLINK) {
+        in->w[CF_IN_TYPE] = ST_SOFTLINK;
+        in->w[CF_IN_REALKEY] = in->w[CF_IN_KEY];
+    } else if (t == FSO_TYPE_DIRECTORY) {
+        in->w[CF_IN_TYPE] = ST_USERDIR;
+    } else {
+        in->w[CF_IN_TYPE] = (uint32)ST_FILE;
+        in->w[CF_IN_SIZEHI] = (uint32)((uint64)d->FileSize >> 32);
+        in->w[CF_IN_SIZELO] = (uint32)d->FileSize;
+    }
+    in->w[CF_IN_PROTECT] = d->Protection;
+    in->w[CF_IN_DAYS] = d->Date.ds_Days;
+    in->w[CF_IN_MINS] = d->Date.ds_Minute;
+    in->w[CF_IN_TICKS] = d->Date.ds_Tick;
+    scopy(in->name, d->Name, sizeof in->name);
+    scopy(in->comment, d->Comment, sizeof in->comment);
+    scopy(link, d->Link ? (const char *)d->Link : "", lsize);
+}
+
+/* the level's next entry into l->ent; FALSE at the end (or on an error) */
+static BOOL ml_next(struct MState *m, struct MLevel *l)
+{
+    for (;;) {
+        if (l->idx >= l->n) {
+            if (l->done) {
+                return FALSE;
+            }
+            l->idx = l->n = 0;
+            if (l->ctx) {
+                struct ExamineData *d = IDOS->ExamineDir(l->ctx);
+                if (!d) {
+                    l->done = TRUE;
+                    return FALSE;
+                }
+                info_of_exd(&l->batch[0], d, l->link, sizeof l->link);
+                l->n = 1;
+            } else {
+                struct Vol *v = l->v;
+                struct Req rq;
+                clear(&rq);
+                rq.w[CF_RQ_A0] = l->dirkey;
+                rq.w[CF_RQ_A0 + 1] = l->cur[0];
+                rq.w[CF_RQ_A0 + 2] = l->cur[1];
+                rq.w[CF_RQ_BUF] = (uint32)l->batch;
+                rq.w[CF_RQ_LEN] = ML_BATCH;
+                IExec->ObtainSemaphore(v->sem);
+                int32 e = (v->ndos || v->inhibit) ? ERROR_NOT_A_DOS_DISK : call(v, &rq, CF_OP_DIRBATCH);
+                IExec->ReleaseSemaphore(v->sem);
+                if (e) {
+                    l->done = TRUE;
+                    return FALSE;
+                }
+                l->cur[0] = rq.w[CF_RQ_R0];
+                l->cur[1] = rq.w[CF_RQ_R0 + 1];
+                l->n = rq.w[CF_RQ_R0 + 2];
+                if (l->n < ML_BATCH) {
+                    l->done = TRUE;
+                }
+                if (!l->n) {
+                    return FALSE;
+                }
+            }
+        }
+        struct Info *in = &l->batch[l->idx++];
+        if (l->wild && !IDOS->MatchPatternNoCase(m->pat, in->name)) {
+            continue;
+        }
+        cpy(&l->ent, in, sizeof l->ent);
+        l->entered = FALSE;
+        if (!l->ctx) {
+            l->link[0] = 0;
+            if ((int32)in->w[CF_IN_TYPE] == ST_SOFTLINK) {
+                IExec->ObtainSemaphore(l->v->sem);
+                link_of_key(l->v, in->w[CF_IN_KEY], l->link, sizeof l->link);
+                IExec->ReleaseSemaphore(l->v->sem);
+            }
+        }
+        return TRUE;
+    }
+}
+
+/* the anchor shows level l's current entry; 0 or ERROR_BUFFER_OVERFLOW */
+static int32 ms_show(struct MState *m, struct MLevel *l)
+{
+    struct AnchorPath *ap = m->ap;
+    ap->ap_Current = &l->ac;
+    fill_fib(&ap->ap_Info, &l->ent, m->bsize);
+    fill_fib(&l->an_Info, &l->ent, m->bsize);
+    if (m->exd) {
+        fill_exd(m->exd, &l->ent, l->link);
+        ap->ap_ExData = m->exd;
+    }
+    uint32 n = l->pathlen + slen(l->ent.name);
+    if (n + 1 >= sizeof m->path) {
+        return ERROR_BUFFER_OVERFLOW;
+    }
+    scopy(m->path + l->pathlen, l->ent.name, sizeof m->path - l->pathlen);
+    if (ap->ap_Strlen) {
+        if (n >= ap->ap_Strlen) {
+            return ERROR_BUFFER_OVERFLOW;
+        }
+        scopy(ap->ap_Buffer, m->path, ap->ap_Strlen);
+    }
+    return 0;
+}
+
+/* a child level listing the directory of l's current entry; NULL when it
+   cannot be entered */
+static struct MLevel *ms_enter(struct MState *m, struct MLevel *l)
+{
+    struct MLevel *c = ml_new();
+    if (!c) {
+        return NULL;
+    }
+    c->lists = TRUE;
+    c->child = TRUE;
+    uint32 plen = l->pathlen + slen(l->ent.name);
+    if (plen + 2 >= sizeof m->path) {
+        ml_free_level(c);
+        return NULL;
+    }
+    scopy(m->path + l->pathlen, l->ent.name, sizeof m->path - l->pathlen);
+    m->path[plen] = '/';
+    m->path[plen + 1] = 0;
+    c->pathlen = plen + 1;
+    if (st_of(&l->ent) == ST_SOFTLINK || l->ctx) {
+        /* through dos.library: it resolves the link (perhaps elsewhere) */
+        BPTR old = IDOS->SetCurrentDir(l->ac.an_Lock);
+        BPTR lk = IDOS->Lock(l->ent.name, SHARED_LOCK);
+        IDOS->SetCurrentDir(old);
+        if (!lk) {
+            ml_free_level(c);
+            return NULL;
+        }
+        c->ac.an_Lock = lk;
+        struct Lock *fl = BADDR(lk);
+        struct Vol *v = fast_vol_of_port(fl->fl_Port);
+        if (v) {
+            c->v = v;
+            c->dirkey = fl->fl_Key;
+        } else {
+            c->ctx = IDOS->ObtainDirContextTags(EX_LockInput, lk, TAG_END);
+            if (!c->ctx) {
+                ml_free_level(c);
+                return NULL;
+            }
+        }
+    } else {
+        IExec->ObtainSemaphore(l->v->sem);
+        BOOL ok = ml_lock(c, l->v, l->ent.w[CF_IN_KEY]);
+        IExec->ReleaseSemaphore(l->v->sem);
+        if (!ok) {
+            ml_free_level(c);
+            return NULL;
+        }
+    }
+    c->ac.an_Parent = &l->ac;
+    l->ac.an_Child = &c->ac;
+    return c;
+}
+
+static int32 ms_next(struct MState *m)
+{
+    struct AnchorPath *ap = m->ap;
+    struct MLevel *l = m->top;
+    ap->ap_Flags &= ~APF_DirChanged;
+    uint32 sig = IExec->SetSignal(0, 0) & ap->ap_BreakBits;
+    if (sig) {
+        IExec->SetSignal(0, sig);
+        ap->ap_FoundBreak = sig;
+        return ERROR_BREAK;
+    }
+    if (!l) {
+        return ERROR_NO_MORE_ENTRIES;
+    }
+    if (ap->ap_Flags & APF_DODIR) {
+        int32 st = st_of(&l->ent);
+        if (!l->entered && (st == ST_USERDIR || st == ST_SOFTLINK)) {
+            l->entered = TRUE;
+            struct MLevel *c = ms_enter(m, l);
+            if (c) {
+                ap->ap_Flags |= APF_DirChanged;
+                if (ml_next(m, c)) {
+                    ap->ap_Flags &= ~APF_DODIR;
+                    m->top = c;
+                    return ms_show(m, c);
+                }
+                /* empty: the directory again, done */
+                l->ac.an_Child = NULL;
+                ml_free_level(c);
+                ap->ap_Flags = (ap->ap_Flags & ~APF_DODIR) | APF_DIDDIR;
+                return ms_show(m, l);
+            }
+        }
+        ap->ap_Flags &= ~APF_DODIR;
+    }
+    for (;;) {
+        if (l->lists && ml_next(m, l)) {
+            return ms_show(m, l);
+        }
+        if (!l->child) {
+            /* the top level is done: the scan is over */
+            l->done = TRUE;
+            l->idx = l->n;
+            return ERROR_NO_MORE_ENTRIES;
+        }
+        struct MLevel *p = (struct MLevel *)l->ac.an_Parent;
+        p->ac.an_Child = NULL;
+        ml_free_level(l);
+        m->top = l = p;
+        l->entered = TRUE;
+        ap->ap_Flags |= APF_DIDDIR;
+        return ms_show(m, l);
+    }
+}
+
+/* 1: not ours (dos.library does it), else the result */
+static int32 ms_first(CONST_STRPTR pat, struct AnchorPath *ap)
+{
+    if (!pat || ap->ap_StructSize != sizeof(struct AnchorPath) || (ap->ap_Flags & APF_FollowHLinks)) {
+        return 1;
+    }
+    uint32 len = slen(pat);
+    if (len == 0 || len > 400) {
+        return 1;
+    }
+    char buf[408];
+    scopy(buf, pat, sizeof buf);
+    /* a trailing '/' is dropped ("SYS:mt/" is "SYS:mt") */
+    if (len > 1 && buf[len - 1] == '/' && buf[len - 2] != '/' && buf[len - 2] != ':') {
+        buf[--len] = 0;
+    }
+    uint32 colon = 0;
+    BOOL has_colon = FALSE;
+    for (uint32 i = 0; i < len; i++) {
+        if (buf[i] == ':') {
+            colon = i + 1;
+            has_colon = TRUE;
+        }
+    }
+    const char *rest = buf + colon;
+    /* no empty components ("//", leading '/'), nothing after "VOL:" */
+    if (!*rest || rest[0] == '/') {
+        return 1;
+    }
+    for (const char *q = rest; *q; q++) {
+        if (q[0] == '/' && (q[1] == '/' || q[1] == 0)) {
+            return 1;
+        }
+    }
+    uint32 dir;
+    const char *r2;
+    struct Vol *v = fast_resolve(buf, &dir, &r2);
+    if (!v) {
+        return 1;
+    }
+    /* components; only the last may be a pattern */
+    const char *comp[64];
+    uint32 nc = 0;
+    char cbuf[408];
+    scopy(cbuf, rest, sizeof cbuf);
+    for (char *q = cbuf; nc < 64;) {
+        comp[nc++] = q;
+        while (*q && *q != '/') {
+            q++;
+        }
+        if (!*q) {
+            break;
+        }
+        *q++ = 0;
+    }
+    char tmp[2 * 110 + 2];
+    for (uint32 i = 0; i < nc; i++) {
+        if (slen(comp[i]) > 107) {
+            return 1;
+        }
+        int32 w = IDOS->ParsePatternNoCase(comp[i], tmp, sizeof tmp);
+        if (w < 0 || (w && i + 1 < nc)) {
+            return 1;
+        }
+    }
+    int32 wild = IDOS->ParsePatternNoCase(comp[nc - 1], tmp, sizeof tmp);
+
+    /* the fixed part, through the host (anything unusual: dos.library) */
+    uint32 keys[64];
+    struct Info infos[2];
+    struct Info *last = &infos[0];
+    uint32 nfixed = wild ? nc - 1 : nc;
+    IExec->ObtainSemaphore(v->sem);
+    if (v->ndos || v->inhibit) {
+        IExec->ReleaseSemaphore(v->sem);
+        return 1;
+    }
+    uint32 d = dir;
+    for (uint32 i = 0; i < nfixed; i++) {
+        int32 e = h_locate(v, d, comp[i], &keys[i]);
+        if (!e) {
+            e = h_examine(v, keys[i], last);
+        }
+        int32 t = e ? 0 : (int32)last->w[CF_IN_TYPE];
+        if (e || t == ST_SOFTLINK || (i + 1 < nc && t <= 0) || keys[i] == v->rootkey) {
+            IExec->ReleaseSemaphore(v->sem);
+            return 1;
+        }
+        d = keys[i];
+    }
+    IExec->ReleaseSemaphore(v->sem);
+
+    /* the anchor's own state, then the levels */
+    struct MState *m = IExec->AllocVecTags(sizeof *m, AVT_Type, MEMF_SHARED, AVT_ClearWithValue, 0, TAG_END);
+    if (!m) {
+        return 1;
+    }
+    m->ap = ap;
+    m->bsize = v->blocksize ? v->blocksize : 512;
+    m->exd = IDOS->AllocDosObjectTags(DOS_EXAMINEDATA, ADO_ExamineData_NameSize, 256, ADO_ExamineData_CommentSize,
+                                      256, ADO_ExamineData_LinkSize, 256, TAG_END);
+    if (wild) {
+        m->pat = IExec->AllocVecTags(2 * slen(comp[nc - 1]) + 2, AVT_Type, MEMF_SHARED, TAG_END);
+        if (m->pat) {
+            IDOS->ParsePatternNoCase(comp[nc - 1], m->pat, 2 * slen(comp[nc - 1]) + 2);
+        }
+    }
+    BOOL slot = FALSE;
+    IExec->Forbid();
+    for (int i = 0; i < MS_MAX; i++) {
+        if (!ms_tab[i]) {
+            ms_tab[i] = m;
+            slot = TRUE;
+            break;
+        }
+    }
+    IExec->Permit();
+    if (!slot || !m->exd || (wild && !m->pat)) {
+        ms_end(m);
+        return 1;
+    }
+    /* the path as written, up to each level */
+    scopy(m->path, buf, colon + 1);
+    uint32 plen = colon;
+    struct MLevel *prev = NULL;
+    BOOL ok = TRUE;
+    IExec->ObtainSemaphore(v->sem);
+    if (has_colon) {
+        /* the base level: the directory the name starts from, empty name */
+        struct MLevel *b = ml_new();
+        if (!b || !ml_lock(b, v, dir)) {
+            if (b) {
+                ml_free_level(b);
+            }
+            ok = FALSE;
+        } else {
+            b->an_Info.fib_DirEntryType = ST_USERDIR;
+            b->ent.w[CF_IN_TYPE] = ST_USERDIR;
+            b->ent.w[CF_IN_KEY] = b->ent.w[CF_IN_REALKEY] = dir;
+            b->pathlen = plen;
+            ap->ap_Base = &b->ac;
+            prev = b;
+        }
+    }
+    d = dir;
+    for (uint32 i = 0; ok && i < nc; i++) {
+        struct MLevel *l = ml_new();
+        if (!l || !ml_lock(l, v, d)) {
+            if (l) {
+                ml_free_level(l);
+            }
+            ok = FALSE;
+            break;
+        }
+        l->pathlen = plen;
+        if (i < nfixed) {
+            /* a named object: its own data, the name as written */
+            h_examine(v, keys[i], &l->ent);
+            scopy(l->ent.name, comp[i], sizeof l->ent.name);
+            fill_fib(&l->an_Info, &l->ent, m->bsize);
+            if (i + 1 < nc) {
+                uint32 cl = slen(comp[i]);
+                scopy(m->path + plen, comp[i], sizeof m->path - plen);
+                plen += cl;
+                m->path[plen++] = '/';
+                m->path[plen] = 0;
+                d = keys[i];
+            }
+        } else {
+            l->lists = TRUE;
+            l->wild = TRUE;
+        }
+        if (prev) {
+            prev->ac.an_Child = &l->ac;
+            l->ac.an_Parent = &prev->ac;
+        } else {
+            ap->ap_Base = &l->ac;
+        }
+        prev = l;
+    }
+    IExec->ReleaseSemaphore(v->sem);
+    m->top = prev;
+    if (!ok) {
+        ms_end(m);
+        return 1;
+    }
+    if (!m->top->lists && st_of(&m->top->ent) == ST_SOFTLINK) {
+        ms_end(m);
+        return 1;
+    }
+    ap->ap_Flags = (ap->ap_Flags & ~(APF_ITSWILD | APF_DODIR | APF_DIDDIR | APF_DirChanged)) | APF_DirChanged |
+                   (wild ? APF_ITSWILD : 0);
+    ap->ap_FoundBreak = 0;
+    if (wild && !ml_next(m, m->top)) {
+        ap->ap_Current = &m->top->ac;
+        return ERROR_NO_MORE_ENTRIES;
+    }
+    return ms_show(m, m->top);
+}
+
+static int32 APICALL fast_MatchFirst(struct DOSIFace *Self, CONST_STRPTR pat, struct AnchorPath *ap)
+{
+    struct MState *m = ms_of(ap);
+    if (m) {
+        ms_end(m); /* MatchFirst again without MatchEnd */
+    } else if (ap && ap->ap_Base && ap->ap_StructSize == sizeof(struct AnchorPath)) {
+        orig_MatchEnd(Self, ap); /* dos.library's earlier scan */
+    }
+    int32 r = ap ? ms_first(pat, ap) : 1;
+    if (r == 1) {
+        m = ms_of(ap);
+        if (m) {
+            ms_end(m);
+        }
+        return orig_MatchFirst(Self, pat, ap);
+    }
+    IDOS->SetIoErr(r);
+    return r;
+}
+
+static int32 APICALL fast_MatchNext(struct DOSIFace *Self, struct AnchorPath *ap)
+{
+    struct MState *m = ms_of(ap);
+    if (!m) {
+        return orig_MatchNext(Self, ap);
+    }
+    int32 r = ms_next(m);
+    IDOS->SetIoErr(r);
+    return r;
+}
+
+static void APICALL fast_MatchEnd(struct DOSIFace *Self, struct AnchorPath *ap)
+{
+    struct MState *m = ms_of(ap);
+    if (!m) {
+        orig_MatchEnd(Self, ap);
+        return;
+    }
+    ms_end(m);
+}
+
 /* called by each volume's handler process once it is up */
 static void fast_add(struct Vol *v)
 {
@@ -2283,6 +2962,7 @@ static void fast_add(struct Vol *v)
         return;
     }
     exd_stats_on = IDOS->GetVar("celfs-stats", env, sizeof env, GVF_GLOBAL_ONLY) >= 0;
+    BOOL match = IDOS->GetVar("celfs-nomatch", env, sizeof env, GVF_GLOBAL_ONLY) < 0;
     struct Interface *i = (struct Interface *)IDOS;
     IExec->Forbid();
     orig_Lock = IExec->SetMethod(i, offsetof(struct DOSIFace, Lock), (APTR)fast_Lock);
@@ -2291,10 +2971,15 @@ static void fast_add(struct Vol *v)
     orig_ExamineObjectTags =
         IExec->SetMethod(i, offsetof(struct DOSIFace, ExamineObjectTags), (APTR)fast_ExamineObjectTags);
     orig_FreeDosObject = IExec->SetMethod(i, offsetof(struct DOSIFace, FreeDosObject), (APTR)fast_FreeDosObject);
+    if (match) {
+        orig_MatchFirst = IExec->SetMethod(i, offsetof(struct DOSIFace, MatchFirst), (APTR)fast_MatchFirst);
+        orig_MatchNext = IExec->SetMethod(i, offsetof(struct DOSIFace, MatchNext), (APTR)fast_MatchNext);
+        orig_MatchEnd = IExec->SetMethod(i, offsetof(struct DOSIFace, MatchEnd), (APTR)fast_MatchEnd);
+    }
     exd_cache_on = TRUE;
     IExec->Permit();
     IExec->DebugPrintF("[celfs] dos.library fast paths for celfs volumes: Lock, Open, ExamineObject, "
-                       "ExamineData cache\n");
+                       "%sExamineData cache\n", match ? "MatchFirst/Next/End, " : "");
 }
 
 /*
