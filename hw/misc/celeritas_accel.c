@@ -9,6 +9,7 @@
  */
 
 #include "qemu/osdep.h"
+#include "migration/vmstate.h"
 #include "qemu/bswap.h"
 #include "qemu/module.h"
 #include "qapi/error.h"
@@ -21,6 +22,7 @@
 #include "accel/tcg/cpu-mmu-index.h"
 #include "exec/tlb-flags.h"
 #include "hw/misc/celeritas_accel.h"
+#include "hw/misc/celeritas_guestmem.h"
 
 #define TYPE_CELERITAS_ACCEL "celeritas-accel"
 OBJECT_DECLARE_SIMPLE_TYPE(CAState, CELERITAS_ACCEL)
@@ -214,6 +216,10 @@ static bool ca_copy(CAState *s, CPUState *cpu, uint32_t dest, uint32_t src, uint
     if (use_tlb() && tlb_copy(cpu, dest, src, len)) {
         return true;
     }
+    if (!celeritas_guest_can_access(cpu, src, len, false) || !celeritas_guest_can_access(cpu, dest, len, true)) {
+        s->refused++;
+        return false; /* the guest's own copy then faults as it should */
+    }
     s->slow++;
     return slow_copy(cpu, dest, src, len);
 }
@@ -287,6 +293,17 @@ static void ca_realize(PCIDevice *dev, Error **errp)
     pci_register_bar(dev, 0, PCI_BASE_ADDRESS_SPACE_MEMORY, &s->mmio);
 }
 
+/* no state of its own besides the PCI device (the counters are statistics) */
+static const VMStateDescription ca_vmstate = {
+    .name = "celeritas-accel",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .fields = (const VMStateField[]) {
+        VMSTATE_PCI_DEVICE(parent_obj, CAState),
+        VMSTATE_END_OF_LIST()
+    },
+};
+
 static void ca_class_init(ObjectClass *klass, const void *data)
 {
     DeviceClass *dc = DEVICE_CLASS(klass);
@@ -297,6 +314,7 @@ static void ca_class_init(ObjectClass *klass, const void *data)
     k->revision = 1;
     k->class_id = PCI_CLASS_OTHERS;
     dc->desc = "Celeritas accelerator (memory copies done by the host)";
+    dc->vmsd = &ca_vmstate;
     set_bit(DEVICE_CATEGORY_MISC, dc->categories);
 }
 

@@ -11,13 +11,21 @@
  */
 
 #include "qemu/osdep.h"
+#include "system/tcg.h"
+#include "exec/tb-flush.h"
+#include "migration/blocker.h"
+#include "qemu/range.h"
 #include "qemu/main-loop.h"
+#include "qemu/thread.h"
+#include "qemu/cutils.h"
 #include "qemu/timer.h"
 #include "qemu/timer.h"
 #include "qemu/bswap.h"
 #include "qemu/module.h"
 #include "qapi/error.h"
 #include "hw/pci/pci_device.h"
+#include "hw/misc/celeritas_guestmem.h"
+#include "hw/core/qdev-properties.h"
 #include "hw/core/cpu.h"
 #include "exec/target_page.h"
 #include "system/memory.h"
@@ -47,6 +55,9 @@ OBJECT_DECLARE_SIMPLE_TYPE(CNState, CELERITAS_NET)
 #define A_EALREADY 37
 #define A_ENOPROTOOPT 42
 #define A_EAFNOSUPPORT 47
+#define A_EACCES 13
+#define A_EPROTONOSUPPORT 43
+#define A_ESOCKTNOSUPPORT 44
 #define A_ENOSYS 78
 
 #define A_MSG_OOB 0x1
@@ -68,8 +79,20 @@ typedef struct CNSock {
     bool connecting;  /* a blocking connect() in progress */
 } CNSock;
 
+/* a name lookup running on a worker thread (getaddrinfo can take seconds:
+   never with the global lock held) */
+typedef struct CNDns {
+    struct CNCtx *c;  /* NULL when the context went away meanwhile */
+    bool reverse, done;
+    int rc;
+    char name[256];   /* the name looked up, or (reverse) the result */
+    uint32_t addr;    /* (reverse) the address looked up */
+    struct addrinfo *ai;
+} CNDns;
+
 typedef struct CNCtx {
     struct CNState *s;
+    CNDns *dns;
     int id;
     bool used;
     bool queued;      /* in the ready queue */
@@ -90,6 +113,8 @@ typedef struct CNReleased {
 
 struct CNState {
     PCIDevice parent_obj;
+    bool host_loopback; /* guest may reach services on the host's 127.0.0.0/8 */
+    Error *migration_blocker; /* host state that cannot be saved */
     CNReleased released[CN_MAX_RELEASED];
     uint32_t next_id;
     MemoryRegion mmio;
@@ -166,12 +191,14 @@ static uint32_t amiga_msgflags(int h)
 
 static int gread(CPUState *cpu, uint32_t va, void *p, size_t n)
 {
-    return va && cpu_memory_rw_debug(cpu, va, p, n, false) == 0 ? 0 : -1;
+    return va && celeritas_guest_can_access(cpu, va, n, false) && cpu_memory_rw_debug(cpu, va, p, n, false) == 0
+        ? 0 : -1;
 }
 
 static int gwrite(CPUState *cpu, uint32_t va, const void *p, size_t n)
 {
-    return va && cpu_memory_rw_debug(cpu, va, (void *)p, n, true) == 0 ? 0 : -1;
+    return va && celeritas_guest_can_access(cpu, va, n, true) &&
+        cpu_memory_rw_debug(cpu, va, (void *)p, n, true) == 0 ? 0 : -1;
 }
 
 static int gread32(CPUState *cpu, uint32_t va, uint32_t *v)
@@ -229,6 +256,9 @@ static int gmap(CPUState *cpu, uint32_t va, size_t len, bool is_write, GMap *m)
     while (len > 0) {
         size_t off = va & (page - 1);
         size_t l = MIN(len, page - off);
+        if (!celeritas_guest_can_access(cpu, va, l, is_write)) {
+            goto fail;
+        }
         hwaddr pa = cpu_get_phys_page_debug(cpu, va - off);
         if (pa == -1) {
             goto fail;
@@ -412,12 +442,14 @@ static int new_fd(CNCtx *c, int hfd, int want)
     return -A_EMFILE;
 }
 
-static void close_sock(CNCtx *c, CNSock *k)
+/* the context stops watching host fd hfd (and forgets it: the fd may go
+   to another context) */
+static void unwatch(CNCtx *c, int hfd)
 {
     for (int i = 0; i < c->narmed; i++) {
-        if (c->armed[i] == k->hfd) {
+        if (c->armed[i] == hfd) {
             if (c->committed) {
-                qemu_set_fd_handler(k->hfd, NULL, NULL, NULL);
+                qemu_set_fd_handler(hfd, NULL, NULL, NULL);
             }
             c->narmed--;
             c->armed[i] = c->armed[c->narmed];
@@ -425,13 +457,50 @@ static void close_sock(CNCtx *c, CNSock *k)
             break;
         }
     }
+}
+
+static void close_sock(CNCtx *c, CNSock *k)
+{
+    unwatch(c, k->hfd);
     close(k->hfd);
     k->hfd = -1;
+}
+
+/* takes context id out of the ready queue (it is being closed: a new
+   owner of the slot must not get its wake-up, nor be queued twice) */
+static void queue_remove(CNState *s, uint32_t id)
+{
+    int n = 0;
+    uint32_t keep[CN_MAX_CTX + 1];
+    for (int i = s->qhead; i != s->qtail; i = (i + 1) % (CN_MAX_CTX + 1)) {
+        if (s->queue[i] != id) {
+            keep[n++] = s->queue[i];
+        }
+    }
+    for (int i = 0; i < n; i++) {
+        s->queue[i] = keep[i];
+    }
+    s->qhead = 0;
+    s->qtail = n;
+    s->ctx[id].queued = false;
+    cn_update_irq(s);
 }
 
 static void ctx_close(CNCtx *c)
 {
     ctx_disarm(c);
+    if (c->dns) {
+        /* a lookup still running frees itself; a finished one goes now */
+        if (c->dns->done) {
+            if (c->dns->ai) {
+                freeaddrinfo(c->dns->ai);
+            }
+            g_free(c->dns);
+        } else {
+            c->dns->c = NULL;
+        }
+        c->dns = NULL;
+    }
     for (int i = 0; i < CN_MAX_FD; i++) {
         if (c->fd[i].hfd >= 0) {
             close(c->fd[i].hfd);
@@ -440,6 +509,9 @@ static void ctx_close(CNCtx *c)
     }
     c->used = false;
     c->timedout = false;
+    if (c->queued) {
+        queue_remove(c->s, c->id);
+    }
 }
 
 /* socket options: Amiga level/name -> host; 0 = unknown */
@@ -508,6 +580,78 @@ static void set_nodelay(int h)
 #define FAIL(e) do { err = (e); goto out; } while (0)
 #define HFAIL() FAIL(amiga_errno(errno))
 
+static void dns_free(CNDns *d)
+{
+    if (d->ai) {
+        freeaddrinfo(d->ai);
+    }
+    g_free(d);
+}
+
+static void *dns_thread(void *opaque)
+{
+    CNDns *d = opaque;
+    if (d->reverse) {
+        struct sockaddr_in sa = { .sin_family = AF_INET };
+        uint32_t be = cpu_to_be32(d->addr);
+        char host[256];
+        memcpy(&sa.sin_addr, &be, 4);
+        d->rc = getnameinfo((struct sockaddr *)&sa, sizeof sa, host, sizeof host, NULL, 0, NI_NAMEREQD);
+        if (!d->rc) {
+            pstrcpy(d->name, sizeof d->name, host);
+        }
+    } else {
+        struct addrinfo hints = { .ai_family = AF_INET, .ai_flags = AI_CANONNAME };
+        d->rc = getaddrinfo(d->name, NULL, &hints, &d->ai);
+    }
+    bql_lock();
+    d->done = true;
+    if (d->c) {
+        ctx_wake(d->c);
+    } else {
+        dns_free(d);
+    }
+    bql_unlock();
+    return NULL;
+}
+
+/* the lookup for this request: its result when it is done (taken from the
+   context), NULL and *pending while it runs */
+static CNDns *dns_lookup(CNCtx *c, bool reverse, const char *name, uint32_t addr, bool *pending)
+{
+    CNDns *d = c->dns;
+    *pending = false;
+    if (d && d->reverse == reverse && (reverse ? d->addr == addr : strcmp(d->name, name) == 0)) {
+        if (!d->done) {
+            *pending = true;
+            return NULL;
+        }
+        c->dns = NULL;
+        return d;
+    }
+    if (d) {
+        /* another lookup was left behind (a break): drop it */
+        c->dns = NULL;
+        if (d->done) {
+            dns_free(d);
+        } else {
+            d->c = NULL;
+        }
+    }
+    d = g_new0(CNDns, 1);
+    d->c = c;
+    d->reverse = reverse;
+    d->addr = addr;
+    if (!reverse) {
+        pstrcpy(d->name, sizeof d->name, name);
+    }
+    c->dns = d;
+    QemuThread t;
+    qemu_thread_create(&t, "celeritas-dns", dns_thread, d, QEMU_THREAD_DETACHED);
+    *pending = true;
+    return NULL;
+}
+
 static CNCtx *cn_call1(CNState *s, CPUState *cpu, uint32_t rqva)
 {
     uint32_t w[CN_RQ_WORDS];
@@ -562,6 +706,19 @@ static CNCtx *cn_call1(CNState *s, CPUState *cpu, uint32_t rqva)
         break;
 
     case CN_OP_SOCKET: {
+        /* only what the guest's network stack would have: IPv4 TCP and
+           UDP (and unprivileged ICMP echo). Anything else would reach the
+           host's kernel (netlink, packet sockets, vsock, ...) */
+        if (a[0] != AF_INET) {
+            FAIL(A_EAFNOSUPPORT);
+        }
+        if (a[1] != SOCK_STREAM && a[1] != SOCK_DGRAM) {
+            FAIL(A_ESOCKTNOSUPPORT);
+        }
+        if (!(a[2] == 0 || (a[1] == SOCK_STREAM && a[2] == IPPROTO_TCP) ||
+              (a[1] == SOCK_DGRAM && (a[2] == IPPROTO_UDP || a[2] == IPPROTO_ICMP)))) {
+            FAIL(A_EPROTONOSUPPORT);
+        }
         int h = socket(a[0], a[1] | SOCK_NONBLOCK | SOCK_CLOEXEC, a[2]);
         if (h < 0) {
             HFAIL();
@@ -603,6 +760,9 @@ static CNCtx *cn_call1(CNState *s, CPUState *cpu, uint32_t rqva)
         int r = read_sockaddr(cpu, a[1], a[2], &sa);
         if (r < 0) {
             FAIL(-r);
+        }
+        if (op == CN_OP_CONNECT && !c->s->host_loopback && (ntohl(sa.sin_addr.s_addr) >> 24) == 127) {
+            FAIL(A_EACCES); /* the host's own services are off limits */
         }
         if (op == CN_OP_BIND) {
             if (bind(k->hfd, (struct sockaddr *)&sa, sizeof sa) < 0) {
@@ -677,6 +837,10 @@ static CNCtx *cn_call1(CNState *s, CPUState *cpu, uint32_t rqva)
             if (r < 0) {
                 gunmap(&m, 0);
                 FAIL(-r);
+            }
+            if (!c->s->host_loopback && (ntohl(sa.sin_addr.s_addr) >> 24) == 127) {
+                gunmap(&m, 0);
+                FAIL(A_EACCES);
             }
             mh.msg_name = &sa;
             mh.msg_namelen = sizeof sa;
@@ -919,13 +1083,26 @@ static CNCtx *cn_call1(CNState *s, CPUState *cpu, uint32_t rqva)
         struct addrinfo hints = { .ai_family = AF_INET, .ai_flags = AI_CANONNAME }, *ai, *p;
         size_t max = MIN(a[2], sizeof out), n = 0;
         int count = 0;
+        if (max < 1) {
+            FAIL(A_EINVAL); /* not even room for the name's NUL */
+        }
         if (gstr(cpu, a[0], name, sizeof name)) {
             FAIL(A_EFAULT);
         }
-        /* name lookups run on the CPU thread here: fine for a proof of concept */
-        if (getaddrinfo(name, NULL, &hints, &ai) != 0) {
+        (void)hints;
+        bool wait;
+        CNDns *d = dns_lookup(c, false, name, 0, &wait);
+        if (wait) {
+            pending = true;
+            break;
+        }
+        if (d->rc != 0) {
+            dns_free(d);
             FAIL(2); /* the library turns this into h_errno HOST_NOT_FOUND */
         }
+        ai = d->ai;
+        d->ai = NULL;
+        dns_free(d);
         for (p = ai; p && n + 4 + 1 <= max && count < 32; p = p->ai_next) {
             struct sockaddr_in *in = (struct sockaddr_in *)p->ai_addr;
             bool dup = false;
@@ -951,11 +1128,17 @@ static CNCtx *cn_call1(CNState *s, CPUState *cpu, uint32_t rqva)
     }
 
     case CN_OP_REVERSE: {
-        struct sockaddr_in sa = { .sin_family = AF_INET };
         char host[256];
-        uint32_t be = cpu_to_be32(a[0]);
-        memcpy(&sa.sin_addr, &be, 4);
-        if (getnameinfo((struct sockaddr *)&sa, sizeof sa, host, sizeof host, NULL, 0, NI_NAMEREQD)) {
+        bool wait;
+        CNDns *d = dns_lookup(c, true, NULL, a[0], &wait);
+        if (wait) {
+            pending = true;
+            break;
+        }
+        int rrc = d->rc;
+        pstrcpy(host, sizeof host, d->name);
+        dns_free(d);
+        if (rrc) {
             FAIL(1);
         }
         if (gwrite(cpu, a[1], host, MIN(strlen(host) + 1, a[2]))) {
@@ -1023,11 +1206,7 @@ static CNCtx *cn_call1(CNState *s, CPUState *cpu, uint32_t rqva)
         s->released[slot].nonblock = k->nonblock;
         if (!a[2]) {
             /* the socket leaves this context without being closed */
-            for (int i = 0; i < c->narmed; i++) {
-                if (c->armed[i] == k->hfd && c->committed) {
-                    qemu_set_fd_handler(k->hfd, NULL, NULL, NULL);
-                }
-            }
+            unwatch(c, k->hfd);
             k->hfd = -1;
         }
         result = id;
@@ -1187,6 +1366,12 @@ static const MemoryRegionOps cn_ops = {
 
 static void cn_realize(PCIDevice *dev, Error **errp)
 {
+    CNState *ms = CELERITAS_NET(dev);
+    error_setg(&ms->migration_blocker,
+               "celeritas-net: guest sockets are host sockets and cannot be saved or migrated");
+    if (migrate_add_blocker(&ms->migration_blocker, errp) < 0) {
+        return;
+    }
     CNState *s = CELERITAS_NET(dev);
     dev->config[PCI_INTERRUPT_PIN] = 1;
     memory_region_init_io(&s->mmio, OBJECT(s), &cn_ops, s, "celeritas-net", 0x1000);
@@ -1207,10 +1392,32 @@ static void cn_realize(PCIDevice *dev, Error **errp)
 
 static void cn_exit(PCIDevice *dev)
 {
+    migrate_del_blocker(&CELERITAS_NET(dev)->migration_blocker);
     CNState *s = CELERITAS_NET(dev);
     cn_reset_all(s);
     for (int i = 0; i < CN_MAX_CTX; i++) {
         timer_free(s->ctx[i].timer);
+    }
+}
+
+/*
+ * A guest reboot on this machine does not reset the PCI devices, and the
+ * new boot's drivers come much later than the shared interrupt line is
+ * enabled: an old context still raising it would hang the boot. Every
+ * boot sets the BARs up again, so a write to the BAR (or memory decoding
+ * turned off) is taken as a reset.
+ */
+static void cn_config_write(PCIDevice *dev, uint32_t addr, uint32_t val, int len)
+{
+    pci_default_write_config(dev, addr, val, len);
+    if (ranges_overlap(addr, len, PCI_BASE_ADDRESS_0, 4) ||
+        (ranges_overlap(addr, len, PCI_COMMAND, 2) && !(dev->config[PCI_COMMAND] & PCI_COMMAND_MEMORY))) {
+        cn_reset_all(CELERITAS_NET(dev));
+        /* a new boot: translations of the old one go (the kernel's MSR
+           helper is recognised at translation time, see translate.c) */
+        if (tcg_enabled() && current_cpu) {
+            queue_tb_flush(current_cpu);
+        }
     }
 }
 
@@ -1219,17 +1426,23 @@ static void cn_reset(DeviceState *d)
     cn_reset_all(CELERITAS_NET(d));
 }
 
+static const Property cn_props[] = {
+    DEFINE_PROP_BOOL("host-loopback", CNState, host_loopback, true),
+};
+
 static void cn_class_init(ObjectClass *klass, const void *data)
 {
     DeviceClass *dc = DEVICE_CLASS(klass);
     PCIDeviceClass *k = PCI_DEVICE_CLASS(klass);
     k->realize = cn_realize;
     k->exit = cn_exit;
+    k->config_write = cn_config_write;
     k->vendor_id = CN_VENDOR_ID;
     k->device_id = CN_DEVICE_ID;
     k->revision = 1;
     k->class_id = PCI_CLASS_OTHERS;
     device_class_set_legacy_reset(dc, cn_reset);
+    device_class_set_props(dc, cn_props);
     dc->desc = "Celeritas socket device (guest sockets are host sockets)";
     set_bit(DEVICE_CATEGORY_NETWORK, dc->categories);
 }
