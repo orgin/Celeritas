@@ -55,6 +55,11 @@ The Celeritas devices:
   code draws them (`hw/misc/celeritas_2d.c`, host test
   `tests/celeritas-2d`). Its registers are served without QEMU's global
   lock: under TCG, MMIO regions marked lockless no longer take it.
+  Version 3 adds bulk encryption ("host crypto"): AES-CTR and AES-GCM
+  for the guest's TLS/SSH library, done with the host's libcrypto (AES-NI)
+  and a PCLMULQDQ GHASH (`hw/misc/celeritas_crypto.c`, host test
+  `tests/celeritas-crypto`). Built in when the host has libcrypto; a guest
+  AmiSSL with `amigaos/amissl/0001-celeritas-host-crypto.patch` uses it.
 
 `celeritas-fs` and `celeritas-net` keep host state (caches, the allocation
 bitmap, queued writes; open sockets) that cannot be saved: with either

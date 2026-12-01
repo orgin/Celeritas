@@ -1,8 +1,8 @@
 /*
- * Celeritas accelerator device: memory copies the guest hands to the host.
- * The guest's celaccel.library sends exec's CopyMem/CopyMemQuick here; the
- * host copies with its own memmove instead of the emulated CPU copying word
- * by word. See include/hw/misc/celeritas_accel.h.
+ * Celeritas accelerator device: work the guest hands to the host. Memory
+ * copies (the guest's celaccel.library sends exec's CopyMem/CopyMemQuick
+ * here), 2D drawing for a board driver, and bulk encryption for the TLS/SSH
+ * libraries. See include/hw/misc/celeritas_accel.h.
  *
  * Copyright (c) 2026 Celeritas contributors
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -24,6 +24,7 @@
 #include "hw/misc/celeritas_accel.h"
 #include "hw/misc/celeritas_guestmem.h"
 #include "hw/misc/celeritas_2d.h"
+#include "hw/misc/celeritas_crypto.h"
 #include "system/physmem.h"
 #include "exec/translation-block.h"
 #include "qemu/rcu.h"
@@ -49,6 +50,7 @@ struct CAState {
     } reg[CA_REGIONS];
     MemoryListener listener;
     uint64_t blits, blit_refused;
+    uint64_t cryptos, crypto_refused, crypto_bytes;
     /* CELERITAS_ACCEL_STATS=1: where a blit's time goes, printed every 20000 blits */
     uint64_t st_n, st_slowreq, st_ns_req, st_ns_run, st_ns_dirty, st_inval;
 };
@@ -481,6 +483,121 @@ static void ca_blit(CAState *s, CPUState *cpu, uint32_t va)
     }
 }
 
+/* ---- host crypto (version 3) ---- */
+
+/* guest virtual memory read or written in full, or not at all (false); the
+   caller has checked the whole range first */
+static bool guest_rw(CPUState *cpu, uint32_t va, uint8_t *buf, uint32_t len, bool is_write)
+{
+    size_t page = qemu_target_page_size();
+    int mmu_idx = cpu_mmu_index(cpu, false);
+    if ((uint64_t)va + len > 0x100000000ull) {
+        return false;
+    }
+    if (use_tlb() && tlb_all_ram(cpu, mmu_idx, va, len, is_write)) {
+        while (len > 0) {
+            uint32_t l = MIN(len, page - (va & (page - 1)));
+            void *p = tlb_host(cpu, mmu_idx, va, l, is_write);
+            if (!p) {
+                return false; /* cannot happen after tlb_all_ram() */
+            }
+            if (is_write) {
+                memcpy(p, buf, l);
+            } else {
+                memcpy(buf, p, l);
+            }
+            va += l;
+            buf += l;
+            len -= l;
+        }
+        return true;
+    }
+    if (!celeritas_guest_can_access(cpu, va, len, is_write)) {
+        return false;
+    }
+    return !cpu_memory_rw_debug(cpu, va, buf, len, is_write);
+}
+
+/* the output range can be written (checked before anything is) */
+static bool guest_writable(CPUState *cpu, uint32_t va, uint32_t len)
+{
+    if ((uint64_t)va + len > 0x100000000ull) {
+        return false;
+    }
+    if (use_tlb() && tlb_all_ram(cpu, cpu_mmu_index(cpu, false), va, len, true)) {
+        return true;
+    }
+    return celeritas_guest_can_access(cpu, va, len, true);
+}
+
+/* per vCPU thread buffers for the data (grown as needed, up to CA_X_MAXLEN) */
+static uint8_t *crypto_buf(uint32_t len)
+{
+    static __thread uint8_t *buf;
+    static __thread uint32_t size;
+    if (len > size) {
+        g_free(buf);
+        size = MAX(len, 64 * 1024);
+        buf = g_malloc(size);
+    }
+    return buf;
+}
+
+static int ca_crypto_run(CPUState *cpu, const uint32_t *x)
+{
+    uint32_t op = x[CA_X_OP], bits = x[CA_X_KEYBITS], len = x[CA_X_LEN];
+    uint8_t key[32], iv[16], xi[16];
+    if ((bits != 128 && bits != 192 && bits != 256) || len % 16 || len > CA_X_MAXLEN) {
+        return -1;
+    }
+    if (op != CA_XOP_AES_CTR32 && op != CA_XOP_AES_GCM_ENC && op != CA_XOP_AES_GCM_DEC) {
+        return -1;
+    }
+    bool gcm = op != CA_XOP_AES_CTR32;
+    if (!guest_rw(cpu, x[CA_X_KEY], key, bits / 8, false) || !guest_rw(cpu, x[CA_X_IV], iv, 16, false) ||
+        (gcm && !guest_rw(cpu, x[CA_X_XI], xi, 16, false))) {
+        return -1;
+    }
+    if (len == 0) {
+        return 0;
+    }
+    uint8_t *buf = crypto_buf(len);
+    if (!guest_rw(cpu, x[CA_X_IN], buf, len, false) || !guest_writable(cpu, x[CA_X_OUT], len) ||
+        (gcm && (!guest_writable(cpu, x[CA_X_IV], 16) || !guest_writable(cpu, x[CA_X_XI], 16)))) {
+        return -1;
+    }
+    /* in place in the host buffer (the functions allow in == out) */
+    int rc = gcm ? ccr_aes_gcm(op == CA_XOP_AES_GCM_ENC, key, bits, iv, xi, buf, buf, len)
+                 : ccr_aes_ctr32(key, bits, iv, buf, buf, len / 16);
+    if (rc) {
+        return -1;
+    }
+    if (!guest_rw(cpu, x[CA_X_OUT], buf, len, true)) {
+        return -1; /* cannot happen after guest_writable() */
+    }
+    if (gcm && (!guest_rw(cpu, x[CA_X_IV], iv, 16, true) || !guest_rw(cpu, x[CA_X_XI], xi, 16, true))) {
+        return -1;
+    }
+    return 0;
+}
+
+static void ca_crypto(CAState *s, CPUState *cpu, uint32_t va)
+{
+    uint32_t x[CA_X_WORDS];
+    if (!req_io(cpu, va, x, CA_X_WORDS, false)) {
+        return;
+    }
+    int rc = ca_crypto_run(cpu, x);
+    if (rc) {
+        s->crypto_refused++;
+    } else {
+        s->cryptos++;
+        s->crypto_bytes += x[CA_X_LEN];
+    }
+    x[CA_X_STATUS] = rc ? CA_REFUSED : CA_DONE;
+    req_io(cpu, va + 4 * CA_X_STATUS, x + CA_X_STATUS, 1, true);
+}
+
 static void ca_reg_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
 {
     CAState *s = opaque;
@@ -514,7 +631,7 @@ static uint64_t ca_read(void *opaque, hwaddr addr, unsigned size)
     case CA_REG_VERSION:
         return CA_VERSION;
     case CA_REG_CAPS:
-        return CA_CAP_COPY | (tcg_enabled() ? CA_CAP_2D : 0);
+        return CA_CAP_COPY | (tcg_enabled() ? CA_CAP_2D : 0) | (tcg_enabled() && ccr_available() ? CA_CAP_CRYPTO : 0);
     }
     return 0;
 }
@@ -528,6 +645,10 @@ static void ca_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
     }
     if (addr == CA_REG_BLIT) {
         ca_blit(s, cpu, val);
+        return;
+    }
+    if (addr == CA_REG_CRYPTO) {
+        ca_crypto(s, cpu, val);
         return;
     }
     if (addr != CA_REG_COPY) {
@@ -650,7 +771,7 @@ static void ca_class_init(ObjectClass *klass, const void *data)
     k->device_id = CA_DEVICE_ID;
     k->revision = 1;
     k->class_id = PCI_CLASS_OTHERS;
-    dc->desc = "Celeritas accelerator (memory copies and 2D drawing done by the host)";
+    dc->desc = "Celeritas accelerator (memory copies, 2D drawing and bulk encryption done by the host)";
     dc->vmsd = &ca_vmstate;
     set_bit(DEVICE_CATEGORY_MISC, dc->categories);
 }

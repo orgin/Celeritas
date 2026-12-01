@@ -21,6 +21,8 @@ stock QEMU and on Celeritas.
 | `guest/memtest.c` | checks CopyMem, CopyMemQuick, memcpy, memmove and bcopy against a byte loop (sizes, alignments, overlaps); built for newlib (`memtest`) and clib4 (`memtest4`) |
 | `guest/copybench.c` | time per copy by size: the guest's own copy functions against the host copy. Run it without celaccel.library loaded. |
 | `guest/h2dbench.c` | host 2D (`celeritas-accel` version 2): registers 8 MB of its own as board memory, checks a few results against the CPU's, and prints ns per operation (an empty request, fills, copies and 1-bit templates by size) for the host and for plain CPU loops. |
+| `guest/cryptotest.c` | AES-GCM and AES-CTR through AmiSSL (5.1 API): each message encrypted in one update (with the Celeritas AmiSSL, done by the host) and in small pieces (done by the guest), which must agree, and decrypted both ways with the tag checked; 256 bytes to 2.5 MB, all key sizes; then MB/s. `make build/cryptotest AMISSL_SDK=...` |
+| `amissl/0001-celeritas-host-crypto.patch` | AmiSSL 5.27 (`git apply` on the 5.27 tag of github.com/jens-maus/amissl, Apache 2.0): AES-GCM and AES-CTR done by the host through `celeritas-accel` version 3 when the device reports `CA_CAP_CRYPTO`; without it nothing changes. See `amissl/README.md`. |
 | `guest/ifprobe.c` | shows whether newlib's and clib4's interfaces are shared and where their copy slots point |
 | `guest/timeit.c` | runs a command and prints its time (timer.device E-clock) to the debug output |
 | `guest/crc32.c` | prints a file's size and CRC-32 to the debug output |

@@ -7,6 +7,9 @@ LIBFLAGS = -O2 -Wall -Wno-unused-parameter -fno-builtin -nostdlib -nostartfiles 
 
 all: build/bsdsocket.library build/celaccel.library build/CelProbe build/timeit build/crc32 build/memtest build/ifprobe build/copybench build/memtest4 build/celfs-handler build/treecrc build/fsinfo build/dosbench build/nametest build/ifdump build/primbench build/allocbench build/dostrace build/walkbench build/matchtrace build/notifytest build/modtest build/h2dbench
 
+# needs the AmiSSL 5 SDK (AMISSL_SDK=.../AmiSSL/Developer); not part of 'all'
+AMISSL_SDK ?= /amissl-sdk/AmiSSL/Developer
+
 build/bsdsocket.library: bsdsocket.c vectors.h ../../include/hw/misc/celeritas_net.h
 	@mkdir -p build
 	$(CC) $(LIBFLAGS) -o $@.debug bsdsocket.c -lgcc
@@ -120,4 +123,10 @@ build/modtest: modtest.c
 build/h2dbench: h2dbench.c eclock.h ../../include/hw/misc/celeritas_accel.h
 	@mkdir -p build
 	$(CC) -mcrt=newlib -O2 -Wall -I../../include/hw/misc -o $@ h2dbench.c
+	ppc-amigaos-strip $@
+
+build/cryptotest: cryptotest.c
+	@mkdir -p build
+	$(CC) -mcrt=newlib -O2 -Wall -I$(AMISSL_SDK)/include -o $@ cryptotest.c \
+		-L$(AMISSL_SDK)/lib/AmigaOS4/newlib -L$(AMISSL_SDK)/lib/AmigaOS4 -lamisslstubs -lamisslauto
 	ppc-amigaos-strip $@

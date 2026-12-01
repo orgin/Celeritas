@@ -1,0 +1,304 @@
+diff --git a/openssl/providers/implementations/ciphers/cipher_aes_gcm_hw.c b/openssl/providers/implementations/ciphers/cipher_aes_gcm_hw.c
+index d2b7437cd..ea7b2074a 100644
+--- a/openssl/providers/implementations/ciphers/cipher_aes_gcm_hw.c
++++ b/openssl/providers/implementations/ciphers/cipher_aes_gcm_hw.c
+@@ -123,6 +123,59 @@ static int generic_aes_gcm_cipher_update(PROV_GCM_CTX *ctx, const unsigned char
+     return 1;
+ }
+ 
++#define CEL_WANT_GCM
++#include "cipher_aes_celeritas.inc"
++
++#if defined(__amigaos4__) && !defined(OPENSSL_NO_CELERITAS)
++/* Celeritas: the C key schedule (its start is the raw key, which the host
++   reads), counter mode and the GCM bulk on the host */
++static int cel_aes_gcm_initkey(PROV_GCM_CTX *ctx, const unsigned char *key,
++    size_t keylen)
++{
++    PROV_AES_GCM_CTX *actx = (PROV_AES_GCM_CTX *)ctx;
++    AES_KEY *ks = &actx->ks.ks;
++
++    GCM_HW_SET_KEY_CTR_FN(ks, AES_set_encrypt_key, AES_encrypt, cel_ctr32);
++    return 1;
++}
++
++static int cel_aes_gcm_cipher_update(PROV_GCM_CTX *ctx, const unsigned char *in,
++    size_t len, unsigned char *out)
++{
++    PROV_AES_GCM_CTX *actx = (PROV_AES_GCM_CTX *)ctx;
++    size_t bulk = 0;
++
++    if (len >= CEL_MIN) {
++        size_t res = (16 - ctx->gcm.mres) % 16;
++
++        /* the partial block first (and the AAD's last GHASH step) */
++        if (ctx->enc ? CRYPTO_gcm128_encrypt(&ctx->gcm, in, out, res)
++                     : CRYPTO_gcm128_decrypt(&ctx->gcm, in, out, res))
++            return 0;
++        bulk = cel_gcm_bulk(&ctx->gcm, &actx->ks.ks, ctx->enc, in + res, out + res, len - res);
++        ctx->gcm.len.u[1] += bulk;
++        bulk += res;
++    }
++    if (ctx->enc) {
++        if (CRYPTO_gcm128_encrypt_ctr32(&ctx->gcm, in + bulk, out + bulk, len - bulk, ctx->ctr))
++            return 0;
++    } else {
++        if (CRYPTO_gcm128_decrypt_ctr32(&ctx->gcm, in + bulk, out + bulk, len - bulk, ctx->ctr))
++            return 0;
++    }
++    return 1;
++}
++
++static const PROV_GCM_HW cel_aes_gcm = {
++    cel_aes_gcm_initkey,
++    ossl_gcm_setiv,
++    ossl_gcm_aad_update,
++    cel_aes_gcm_cipher_update,
++    ossl_gcm_cipher_final,
++    ossl_gcm_one_shot
++};
++#endif
++
+ static const PROV_GCM_HW aes_gcm = {
+     aes_gcm_initkey,
+     ossl_gcm_setiv,
+@@ -149,6 +202,10 @@ static const PROV_GCM_HW aes_gcm = {
+ #else
+ const PROV_GCM_HW *ossl_prov_aes_hw_gcm(size_t keybits)
+ {
++#if defined(__amigaos4__) && !defined(OPENSSL_NO_CELERITAS)
++    if (cel_available())
++        return &cel_aes_gcm;
++#endif
+     return &aes_gcm;
+ }
+ #endif
+diff --git a/openssl/providers/implementations/ciphers/cipher_aes_hw.c b/openssl/providers/implementations/ciphers/cipher_aes_hw.c
+index da9a6729d..860fbc2df 100644
+--- a/openssl/providers/implementations/ciphers/cipher_aes_hw.c
++++ b/openssl/providers/implementations/ciphers/cipher_aes_hw.c
+@@ -15,6 +15,7 @@
+ 
+ #include <openssl/proverr.h>
+ #include "cipher_aes.h"
++#include "cipher_aes_celeritas.inc"
+ 
+ static int cipher_hw_aes_initkey(PROV_CIPHER_CTX *dat,
+     const unsigned char *key, size_t keylen)
+@@ -117,6 +118,16 @@ static int cipher_hw_aes_initkey(PROV_CIPHER_CTX *dat,
+ #endif
+     }
+ 
++#if defined(__amigaos4__) && !defined(OPENSSL_NO_CELERITAS)
++    /* Celeritas: counter mode on the host (with the C key schedule, whose
++       start is the raw key) */
++    if (ret >= 0 && dat->mode == EVP_CIPH_CTR_MODE && cel_available()) {
++        ret = AES_set_encrypt_key(key, (int)(keylen * 8), ks);
++        dat->block = (block128_f)AES_encrypt;
++        dat->stream.ctr = (ctr128_f)cel_ctr32;
++    }
++#endif
++
+     if (ret < 0) {
+         ERR_raise(ERR_LIB_PROV, PROV_R_KEY_SETUP_FAILED);
+         return 0;
+diff --git a/openssl/providers/implementations/ciphers/cipher_aes_celeritas.inc b/openssl/providers/implementations/ciphers/cipher_aes_celeritas.inc
+new file mode 100644
+index 000000000..4af978636
+--- /dev/null
++++ b/openssl/providers/implementations/ciphers/cipher_aes_celeritas.inc
+@@ -0,0 +1,194 @@
++/*
++ * Celeritas host crypto for AmigaOS 4 on QEMU (Celeritas, celeritas-accel
++ * version 3): AES-CTR and AES-GCM bulk work done by the host CPU.
++ *
++ * Celeritas is a QEMU build for AmigaOS 4 (github.com/orgin/Celeritas). Its
++ * accelerator device (PCI 1b36:00cf) takes one request per register write
++ * and does the work before the write returns. Without the device (real
++ * hardware, stock QEMU) none of this is used: the tables below are only
++ * chosen when the device answers, and every request the device refuses is
++ * done by the normal code instead.
++ *
++ * Licensed under the Apache License 2.0 (like the rest of OpenSSL/AmiSSL).
++ */
++
++#if defined(__amigaos4__) && !defined(OPENSSL_NO_CELERITAS)
++
++#include <proto/exec.h>
++#include <proto/expansion.h>
++#include <expansion/pci.h>
++#include <interfaces/expansion.h>
++#include <internal/amissl_compiler.h>
++
++extern struct ExecIFace *AMISSL_COMMON_DATA IExec; /* the calls below are its __USE_INLINE__ macros */
++
++#define CEL_VENDOR       0x1b36
++#define CEL_DEVICE       0x00cf
++#define CEL_MAGIC        0x43454c41
++#define CEL_REG_MAGIC    0x00
++#define CEL_REG_VERSION  0x04
++#define CEL_REG_CAPS     0x0c
++#define CEL_REG_CRYPTO   0x18
++#define CEL_CAP_CRYPTO   (1u << 2)
++#define CEL_X_OP         0
++#define CEL_X_STATUS     1
++#define CEL_X_KEY        2
++#define CEL_X_KEYBITS    3
++#define CEL_X_IV         4
++#define CEL_X_XI         5
++#define CEL_X_IN         6
++#define CEL_X_OUT        7
++#define CEL_X_LEN        8
++#define CEL_X_WORDS      12
++#define CEL_XOP_CTR32    1
++#define CEL_XOP_GCM_ENC  2
++#define CEL_XOP_GCM_DEC  3
++#define CEL_MAXLEN       (1u << 20)
++#define CEL_MIN          256 /* bytes: below this the guest's own code is as fast */
++
++static volatile uint32 *cel_regs;
++static int cel_state; /* 0 not checked, 1 host crypto, -1 none */
++
++/* OpenSSL's C AES key schedule starts with the raw key on a big-endian CPU:
++   the device is given the schedule's address as the key */
++static int cel_key_ok(void)
++{
++    static const unsigned char k[32] = {
++        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
++        17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32 };
++    AES_KEY ks;
++
++    AES_set_encrypt_key(k, 256, &ks);
++    return memcmp(ks.rd_key, k, 32) == 0 && ks.rounds == 14;
++}
++
++static int cel_available(void)
++{
++    if (cel_state == 0) {
++        struct Library *eb;
++        struct PCIIFace *ipci = NULL;
++        struct PCIDevice *dev = NULL;
++
++        cel_state = -1;
++        if (!cel_key_ok())
++            return 0;
++        eb = OpenLibrary("expansion.library", 50);
++        if (eb != NULL)
++            ipci = (struct PCIIFace *)GetInterface(eb, "pci", 1, NULL);
++        if (ipci != NULL)
++            dev = ipci->FindDeviceTags(FDT_VendorID, CEL_VENDOR, FDT_DeviceID, CEL_DEVICE, TAG_DONE);
++        if (dev != NULL) {
++            struct PCIResourceRange *rr;
++            volatile uint32 *r = NULL;
++
++            dev->WriteConfigWord(PCI_COMMAND, dev->ReadConfigWord(PCI_COMMAND) | PCI_COMMAND_MEMORY);
++            rr = dev->GetResourceRange(0);
++            if (rr != NULL) {
++                r = (volatile uint32 *)rr->BaseAddress;
++                dev->FreeResourceRange(rr);
++            }
++            if (r != NULL && r[CEL_REG_MAGIC / 4] == CEL_MAGIC && r[CEL_REG_VERSION / 4] >= 3
++                && (r[CEL_REG_CAPS / 4] & CEL_CAP_CRYPTO)) {
++                cel_regs = r;
++                cel_state = 1;
++            }
++        }
++        if (ipci != NULL)
++            DropInterface((struct Interface *)ipci);
++        if (eb != NULL)
++            CloseLibrary(eb);
++    }
++    return cel_state > 0;
++}
++
++static int cel_keybits(const AES_KEY *ks)
++{
++    return ks->rounds == 10 ? 128 : ks->rounds == 12 ? 192 : ks->rounds == 14 ? 256 : 0;
++}
++
++/* one request; 1 when the host did it */
++static int cel_request(uint32 op, const AES_KEY *ks, const void *iv, void *xi, const void *in, void *out,
++    size_t len)
++{
++    uint32 x[CEL_X_WORDS] __attribute__((aligned(64)));
++
++    memset(x, 0, sizeof(x));
++    x[CEL_X_OP] = op;
++    x[CEL_X_STATUS] = 1;
++    x[CEL_X_KEY] = (uint32)ks->rd_key;
++    x[CEL_X_KEYBITS] = cel_keybits(ks);
++    x[CEL_X_IV] = (uint32)iv;
++    x[CEL_X_XI] = (uint32)xi;
++    x[CEL_X_IN] = (uint32)in;
++    x[CEL_X_OUT] = (uint32)out;
++    x[CEL_X_LEN] = (uint32)len;
++    __asm__ volatile("sync" ::: "memory");
++    cel_regs[CEL_REG_CRYPTO / 4] = (uint32)x;
++    __asm__ volatile("sync" ::: "memory");
++    return x[CEL_X_STATUS] == 0;
++}
++
++/* OpenSSL's ctr128_f: blocks of counter mode, the counter block not changed */
++static void cel_ctr32(const unsigned char *in, unsigned char *out, size_t blocks, const void *key,
++    const unsigned char ivec[16])
++{
++    const AES_KEY *ks = key;
++    unsigned char ctr[16], pad[16];
++    size_t done = 0;
++    unsigned int c, i;
++
++    if (blocks * 16 >= CEL_MIN) {
++        while (done < blocks) {
++            size_t n = blocks - done;
++
++            if (n > CEL_MAXLEN / 16)
++                n = CEL_MAXLEN / 16;
++            memcpy(ctr, ivec, 16);
++            c = ((unsigned int)ctr[12] << 24 | ctr[13] << 16 | ctr[14] << 8 | ctr[15]) + (unsigned int)done;
++            ctr[12] = c >> 24;
++            ctr[13] = c >> 16;
++            ctr[14] = c >> 8;
++            ctr[15] = c;
++            if (!cel_request(CEL_XOP_CTR32, ks, ctr, NULL, in + done * 16, out + done * 16, n * 16))
++                break;
++            done += n;
++        }
++    }
++    /* the rest (small, or refused) by the guest CPU */
++    memcpy(ctr, ivec, 16);
++    c = ((unsigned int)ctr[12] << 24 | ctr[13] << 16 | ctr[14] << 8 | ctr[15]) + (unsigned int)done;
++    for (; done < blocks; done++, c++) {
++        ctr[12] = c >> 24;
++        ctr[13] = c >> 16;
++        ctr[14] = c >> 8;
++        ctr[15] = c;
++        AES_encrypt(ctr, pad, ks);
++        for (i = 0; i < 16; i++)
++            out[done * 16 + i] = in[done * 16 + i] ^ pad[i];
++    }
++}
++
++#ifdef CEL_WANT_GCM
++/* AES-GCM bulk on the host: whole blocks with the context's counter and
++   GHASH state; returns how many bytes were done (from the start) */
++static size_t cel_gcm_bulk(GCM128_CONTEXT *gcm, const AES_KEY *ks, int enc, const unsigned char *in,
++    unsigned char *out, size_t len)
++{
++    size_t done = 0;
++
++    len &= ~(size_t)15;
++    while (done < len) {
++        size_t n = len - done;
++
++        if (n > CEL_MAXLEN)
++            n = CEL_MAXLEN;
++        if (!cel_request(enc ? CEL_XOP_GCM_ENC : CEL_XOP_GCM_DEC, ks, gcm->Yi.c, gcm->Xi.c, in + done,
++                out + done, n))
++            break;
++        done += n;
++    }
++    return done;
++}
++#endif
++
++#endif

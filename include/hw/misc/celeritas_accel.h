@@ -40,6 +40,26 @@
  * 1, 2, 3 or 4 bytes, colours already in the destination's format, stored the
  * way the big-endian guest CPU stores them. Every operation draws exactly what
  * the guest's own code would (the reference is the board driver's C code).
+ *
+ * Version 3 adds bulk encryption for the guest's TLS/SSH libraries ("host
+ * crypto"), when CA_CAP_CRYPTO is set (QEMU built with libcrypto):
+ *
+ *   CA_REG_CRYPTO   W   guest virtual address of a crypto request (CA_X_*
+ *                       words): done before the write returns, status
+ *                       CA_DONE, or CA_REFUSED with nothing written (then the
+ *                       guest does it itself).
+ *
+ * All addresses are guest virtual, translated by the guest CPU's MMU; input
+ * and output may be the same buffer. The key is the raw AES key (16, 24 or
+ * 32 bytes; OpenSSL's AES_KEY starts with it on a big-endian CPU).
+ *   CA_XOP_AES_CTR32    CA_X_LEN bytes (whole blocks) in counter mode from the
+ *                       counter block at CA_X_IV (last 4 bytes a big-endian
+ *                       counter, wrapping within 32 bits); the block itself
+ *                       is not changed (OpenSSL's ctr128_f).
+ *   CA_XOP_AES_GCM_ENC  AES-GCM bulk: CA_X_LEN bytes (whole blocks), the next
+ *   CA_XOP_AES_GCM_DEC  counter block at CA_X_IV and the GHASH accumulator at
+ *                       CA_X_XI (16 bytes each, both updated).
+ * At most CA_X_MAXLEN bytes per request.
  */
 #ifndef CELERITAS_ACCEL_H
 #define CELERITAS_ACCEL_H
@@ -48,7 +68,7 @@
 #define CA_DEVICE_ID     0x00cf
 
 #define CA_MAGIC         0x43454c41 /* "CELA" */
-#define CA_VERSION       2
+#define CA_VERSION       3
 
 #define CA_REG_MAGIC     0x00
 #define CA_REG_VERSION   0x04
@@ -56,9 +76,11 @@
 #define CA_REG_CAPS      0x0c
 #define CA_REG_REGION    0x10
 #define CA_REG_BLIT      0x14
+#define CA_REG_CRYPTO    0x18
 
 #define CA_CAP_COPY      (1u << 0)
 #define CA_CAP_2D        (1u << 1)
+#define CA_CAP_CRYPTO    (1u << 2)
 
 /* struct CARegion */
 #define CA_RG_BASE       0
@@ -115,6 +137,24 @@
 #define CA_DM_INVERSVID  4
 
 /* COMPOSITE mode bits: 1 constant alpha, 2 an 8-bit mask, 4 IgnoreDestAlpha (required) */
+
+/* crypto request words */
+#define CA_X_OP          0  /* CA_XOP_* */
+#define CA_X_STATUS      1
+#define CA_X_KEY         2  /* address of the raw key */
+#define CA_X_KEYBITS     3  /* 128, 192 or 256 */
+#define CA_X_IV          4  /* address of the 16-byte counter block */
+#define CA_X_XI          5  /* GCM: address of the 16-byte GHASH accumulator */
+#define CA_X_IN          6
+#define CA_X_OUT         7
+#define CA_X_LEN         8  /* bytes, a multiple of 16 */
+#define CA_X_WORDS       12
+
+#define CA_XOP_AES_CTR32   1
+#define CA_XOP_AES_GCM_ENC 2
+#define CA_XOP_AES_GCM_DEC 3
+
+#define CA_X_MAXLEN      (1u << 20)
 
 #define CA_CP_DEST       0
 #define CA_CP_SRC        1
