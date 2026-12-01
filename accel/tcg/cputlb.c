@@ -1452,6 +1452,25 @@ static inline void cpu_unaligned_access(CPUState *cpu, vaddr addr,
                                           mmu_idx, retaddr);
 }
 
+/*
+ * Celeritas: an access to a region marked lockless (memory_region_enable_lockless_io)
+ * runs without the BQL, as prepare_mmio_access() already allows outside TCG. Upstream
+ * TCG took the BQL for every MMIO access; a device such as celeritas-accel then waited
+ * for the main thread's work (virgl, display updates) on each request.
+ */
+static inline void celeritas_mmio_unlock(bool *locked)
+{
+    if (*locked) {
+        bql_unlock();
+    }
+}
+#define CELERITAS_MMIO_LOCK_GUARD(mr_)                                                  \
+    bool celeritas_locked_ __attribute__((cleanup(celeritas_mmio_unlock))) =           \
+        !(mr_)->lockless_io && !bql_locked();                                           \
+    if (celeritas_locked_) {                                                            \
+        bql_lock();                                                                     \
+    }
+
 static MemoryRegionSection *
 io_prepare(hwaddr *out_offset, CPUState *cpu, CPUTLBEntryFull *full,
            vaddr addr, uintptr_t retaddr)
@@ -2163,7 +2182,7 @@ static uint64_t do_ld_mmio_beN(CPUState *cpu, CPUTLBEntryFull *full,
     section = io_prepare(&mr_offset, cpu, full, addr, ra);
     mr = section->mr;
 
-    BQL_LOCK_GUARD();
+    CELERITAS_MMIO_LOCK_GUARD(mr);
     return int_ld_mmio_beN(cpu, full, ret_be, addr, size, mmu_idx,
                            type, ra, mr, mr_offset);
 }
@@ -2182,7 +2201,7 @@ static Int128 do_ld16_mmio_beN(CPUState *cpu, CPUTLBEntryFull *full,
     section = io_prepare(&mr_offset, cpu, full, addr, ra);
     mr = section->mr;
 
-    BQL_LOCK_GUARD();
+    CELERITAS_MMIO_LOCK_GUARD(mr);
     a = int_ld_mmio_beN(cpu, full, ret_be, addr, size - 8, mmu_idx,
                         MMU_DATA_LOAD, ra, mr, mr_offset);
     b = int_ld_mmio_beN(cpu, full, ret_be, addr + size - 8, 8, mmu_idx,
@@ -2677,7 +2696,7 @@ static uint64_t do_st_mmio_leN(CPUState *cpu, CPUTLBEntryFull *full,
     section = io_prepare(&mr_offset, cpu, full, addr, ra);
     mr = section->mr;
 
-    BQL_LOCK_GUARD();
+    CELERITAS_MMIO_LOCK_GUARD(mr);
     return int_st_mmio_leN(cpu, full, val_le, addr, size, mmu_idx,
                            ra, mr, mr_offset);
 }
@@ -2695,7 +2714,7 @@ static uint64_t do_st16_mmio_leN(CPUState *cpu, CPUTLBEntryFull *full,
     section = io_prepare(&mr_offset, cpu, full, addr, ra);
     mr = section->mr;
 
-    BQL_LOCK_GUARD();
+    CELERITAS_MMIO_LOCK_GUARD(mr);
     int_st_mmio_leN(cpu, full, int128_getlo(val_le), addr, 8,
                     mmu_idx, ra, mr, mr_offset);
     return int_st_mmio_leN(cpu, full, int128_gethi(val_le), addr + 8,

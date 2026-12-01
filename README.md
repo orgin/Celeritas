@@ -13,7 +13,8 @@ endorsed by it. QEMU is a trademark of Fabrice Bellard.
 The tree is QEMU 11.0.1 with everything removed that the AmigaOS 4 build does
 not use, plus speed changes for AmigaOS 4: faster PowerPC emulation (TLB
 congruence-class flushes, the kernel's MSR helper without the `sc` round trip,
-idle-loop halting, indirect-jump site caches, AltiVec), and three devices that
+idle-loop halting, indirect-jump site caches, AltiVec, MMIO without the global
+lock for regions marked lockless), and three devices that
 hand work to the host, with their AmigaOS 4 side in `amigaos/` (see
 `amigaos/README.md`).
 
@@ -47,7 +48,13 @@ The Celeritas devices:
 - `celeritas-net[,host-loopback=on|off]`: the guest's sockets are host
   sockets (IPv4 TCP, UDP and ICMP echo only). `host-loopback=off` keeps
   guest programs away from services on the host's 127.0.0.0/8.
-- `celeritas-accel`: memory copies done by the host.
+- `celeritas-accel`: memory copies and 2D drawing done by the host. A
+  display driver registers its board memory once; fills, copies with
+  minterms, 1-bit templates, patterns, lines and alpha composites are then
+  one register write each, drawn by the host CPU exactly as the guest's own
+  code draws them (`hw/misc/celeritas_2d.c`, host test
+  `tests/celeritas-2d`). Its registers are served without QEMU's global
+  lock: under TCG, MMIO regions marked lockless no longer take it.
 
 `celeritas-fs` and `celeritas-net` keep host state (caches, the allocation
 bitmap, queued writes; open sockets) that cannot be saved: with either

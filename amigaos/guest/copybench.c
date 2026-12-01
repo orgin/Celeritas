@@ -48,7 +48,7 @@ static int hostcopy(const void *src, void *dest, uint32 size)
 static struct PCIDevice *findDevice(struct PCIIFace *IPCI)
 {
     struct PCIDevice *dev = IPCI->FindDeviceTags(FDT_VendorID, CA_VENDOR_ID, FDT_DeviceID, CA_DEVICE_ID, TAG_DONE);
-    if (!dev || !dev->Lock(PCI_LOCK_EXCLUSIVE)) {
+    if (!dev || !dev->Lock(PCI_LOCK_SHARED)) {
         return NULL;
     }
     dev->WriteConfigWord(PCI_COMMAND, dev->ReadConfigWord(PCI_COMMAND) | PCI_COMMAND_MEMORY);

@@ -13,7 +13,7 @@
 
 # Celeritas socket device
 system_ss.add(when: 'CONFIG_CELERITAS_NET', if_true: files('celeritas_net.c'))
-system_ss.add(when: 'CONFIG_CELERITAS_ACCEL', if_true: files('celeritas_accel.c'))
+system_ss.add(when: 'CONFIG_CELERITAS_ACCEL', if_true: files('celeritas_accel.c', 'celeritas_2d.c'))
 
 # ivshmem devices
 system_ss.add(when: 'CONFIG_IVSHMEM_FLAT_DEVICE', if_true: files('ivshmem-flat.c'))

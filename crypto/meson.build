@@ -1,5 +1,3 @@
-# Celeritas: entries for files that are not part of Celeritas were
-# removed by tools/trim.py (2026-11-28); see TRIM.log.
 crypto_ss.add(genh)
 crypto_ss.add(files(
   'afsplit.c',
@@ -34,19 +32,23 @@ if gnutls.found()
 endif
 
 if nettle.found()
+  crypto_ss.add(nettle, files('hash-nettle.c', 'hmac-nettle.c', 'pbkdf-nettle.c'))
   if hogweed.found()
     crypto_ss.add(gmp, hogweed)
   endif
 elif gcrypt.found()
+  crypto_ss.add(gcrypt, files('hash-gcrypt.c', 'hmac-gcrypt.c', 'pbkdf-gcrypt.c'))
 elif gnutls.found()
   crypto_ss.add(gnutls, files('hash-gnutls.c', 'hmac-gnutls.c', 'pbkdf-gnutls.c'))
 else
+  crypto_ss.add(files('hash-glib.c', 'hmac-glib.c', 'pbkdf-stub.c'))
 endif
 
 if have_keyring
   crypto_ss.add(files('secret_keyring.c'))
 endif
 if have_afalg
+  crypto_ss.add(if_true: files('afalg.c', 'cipher-afalg.c', 'hash-afalg.c'))
 endif
 
 system_ss.add(when: gnutls, if_true: files('tls-cipher-suites.c'))
@@ -62,9 +64,12 @@ if gnutls.found()
 endif
 
 if gcrypt.found()
+  util_ss.add(gcrypt, files('random-gcrypt.c'))
 elif gnutls.found()
   util_ss.add(gnutls, files('random-gnutls.c'))
 elif get_option('rng_none')
+  util_ss.add(files('random-none.c'))
 else
+  util_ss.add(files('random-platform.c'))
 endif
 

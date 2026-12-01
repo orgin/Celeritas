@@ -23,15 +23,37 @@
 #include "exec/tlb-flags.h"
 #include "hw/misc/celeritas_accel.h"
 #include "hw/misc/celeritas_guestmem.h"
+#include "hw/misc/celeritas_2d.h"
+#include "system/physmem.h"
+#include "exec/translation-block.h"
+#include "qemu/rcu.h"
+#include "qemu/timer.h"
+#include "qemu/atomic.h"
 
 #define TYPE_CELERITAS_ACCEL "celeritas-accel"
+#define CA_REGIONS 8
 OBJECT_DECLARE_SIMPLE_TYPE(CAState, CELERITAS_ACCEL)
 
 struct CAState {
     PCIDevice parent_obj;
-    MemoryRegion mmio;
+    MemoryRegion mmio;      /* BAR0: COPY, BLIT and the read-only registers, without the BQL */
+    MemoryRegion mmio_reg;  /* REGION, under the BQL (over mmio) */
     uint64_t copies, refused, bytes, slow;
+    /* host 2D: board memories (regions), see celeritas_accel.h */
+    struct CARegion2D {
+        C2DRegion r;
+        MemoryRegion *mr;   /* its memory region (not referenced: the listener drops it) */
+        ram_addr_t ram;     /* its ram address (dirty marking) */
+        bool valid;         /* read without the BQL (qatomic) */
+        struct CAState *s;
+    } reg[CA_REGIONS];
+    MemoryListener listener;
+    uint64_t blits, blit_refused;
+    /* CELERITAS_ACCEL_STATS=1: where a blit's time goes, printed every 20000 blits */
+    uint64_t st_n, st_slowreq, st_ns_req, st_ns_run, st_ns_dirty, st_inval;
 };
+static int ca_stats = -1;
+static bool req_slow; /* the request block went the debug way (statistics) */
 
 /*
  * Fast path: the guest addresses go through the CPU's own soft TLB, as the
@@ -224,6 +246,266 @@ static bool ca_copy(CAState *s, CPUState *cpu, uint32_t dest, uint32_t src, uint
     return slow_copy(cpu, dest, src, len);
 }
 
+/* ---- host 2D (version 2) ---- */
+
+/* bytes of the region written: translated code there is dropped and the
+   dirty clients see them, as for a store by the guest CPU */
+static void c2d_dirty(void *opaque, uint64_t off, uint64_t len)
+{
+    struct CARegion2D *g = opaque;
+    if (len == 0) {
+        return;
+    }
+    int64_t t0 = ca_stats > 0 ? get_clock() : 0;
+    uint8_t mask = memory_region_get_dirty_log_mask(g->mr);
+    ram_addr_t a = g->ram + off;
+    if (mask) {
+        mask = physical_memory_range_includes_clean(a, len, mask);
+    }
+    if (mask & (1 << DIRTY_MEMORY_CODE)) {
+        tb_invalidate_phys_range(NULL, a, a + len - 1);
+        mask &= ~(1 << DIRTY_MEMORY_CODE);
+        g->s->st_inval++;
+    }
+    physical_memory_set_dirty_range(a, len, mask);
+    if (ca_stats > 0) {
+        g->s->st_ns_dirty += get_clock() - t0;
+    }
+}
+
+/* guest memory outside the region (templates, patterns): through the soft
+   TLB, else the debug way after a permission check */
+static int c2d_read(void *opaque, uint32_t va, uint8_t *buf, uint32_t len)
+{
+    CPUState *cpu = current_cpu;
+    if (!cpu || (uint64_t)va + len > 0x100000000ull) {
+        return -1;
+    }
+    size_t page = qemu_target_page_size();
+    int mmu_idx = cpu_mmu_index(cpu, false);
+    uint32_t done = 0;
+    while (done < len) {
+        uint32_t a = va + done, l = MIN(len - done, page - (a & (page - 1)));
+        void *h = use_tlb() ? tlb_host(cpu, mmu_idx, a, l, false) : NULL;
+        if (h) {
+            memcpy(buf + done, h, l);
+        } else if (!celeritas_guest_can_access(cpu, a, l, false) ||
+                   cpu_memory_rw_debug(cpu, a, buf + done, l, false)) {
+            return -1;
+        }
+        done += l;
+    }
+    return 0;
+}
+
+static void ca_drop(struct CARegion2D *g)
+{
+    qatomic_set(&g->valid, false);
+    g->mr = NULL;
+    g->r.mem = NULL;
+    g->r.size = 0;
+}
+
+static void ca_drop_all(CAState *s)
+{
+    for (int i = 0; i < CA_REGIONS; i++) {
+        ca_drop(&s->reg[i]);
+    }
+}
+
+/* a board memory: va..va+size must be writable RAM to the guest now and one
+   block of guest physical memory in one RAM region. A region with the same
+   base is replaced; size 0 removes it. */
+static bool ca_set_region(CAState *s, CPUState *cpu, uint32_t va, uint32_t size)
+{
+    struct CARegion2D *g = NULL;
+    for (int i = 0; i < CA_REGIONS; i++) {
+        if (s->reg[i].mr && s->reg[i].r.base == va) {
+            g = &s->reg[i];
+            ca_drop(g);
+        }
+    }
+    if (size == 0) {
+        return true;
+    }
+    for (int i = 0; !g && i < CA_REGIONS; i++) {
+        if (!s->reg[i].mr) {
+            g = &s->reg[i];
+        }
+    }
+    if (!g || (uint64_t)va + size > 0x100000000ull || !tcg_enabled()) {
+        return false;
+    }
+    size_t page = qemu_target_page_size();
+    int mmu_idx = cpu_mmu_index(cpu, false);
+    hwaddr pa0 = 0;
+    for (uint64_t a = va; a < (uint64_t)va + size;) {
+        uint32_t l = MIN((uint64_t)va + size - a, page - (a & (page - 1)));
+        void *host = NULL;
+        CPUTLBEntryFull *full;
+        int flags = probe_access_full_mmu(cpu_env(cpu), a, l, MMU_DATA_STORE, mmu_idx, &host, &full);
+        if (flags & TLB_INVALID_MASK) {
+            return false;
+        }
+        hwaddr pa = (full->phys_addr & ~(hwaddr)(page - 1)) | (a & (page - 1));
+        if (a == va) {
+            pa0 = pa;
+        } else if (pa != pa0 + (a - va)) {
+            return false; /* not one physical block */
+        }
+        a += l;
+    }
+    RCU_READ_LOCK_GUARD();
+    hwaddr xlat, l = size;
+    MemoryRegion *mr = address_space_translate(cpu->as, pa0, &xlat, &l, true, MEMTXATTRS_UNSPECIFIED);
+    if (l < size || !memory_region_is_ram(mr) || memory_region_is_rom(mr) ||
+        memory_region_get_ram_addr(mr) == RAM_ADDR_INVALID) {
+        return false;
+    }
+    g->s = s;
+    g->mr = mr;
+    g->ram = memory_region_get_ram_addr(mr) + xlat;
+    g->r.mem = (uint8_t *)memory_region_get_ram_ptr(mr) + xlat;
+    g->r.base = va;
+    g->r.size = size;
+    g->r.read = c2d_read;
+    g->r.dirty = c2d_dirty;
+    g->r.opaque = g;
+    smp_wmb();
+    qatomic_set(&g->valid, true);
+    return true;
+}
+
+/* the region's memory leaves the address space (a blob unmapped, a reset) */
+static void ca_region_del(MemoryListener *l, MemoryRegionSection *sec)
+{
+    CAState *s = container_of(l, CAState, listener);
+    for (int i = 0; i < CA_REGIONS; i++) {
+        if (s->reg[i].mr && sec->mr == s->reg[i].mr) {
+            ca_drop(&s->reg[i]);
+        }
+    }
+}
+
+/* the request block: words in, results out (through the soft TLB when it is
+   RAM within one page, else the debug way) */
+static bool req_io(CPUState *cpu, uint32_t va, uint32_t *w, int n, bool out)
+{
+    int mmu_idx = cpu_mmu_index(cpu, false);
+    uint8_t *blk = NULL;
+    if (use_tlb() && (va & (qemu_target_page_size() - 1)) + 4 * n <= qemu_target_page_size()) {
+        blk = tlb_host(cpu, mmu_idx, va, 4 * n, true);
+    }
+    if (blk) {
+        for (int i = 0; i < n; i++) {
+            if (out) {
+                stl_be_p(blk + 4 * i, w[i]);
+            } else {
+                w[i] = ldl_be_p(blk + 4 * i);
+            }
+        }
+        return true;
+    }
+    req_slow = true;
+    uint32_t t[CA_B_WORDS];
+    if (out) {
+        for (int i = 0; i < n; i++) {
+            t[i] = cpu_to_be32(w[i]);
+        }
+        return !celeritas_guest_can_access(cpu, va, 4 * n, true) ? false
+                                                                 : !cpu_memory_rw_debug(cpu, va, t, 4 * n, true);
+    }
+    if (!celeritas_guest_can_access(cpu, va, 4 * n, false) || cpu_memory_rw_debug(cpu, va, t, 4 * n, false)) {
+        return false;
+    }
+    for (int i = 0; i < n; i++) {
+        w[i] = be32_to_cpu(t[i]);
+    }
+    return true;
+}
+
+static void ca_blit(CAState *s, CPUState *cpu, uint32_t va)
+{
+    uint32_t b[CA_B_WORDS];
+    if (ca_stats < 0) {
+        const char *e = getenv("CELERITAS_ACCEL_STATS");
+        ca_stats = e && *e == '1';
+    }
+    int64_t t0 = ca_stats > 0 ? get_clock() : 0;
+    req_slow = false;
+    if (!req_io(cpu, va, b, CA_B_WORDS, false)) {
+        return;
+    }
+    int64_t t1 = ca_stats > 0 ? get_clock() : 0;
+    int rc = -1;
+    if ((b[CA_B_OP] & 0xff) == CA_OP_NOP) {
+        rc = 0;
+    } else {
+        RCU_READ_LOCK_GUARD();
+        /* the region holding the destination; sources must lie in it too */
+        for (int i = 0; i < CA_REGIONS; i++) {
+            struct CARegion2D *g = &s->reg[i];
+            if (qatomic_read(&g->valid)) {
+                smp_rmb();
+                if (b[CA_B_DST] - g->r.base < g->r.size) {
+                    rc = c2d_run(&g->r, b);
+                    break;
+                }
+            }
+        }
+    }
+    if (ca_stats > 0) {
+        int64_t t2 = get_clock();
+        s->st_n++;
+        s->st_slowreq += req_slow;
+        s->st_ns_req += t1 - t0;
+        s->st_ns_run += t2 - t1;
+        if (s->st_n % 20000 == 0) {
+            fprintf(stderr, "celeritas-accel: %" PRIu64 " blits: request reads %.2f us (slow %" PRIu64 "), run %.2f us "
+                    "(dirty %.2f us, %" PRIu64 " invalidations)\n", s->st_n, s->st_ns_req / 1e3 / 20000, s->st_slowreq,
+                    s->st_ns_run / 1e3 / 20000, s->st_ns_dirty / 1e3 / 20000, s->st_inval);
+            s->st_ns_req = s->st_ns_run = s->st_ns_dirty = 0;
+            s->st_slowreq = s->st_inval = 0;
+        }
+    }
+    b[CA_B_STATUS] = rc ? CA_REFUSED : CA_DONE;
+    if (rc) {
+        s->blit_refused++;
+    } else {
+        s->blits++;
+    }
+    /* status, and the line's box */
+    req_io(cpu, va + 4 * CA_B_STATUS, b + CA_B_STATUS, 1, true);
+    if (!rc && (b[CA_B_OP] & 0xff) == CA_OP_LINE) {
+        req_io(cpu, va + 4 * CA_B_BOX, b + CA_B_BOX, 4, true);
+    }
+}
+
+static void ca_reg_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
+{
+    CAState *s = opaque;
+    CPUState *cpu = current_cpu;
+    uint32_t w[CA_RG_WORDS];
+    if (!cpu || !req_io(cpu, val, w, CA_RG_WORDS, false)) {
+        return;
+    }
+    w[CA_RG_STATUS] = ca_set_region(s, cpu, w[CA_RG_BASE], w[CA_RG_SIZE]) ? CA_DONE : CA_REFUSED;
+    req_io(cpu, val + 4 * CA_RG_STATUS, w + CA_RG_STATUS, 1, true);
+}
+
+static uint64_t ca_reg_read(void *opaque, hwaddr addr, unsigned size)
+{
+    return 0;
+}
+
+static const MemoryRegionOps ca_reg_ops = {
+    .read = ca_reg_read,
+    .write = ca_reg_write,
+    .endianness = DEVICE_BIG_ENDIAN,
+    .valid = { .min_access_size = 4, .max_access_size = 4 },
+    .impl = { .min_access_size = 4, .max_access_size = 4 },
+};
+
 static uint64_t ca_read(void *opaque, hwaddr addr, unsigned size)
 {
     switch (addr) {
@@ -231,6 +513,8 @@ static uint64_t ca_read(void *opaque, hwaddr addr, unsigned size)
         return CA_MAGIC;
     case CA_REG_VERSION:
         return CA_VERSION;
+    case CA_REG_CAPS:
+        return CA_CAP_COPY | (tcg_enabled() ? CA_CAP_2D : 0);
     }
     return 0;
 }
@@ -239,7 +523,14 @@ static void ca_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
 {
     CAState *s = opaque;
     CPUState *cpu = current_cpu;
-    if (addr != CA_REG_COPY || !cpu) {
+    if (!cpu) {
+        return;
+    }
+    if (addr == CA_REG_BLIT) {
+        ca_blit(s, cpu, val);
+        return;
+    }
+    if (addr != CA_REG_COPY) {
         return;
     }
     uint32_t w[CA_CP_WORDS], dest, src, len;
@@ -290,14 +581,57 @@ static void ca_realize(PCIDevice *dev, Error **errp)
 {
     CAState *s = CELERITAS_ACCEL(dev);
     memory_region_init_io(&s->mmio, OBJECT(s), &ca_ops, s, "celeritas-accel", 0x1000);
+    /* copies and blits touch only guest RAM (and the vCPU's own soft TLB):
+       no BQL, so they do not wait for the main thread's work (virgl) */
+    memory_region_enable_lockless_io(&s->mmio);
+    memory_region_init_io(&s->mmio_reg, OBJECT(s), &ca_reg_ops, s, "celeritas-accel-region", 4);
+    memory_region_add_subregion_overlap(&s->mmio, CA_REG_REGION, &s->mmio_reg, 1);
     pci_register_bar(dev, 0, PCI_BASE_ADDRESS_SPACE_MEMORY, &s->mmio);
+    s->listener = (MemoryListener) {
+        .name = "celeritas-accel",
+        .region_del = ca_region_del,
+        .priority = MEMORY_LISTENER_PRIORITY_MIN,
+    };
+    memory_listener_register(&s->listener, &address_space_memory);
 }
 
-/* no state of its own besides the PCI device (the counters are statistics) */
+static void ca_unrealize(PCIDevice *dev)
+{
+    CAState *s = CELERITAS_ACCEL(dev);
+    memory_listener_unregister(&s->listener);
+    ca_drop_all(s);
+}
+
+static void ca_reset(DeviceState *dev)
+{
+    ca_drop_all(CELERITAS_ACCEL(dev));
+}
+
+/* a new boot (the guest's warm reboot resets no PCI device, but sets the
+   BARs up again): the old board memory is gone */
+static void ca_config_write(PCIDevice *dev, uint32_t addr, uint32_t val, int len)
+{
+    pci_default_write_config(dev, addr, val, len);
+    if (ranges_overlap(addr, len, PCI_BASE_ADDRESS_0, 4) ||
+        (ranges_overlap(addr, len, PCI_COMMAND, 2) && !(dev->config[PCI_COMMAND] & PCI_COMMAND_MEMORY))) {
+        ca_drop_all(CELERITAS_ACCEL(dev));
+    }
+}
+
+/* no state of its own besides the PCI device (the counters are statistics;
+   the 2D region is host pointers: it is dropped on load, the guest's driver
+   then draws by itself) */
+static int ca_post_load(void *opaque, int version_id)
+{
+    ca_drop_all(opaque);
+    return 0;
+}
+
 static const VMStateDescription ca_vmstate = {
     .name = "celeritas-accel",
     .version_id = 1,
     .minimum_version_id = 1,
+    .post_load = ca_post_load,
     .fields = (const VMStateField[]) {
         VMSTATE_PCI_DEVICE(parent_obj, CAState),
         VMSTATE_END_OF_LIST()
@@ -309,11 +643,14 @@ static void ca_class_init(ObjectClass *klass, const void *data)
     DeviceClass *dc = DEVICE_CLASS(klass);
     PCIDeviceClass *k = PCI_DEVICE_CLASS(klass);
     k->realize = ca_realize;
+    k->exit = ca_unrealize;
+    k->config_write = ca_config_write;
+    device_class_set_legacy_reset(dc, ca_reset);
     k->vendor_id = CA_VENDOR_ID;
     k->device_id = CA_DEVICE_ID;
     k->revision = 1;
     k->class_id = PCI_CLASS_OTHERS;
-    dc->desc = "Celeritas accelerator (memory copies done by the host)";
+    dc->desc = "Celeritas accelerator (memory copies and 2D drawing done by the host)";
     dc->vmsd = &ca_vmstate;
     set_bit(DEVICE_CATEGORY_MISC, dc->categories);
 }
