@@ -16,6 +16,9 @@
  */
 
 #include "qemu/osdep.h"
+#include "qemu/main-loop.h"
+#include "qemu/processor.h"
+#include "system/tcg.h"
 
 #include "exec/memop.h"
 #include "standard-headers/linux/virtio_pci.h"
@@ -384,6 +387,23 @@ static int virtio_pci_ioeventfd_assign(DeviceState *d, EventNotifier *notifier,
                          virtio_get_queue_index(vq);
     hwaddr legacy_addr = VIRTIO_PCI_QUEUE_NOTIFY;
 
+    if (proxy->cel_fast_notify && modern) {
+        /* Celeritas: the lockless notify write sets the notifier itself */
+        if (assign) {
+            qatomic_xchg(&proxy->cel_notify[n], notifier);
+        } else {
+            /* no notify write may still use it once this returns (the
+               notifier is cleaned up next); writes count themselves in
+               cel_notify_inflight around their few instructions. Not RCU:
+               a vCPU stays in an RCU read section while it runs guest code,
+               and this runs under the BQL */
+            qatomic_xchg(&proxy->cel_notify[n], NULL);
+            while (qatomic_read(&proxy->cel_notify_inflight)) {
+                cpu_relax();
+            }
+        }
+        modern = false;
+    }
     if (assign) {
         if (modern) {
             memory_region_add_eventfd(modern_mr, modern_addr, 0,
@@ -1783,9 +1803,33 @@ static void virtio_pci_notify_write(void *opaque, hwaddr addr,
                                     uint64_t val, unsigned size)
 {
     VirtIOPCIProxy *proxy = opaque;
-    VirtIODevice *vdev = virtio_bus_get_device(&proxy->bus);
-
     unsigned queue = addr / virtio_pci_queue_mem_mult(proxy);
+
+    if (proxy->cel_fast_notify) {
+        /* Celeritas: called without the BQL (lockless region) */
+        if (queue < VIRTIO_QUEUE_MAX) {
+            /* seq-cst inc before the load; the remover's xchg before its
+               load of the counter: one of the two sees the other */
+            qatomic_inc(&proxy->cel_notify_inflight);
+            EventNotifier *e = qatomic_read(&proxy->cel_notify[queue]);
+            if (e) {
+                event_notifier_set(e);
+            }
+            qatomic_dec(&proxy->cel_notify_inflight);
+            if (e) {
+                return;
+            }
+        }
+        BQL_LOCK_GUARD();
+        VirtIODevice *vdev = virtio_bus_get_device(&proxy->bus);
+        if (vdev != NULL && queue < VIRTIO_QUEUE_MAX) {
+            trace_virtio_pci_notify_write(addr, val, size);
+            virtio_queue_notify(vdev, queue);
+        }
+        return;
+    }
+
+    VirtIODevice *vdev = virtio_bus_get_device(&proxy->bus);
 
     if (vdev != NULL && queue < VIRTIO_QUEUE_MAX) {
         trace_virtio_pci_notify_write(addr, val, size);
@@ -1956,6 +2000,18 @@ static void virtio_pci_modern_regions_init(VirtIOPCIProxy *proxy,
                           proxy,
                           name->str,
                           proxy->notify.size);
+    /*
+     * Celeritas: under TCG the notify region needs no BQL (see
+     * virtio_pci_notify_write); CELERITAS_VIRTIO_FASTNOTIFY=0 turns it off.
+     * Host notifiers attached as subregions (vhost-user) keep their own.
+     */
+    {
+        const char *e = getenv("CELERITAS_VIRTIO_FASTNOTIFY");
+        proxy->cel_fast_notify = tcg_enabled() && !(e && *e == '0');
+    }
+    if (proxy->cel_fast_notify) {
+        memory_region_enable_lockless_io(&proxy->notify.mr);
+    }
 
     g_string_printf(name, "virtio-pci-notify-pio-%s", vdev_name);
     memory_region_init_io(&proxy->notify_pio.mr, OBJECT(proxy),

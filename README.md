@@ -61,6 +61,13 @@ The Celeritas devices:
   `tests/celeritas-crypto`). Built in when the host has libcrypto; a guest
   AmiSSL with `amigaos/amissl/0001-celeritas-host-crypto.patch` uses it.
 
+virtio queue notifies under TCG (`hw/virtio/virtio-pci.c`): the notify
+register is served without the BQL; a queue with ioeventfd started is
+notified by setting its event notifier, so the vCPU does not wait while the
+main thread renders (virgl). virtio-gpu has ioeventfd on by default here
+(upstream: off). glmark2 texture scene +2-3%. `CELERITAS_VIRTIO_FASTNOTIFY=0`
+turns the lockless notify off.
+
 Guest routines done by the host (`target/ppc/celeritas_funcs.c`): when a
 translation block starts at OpenSSL's PowerPC `AES_encrypt`, its 4-bit GHASH
 functions or `CRYPTO_gcm128_encrypt`/`decrypt`, recognised by their machine

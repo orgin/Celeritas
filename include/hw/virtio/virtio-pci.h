@@ -137,6 +137,15 @@ struct VirtIOPCIProxy {
     int config_cap;
     uint16_t last_pcie_cap_offset;
     uint32_t flags;
+    /*
+     * Celeritas: under TCG the modern notify region is served without the
+     * BQL; a queue with ioeventfd started is notified by setting its
+     * EventNotifier directly (see virtio-pci.c), so a vCPU
+     * does not wait for the main thread (virgl) to kick a queue.
+     */
+    bool cel_fast_notify;
+    EventNotifier *cel_notify[VIRTIO_QUEUE_MAX];
+    int cel_notify_inflight;
     bool disable_modern;
     OnOffAuto disable_legacy;
     /* Transitional device id */

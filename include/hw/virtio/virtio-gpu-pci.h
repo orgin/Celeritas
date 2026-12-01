@@ -30,10 +30,16 @@ struct VirtIOGPUPCIBase {
     VirtIOGPUBase *vgpu;
 };
 
-/* to share between PCI and VGA */
+/*
+ * to share between PCI and VGA
+ * Celeritas: ioeventfd on by default (upstream: off). Under TCG a queue
+ * notify then only signals the main loop, without waiting for the BQL while
+ * the main thread renders (virtio-pci.c, cel_fast_notify); ioeventfd=off
+ * gives upstream's behaviour.
+ */
 #define DEFINE_VIRTIO_GPU_PCI_PROPERTIES(_state)                \
     DEFINE_PROP_BIT("ioeventfd", _state, flags,                 \
-                    VIRTIO_PCI_FLAG_USE_IOEVENTFD_BIT, false),  \
+                    VIRTIO_PCI_FLAG_USE_IOEVENTFD_BIT, true),   \
         DEFINE_PROP_UINT32("vectors", _state, nvectors, 3)
 
 #endif /* HW_VIRTIO_GPU_PCI_H */
