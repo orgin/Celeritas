@@ -42,6 +42,7 @@
 
 #define HELPER_H "helper.h"
 #include "exec/helper-info.c.inc"
+#include "celeritas_funcs.h"
 #undef  HELPER_H
 
 #define CPU_SINGLE_STEP 0x1
@@ -6742,6 +6743,23 @@ static void ppc_tr_translate_insn(DisasContextBase *dcbase, CPUState *cs)
     ctx->cia = pc = ctx->base.pc_next;
     insn = translator_ldl_end(env, dcbase, pc, mo_endian);
     ctx->base.pc_next = pc += 4;
+
+#if !defined(CONFIG_USER_ONLY)
+    /* Celeritas: a well-known routine done by the host (celeritas_funcs.c) */
+    if (ctx->base.num_insns == 1 && !ctx->singlestep_enabled) {
+        int f = celeritas_func_at(cs, ctx->cia, insn);
+        if (f >= 0) {
+            TCGLabel *own = gen_new_label();
+            TCGv_i32 done = tcg_temp_new_i32();
+            gen_update_nip(ctx, ctx->cia);
+            gen_helper_cel_func(done, tcg_env, tcg_constant_i32(f));
+            tcg_gen_brcondi_i32(TCG_COND_EQ, done, 0, own);
+            tcg_gen_andi_tl(cpu_nip, cpu_lr, ~3);
+            gen_lookup_and_goto_ptr(ctx);
+            gen_set_label(own);
+        }
+    }
+#endif
 
     if (!is_prefix_insn(ctx, insn)) {
         ctx->opcode = insn;

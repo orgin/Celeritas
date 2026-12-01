@@ -19,6 +19,7 @@ ppc_ss.add(when: 'CONFIG_TCG', if_true: files(
   'tcg-excp_helper.c',
   'timebase_helper.c',
   'translate.c',
+  'celeritas_funcs.c',
   'power8-pmu.c',
 ))
 

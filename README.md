@@ -61,6 +61,16 @@ The Celeritas devices:
   `tests/celeritas-crypto`). Built in when the host has libcrypto; a guest
   AmiSSL with `amigaos/amissl/0001-celeritas-host-crypto.patch` uses it.
 
+Guest routines done by the host (`target/ppc/celeritas_funcs.c`): when a
+translation block starts at OpenSSL's PowerPC `AES_encrypt`, its 4-bit GHASH
+functions or `CRYPTO_gcm128_encrypt`/`decrypt`, recognised by their machine
+code (the same in AmiSSL 5 and 6), the host does that call's work with the
+same code as the device (`hw/misc/celeritas_crypto.c`). The official AmiSSL
+releases need no change: wget HTTPS 32 MB 2.55 -> 0.56 s on a G3 guest.
+Anything unusual (memory that is not plain RAM, another block function,
+pending AAD with no data) runs the guest's own code. `CELERITAS_FUNCS=0`
+turns it off. Needs libcrypto on the host like the device's crypto.
+
 `celeritas-fs` and `celeritas-net` keep host state (caches, the allocation
 bitmap, queued writes; open sockets) that cannot be saved: with either
 device, savevm and migration are refused.

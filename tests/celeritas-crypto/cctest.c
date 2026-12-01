@@ -181,6 +181,99 @@ static void test_ctr(void)
     }
 }
 
+/* OpenSSL's GCM128 flow on a 32-bit big-endian context image: setiv,
+   aad and finish as OpenSSL does them, the data through ccr_gcm128_crypt in
+   random pieces; checked against EVP */
+static void be32(uint8_t *p, uint32_t v) { p[0] = v >> 24; p[1] = v >> 16; p[2] = v >> 8; p[3] = v; }
+static void test_gcm128_one(int bits, size_t aadlen, size_t len, int enc_first)
+{
+    uint8_t key[32], iv[12], aad[64], *pt = malloc(len + 1), *ct = malloc(len + 1), *ref = malloc(len + 16),
+                                       *back = malloc(len + 1), reftag[16], ctx[CCR_GCM128_CTX_SIZE];
+    static const uint8_t zero[16];
+    fill(key, 32);
+    fill(iv, 12);
+    fill(aad, sizeof aad);
+    fill(pt, len);
+    EVP_CIPHER_CTX *c = EVP_CIPHER_CTX_new();
+    int l;
+    EVP_EncryptInit_ex(c, gcm(bits), NULL, key, iv);
+    EVP_EncryptUpdate(c, NULL, &l, aad, (int)aadlen);
+    EVP_EncryptUpdate(c, ref, &l, pt, (int)len);
+    EVP_EncryptFinal_ex(c, ref + l, &l);
+    EVP_CIPHER_CTX_ctrl(c, EVP_CTRL_GCM_GET_TAG, 16, reftag);
+    EVP_CIPHER_CTX_free(c);
+    for (int enc = 1; enc >= 0; enc--) {
+        memset(ctx, 0xa5, sizeof ctx);
+        uint8_t *Yi = ctx, *EK0 = ctx + 32, *Xi = ctx + 64, *H = ctx + 80, *Xn = ctx + 380;
+        /* setiv */
+        memcpy(Yi, iv, 12);
+        be32(Yi + 12, 1);
+        aes_block(key, bits, Yi, EK0);
+        be32(Yi + 12, 2);
+        memset(ctx + 48, 0, 16);
+        memset(Xi, 0, 16);
+        aes_block(key, bits, zero, H);
+        be32(ctx + 364, 0);
+        be32(ctx + 368, 0);
+        /* aad */
+        unsigned n = 0;
+        for (size_t i = 0; i < aadlen; i++) {
+            Xi[n] ^= aad[i];
+            n = (n + 1) % 16;
+            if (n == 0) {
+                ccr_ghash_generic(Xi, H, zero, 16);
+            }
+        }
+        be32(ctx + 368, n);
+        for (int i = 0; i < 8; i++) {
+            ctx[48 + 7 - i] = (uint8_t)((uint64_t)aadlen >> (8 * i));
+        }
+        /* data in random pieces */
+        size_t done = 0;
+        while (done < len) {
+            size_t k = rnd() % 4 == 0 ? 1 + rnd() % 15 : 1 + rnd() % 5000;
+            if (k > len - done) {
+                k = len - done;
+            }
+            int rc = ccr_gcm128_crypt(enc, ctx, key, bits, enc ? pt + done : ref + done, enc ? ct + done : back + done, k);
+            CHECK(rc == 0, "gcm128 call rc %d", rc);
+            done += k;
+        }
+        /* finish: pending Xn, or the AAD's last step, then the lengths */
+        uint32_t mres = (uint32_t)ctx[364] << 24 | ctx[365] << 16 | ctx[366] << 8 | ctx[367];
+        uint32_t ares = (uint32_t)ctx[368] << 24 | ctx[369] << 16 | ctx[370] << 8 | ctx[371];
+        if (mres) {
+            uint8_t pad[64] = {0};
+            memcpy(pad, Xn, mres);
+            ccr_ghash_generic(Xi, H, pad, (mres + 15) / 16 * 16);
+        } else if (ares) {
+            ccr_ghash_generic(Xi, H, zero, 16);
+        }
+        uint8_t lb[16];
+        uint64_t ab = aadlen * 8, cb = len * 8;
+        for (int i = 0; i < 8; i++) {
+            lb[7 - i] = ab >> (8 * i);
+            lb[15 - i] = cb >> (8 * i);
+        }
+        ccr_ghash_generic(Xi, H, lb, 16);
+        uint8_t tag[16];
+        for (int i = 0; i < 16; i++) {
+            tag[i] = Xi[i] ^ EK0[i];
+        }
+        CHECK(!memcmp(tag, reftag, 16), "gcm128 %s tag (%d-bit, aad %zu, len %zu)", enc ? "encrypt" : "decrypt", bits, aadlen, len);
+        if (enc) {
+            CHECK(!memcmp(ct, ref, len), "gcm128 ciphertext (%d-bit, aad %zu, len %zu)", bits, aadlen, len);
+        } else {
+            CHECK(!memcmp(back, pt, len), "gcm128 plaintext (%d-bit, aad %zu, len %zu)", bits, aadlen, len);
+        }
+    }
+    (void)enc_first;
+    free(pt);
+    free(ct);
+    free(ref);
+    free(back);
+}
+
 static void bench(void)
 {
     static uint8_t buf[16384], out[16384];
@@ -212,6 +305,9 @@ int main(int argc, char **argv)
         size_t aad = (size_t[]){0, 13, 16, 20, 48}[r % 5];
         size_t len = (r % 7 == 0) ? 16 * (1 + rnd() % 4) : 16 * (rnd() % 1100) + (r % 4 == 1 ? rnd() % 16 : 0);
         test_gcm_one(bits, aad, len, 1 + (int)(rnd() % 4));
+    }
+    for (int r = 0; r < rounds; r++) {
+        test_gcm128_one((int[]){128, 192, 256}[r % 3], (size_t[]){0, 5, 13, 16, 20}[r % 5], rnd() % 40000, 1);
     }
     bench();
     printf(fails ? "%d FAILED\n" : "ALL PASSED\n", fails);

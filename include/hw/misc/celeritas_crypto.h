@@ -35,6 +35,22 @@ int ccr_aes_ctr32(const uint8_t *key, int keybits, const uint8_t ivec[16], const
 int ccr_aes_gcm(int enc, const uint8_t *key, int keybits, uint8_t Yi[16], uint8_t Xi[16], const uint8_t *in,
                 uint8_t *out, size_t len);
 
+/* one AES block (ECB), the key schedule cached per thread; 0 or -1 */
+int ccr_aes_block(const uint8_t *key, int keybits, const uint8_t in[16], uint8_t out[16]);
+
+/*
+ * OpenSSL's CRYPTO_gcm128_encrypt/decrypt (AmiSSL 5 and 6, 32-bit
+ * big-endian GCM128_CONTEXT, GHASH with a 48-byte Xn buffer) on an image of
+ * the context: CCR_GCM128_CTX_SIZE bytes from the guest, changed in place.
+ * in_addr/out_addr are the guest addresses (OpenSSL's alignment test).
+ * Returns 0 when done exactly as OpenSSL would leave the context (an
+ * equivalent GHASH state), 1 when the guest should do it itself (cases left
+ * out), -1 on a host error.
+ */
+#define CCR_GCM128_CTX_SIZE 428
+int ccr_gcm128_crypt(int enc, uint8_t *ctx, const uint8_t *key, int keybits, const uint8_t *in, uint8_t *out,
+                     size_t len);
+
 /* GHASH of len (multiple of 16) bytes into Xi with the hash key H (for tests) */
 void ccr_ghash(uint8_t Xi[16], const uint8_t H[16], const uint8_t *in, size_t len);
 /* the portable version, whatever the host has (for tests) */

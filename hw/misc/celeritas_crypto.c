@@ -223,6 +223,29 @@ int ccr_aes_ctr32(const uint8_t *key, int keybits, const uint8_t ivec[16], const
     return ctr32(key, keybits, ivec, in, out, blocks);
 }
 
+int ccr_aes_block(const uint8_t *key, int keybits, const uint8_t in[16], uint8_t out[16])
+{
+    static __thread EVP_CIPHER_CTX *c;
+    static __thread uint8_t last[32];
+    static __thread int lastbits;
+    int outl;
+    if (!c && !(c = EVP_CIPHER_CTX_new())) {
+        return -1;
+    }
+    if (keybits != lastbits || memcmp(key, last, keybits / 8)) {
+        const EVP_CIPHER *ci = keybits == 128 ? EVP_aes_128_ecb() : keybits == 192 ? EVP_aes_192_ecb()
+                             : keybits == 256 ? EVP_aes_256_ecb() : NULL;
+        if (!ci || !EVP_EncryptInit_ex(c, ci, NULL, key, NULL)) {
+            lastbits = 0;
+            return -1;
+        }
+        EVP_CIPHER_CTX_set_padding(c, 0);
+        memcpy(last, key, keybits / 8);
+        lastbits = keybits;
+    }
+    return EVP_EncryptUpdate(c, out, &outl, in, 16) ? 0 : -1;
+}
+
 int ccr_aes_gcm(int enc, const uint8_t *key, int keybits, uint8_t Yi[16], uint8_t Xi[16], const uint8_t *in,
                 uint8_t *out, size_t len)
 {
@@ -253,6 +276,98 @@ int ccr_aes_gcm(int enc, const uint8_t *key, int keybits, uint8_t Yi[16], uint8_
     Yi[15] = lo;
     return 0;
 }
+
+/* GCM128_CONTEXT on a 32-bit big-endian guest */
+enum { G_YI = 0, G_EKI = 16, G_LEN = 48, G_XI = 64, G_H = 80, G_MRES = 364, G_ARES = 368, G_XN = 380 };
+
+static uint32_t ld32be(const uint8_t *p)
+{
+    return (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3];
+}
+
+static void st32be(uint8_t *p, uint32_t v)
+{
+    p[0] = v >> 24;
+    p[1] = v >> 16;
+    p[2] = v >> 8;
+    p[3] = v;
+}
+
+/*
+ * The state OpenSSL keeps: Xi the GHASH of everything before the mres
+ * bytes in Xn (ciphertext not hashed yet), EKi the keystream block of the
+ * current partial block (position mres % 16), Yi the next counter block.
+ * Any split between Xi and Xn that keeps that meaning is equivalent: OpenSSL
+ * itself flushes Xn at different points depending on the call lengths. This
+ * keeps at most the current partial block in Xn.
+ */
+int ccr_gcm128_crypt(int enc, uint8_t *ctx, const uint8_t *key, int keybits, const uint8_t *in, uint8_t *out,
+                     size_t len)
+{
+    static const uint8_t zero[16];
+    uint8_t *Yi = ctx + G_YI, *EKi = ctx + G_EKI, *Xi = ctx + G_XI, *H = ctx + G_H, *Xn = ctx + G_XN;
+    uint64_t mlen = ld64(ctx + G_LEN + 8) + len;
+    uint32_t mres = ld32be(ctx + G_MRES), ares = ld32be(ctx + G_ARES);
+
+    if (mlen > ((1ull << 36) - 32) || mres > 48 || ares > 16 || (ares && len == 0)) {
+        return 1;
+    }
+    st64(ctx + G_LEN + 8, mlen);
+    if (ares) { /* the AAD's last GHASH step */
+        ccr_ghash(Xi, H, zero, 16);
+        st32be(ctx + G_ARES, 0);
+    }
+    /* finish the partial block in progress (mres % 16 bytes of it done) */
+    uint32_t n = mres % 16;
+    while (n && len) {
+        uint8_t c = enc ? (*out++ = *in++ ^ EKi[n]) : *in;
+        if (!enc) {
+            *out++ = *in++ ^ EKi[n];
+        }
+        Xn[mres++] = c;
+        len--;
+        n = (n + 1) % 16;
+    }
+    if (n) {
+        st32be(ctx + G_MRES, mres);
+        return 0;
+    }
+    if (mres) { /* whole pending blocks */
+        ccr_ghash(Xi, H, Xn, mres);
+        mres = 0;
+    }
+    size_t full = len / 16;
+    if (full) {
+        if (!enc) {
+            ccr_ghash(Xi, H, in, full * 16);
+        }
+        if (ctr32(key, keybits, Yi, in, out, full)) {
+            return -1;
+        }
+        if (enc) {
+            ccr_ghash(Xi, H, out, full * 16);
+        }
+        st32be(Yi + 12, ld32be(Yi + 12) + (uint32_t)full);
+        in += full * 16;
+        out += full * 16;
+        len -= full * 16;
+    }
+    if (len) { /* the start of a new partial block */
+        if (ccr_aes_block(key, keybits, Yi, EKi)) {
+            return -1;
+        }
+        st32be(Yi + 12, ld32be(Yi + 12) + 1);
+        for (size_t i = 0; i < len; i++) {
+            uint8_t c = enc ? (out[i] = in[i] ^ EKi[i]) : in[i];
+            if (!enc) {
+                out[i] = in[i] ^ EKi[i];
+            }
+            Xn[mres++] = c;
+        }
+    }
+    st32be(ctx + G_MRES, mres);
+    return 0;
+}
 #else
 int ccr_available(void)
 {
@@ -267,6 +382,17 @@ int ccr_aes_ctr32(const uint8_t *key, int keybits, const uint8_t ivec[16], const
 
 int ccr_aes_gcm(int enc, const uint8_t *key, int keybits, uint8_t Yi[16], uint8_t Xi[16], const uint8_t *in,
                 uint8_t *out, size_t len)
+{
+    return -1;
+}
+
+int ccr_aes_block(const uint8_t *key, int keybits, const uint8_t in[16], uint8_t out[16])
+{
+    return -1;
+}
+
+int ccr_gcm128_crypt(int enc, uint8_t *ctx, const uint8_t *key, int keybits, const uint8_t *in, uint8_t *out,
+                     size_t len)
 {
     return -1;
 }

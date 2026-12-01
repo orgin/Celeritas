@@ -1,5 +1,10 @@
 # AmiSSL with Celeritas host crypto
 
+Not needed any more for speed: Celeritas recognises OpenSSL's AES and GCM
+routines in the official AmiSSL 5 and 6 libraries and does them on the host
+(`target/ppc/celeritas_funcs.c`, same results). This patch stays as the
+way for a library to ask the device directly.
+
 `0001-celeritas-host-crypto.patch` adds a Celeritas path to AmiSSL's OpenSSL
 (AmiSSL 5.27, `amissl_v362.library`). With QEMU's `celeritas-accel` device
 (version 3, built with the host's libcrypto) AES-GCM and AES-CTR run on the
