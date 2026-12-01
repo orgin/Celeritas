@@ -60,6 +60,16 @@
  *   CA_XOP_AES_GCM_DEC  counter block at CA_X_IV and the GHASH accumulator at
  *                       CA_X_XI (16 bytes each, both updated).
  * At most CA_X_MAXLEN bytes per request.
+ *
+ * Version 4 adds memory fills (CA_CAP_FILL):
+ *
+ *   CA_REG_FILL     W   guest virtual address of a struct CAFill {dest, value,
+ *                       len, status}: len bytes from dest set to the low byte
+ *                       of value, like memset, done or refused (nothing
+ *                       written) before the write returns.
+ *
+ * A guest checks CA_REG_VERSION >= the version it needs (newer devices keep
+ * every older register).
  */
 #ifndef CELERITAS_ACCEL_H
 #define CELERITAS_ACCEL_H
@@ -68,7 +78,7 @@
 #define CA_DEVICE_ID     0x00cf
 
 #define CA_MAGIC         0x43454c41 /* "CELA" */
-#define CA_VERSION       3
+#define CA_VERSION       4
 
 #define CA_REG_MAGIC     0x00
 #define CA_REG_VERSION   0x04
@@ -77,10 +87,12 @@
 #define CA_REG_REGION    0x10
 #define CA_REG_BLIT      0x14
 #define CA_REG_CRYPTO    0x18
+#define CA_REG_FILL      0x1c
 
 #define CA_CAP_COPY      (1u << 0)
 #define CA_CAP_2D        (1u << 1)
 #define CA_CAP_CRYPTO    (1u << 2)
+#define CA_CAP_FILL      (1u << 3)
 
 /* struct CARegion */
 #define CA_RG_BASE       0
@@ -155,6 +167,13 @@
 #define CA_XOP_AES_GCM_DEC 3
 
 #define CA_X_MAXLEN      (1u << 20)
+
+/* struct CAFill */
+#define CA_FL_DEST       0
+#define CA_FL_VALUE      1
+#define CA_FL_LEN        2
+#define CA_FL_STATUS     3
+#define CA_FL_WORDS      4
 
 #define CA_CP_DEST       0
 #define CA_CP_SRC        1

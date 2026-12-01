@@ -4,6 +4,9 @@
  * both ways: for CopyMem only from 320 bytes (celaccel's threshold), exec's own routine leaves
  * overlaps undefined), then times CopyMem. Built for newlib (memtest) and
  * clib4 (memtest4): the C functions are the library's, not gcc builtins.
+ * Also checks memset, bzero and the exec allocations that clear (MEMF_CLEAR,
+ * AVT_ClearWithValue) against byte loops, and times fills and clearing
+ * allocations (celaccel 1.2 hands large ones to the host).
  * Prints "MEMTEST ..." lines to the console and the debug output.
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
@@ -113,6 +116,84 @@ int main(void)
         }
     }
     out("MEMTEST check: %d copies, %d wrong\n", tests, bad);
+    /* fills: memset and bzero against a byte loop */
+    int fbad = 0, ftests = 0;
+    for (int f = 0; f < 2; f++) {
+        for (unsigned si = 0; si < sizeof sizes / sizeof sizes[0]; si++) {
+            unsigned long n = sizes[si], d = rnd() % 64;
+            int v = f ? 0 : (int)(rnd() & 0xff) | 0x100; /* memset takes an int: only its low byte counts */
+            for (unsigned long i = 0; i < d + n + 64 && i < N; i++) {
+                a[i] = ref[i] = rnd();
+            }
+            for (unsigned long i = 0; i < n; i++) {
+                ref[d + i] = (unsigned char)v;
+            }
+            void *r = a + d;
+            if (f) {
+                bzero(a + d, n);
+            } else {
+                r = memset(a + d, v, n);
+            }
+            ftests++;
+            if (r != a + d || memcmp(a, ref, d + n + 64 < N ? d + n + 64 : N) != 0) {
+                fbad++;
+                out("MEMTEST WRONG: %s size %lu dest+%lu\n", f ? "bzero" : "memset", n, d);
+            }
+        }
+    }
+    /* allocations that clear: the memory is dirtied first, freed and asked for again */
+    static const unsigned long asz[] = { 1, 100, 511, 512, 513, 4096, 65536 + 3, 1048576 + 7 };
+    for (int k = 0; k < 3; k++) {
+        for (unsigned si = 0; si < sizeof asz / sizeof asz[0]; si++) {
+            unsigned long n = asz[si];
+            unsigned char *p = IExec->AllocVecTags(n, AVT_Type, MEMF_SHARED, TAG_DONE), want = k == 2 ? 0x5a : 0;
+            if (p) {
+                memset(p, 0xa5, n);
+                IExec->FreeVec(p);
+            }
+            p = k == 0 ? IExec->AllocVec(n, MEMF_SHARED | MEMF_CLEAR)
+              : k == 1 ? IExec->AllocMem(n, MEMF_SHARED | MEMF_CLEAR)
+                       : IExec->AllocVecTags(n, AVT_Type, MEMF_SHARED, AVT_ClearWithValue, 0x5a, TAG_DONE);
+            ftests++;
+            unsigned long i = 0;
+            while (p && i < n && p[i] == want) {
+                i++;
+            }
+            if (!p || i < n) {
+                fbad++;
+                out("MEMTEST WRONG: %s size %lu (byte %lu)\n", k == 0 ? "AllocVec MEMF_CLEAR" : k == 1 ? "AllocMem MEMF_CLEAR" : "AllocVecTags AVT_ClearWithValue", n, i);
+            }
+            if (p) {
+                if (k == 1) {
+                    IExec->FreeMem(p, n);
+                } else {
+                    IExec->FreeVec(p);
+                }
+            }
+        }
+    }
+    out("MEMTEST fills: %d checks, %d wrong\n", ftests, fbad);
+    bad += fbad;
+    unsigned long fblocks[] = { 512, 4096, 65536, 1048576 };
+    for (int b = 0; b < 4; b++) {
+        unsigned long bs = fblocks[b], total = 64UL * 1024 * 1024;
+        double t0 = now();
+        for (unsigned long done = 0; done < total; done += bs) {
+            memset(a, (int)done, bs);
+        }
+        double t = now() - t0;
+        out("MEMTEST speed: memset %lu-byte blocks, 64 MB in %.3f s = %.0f MB/s\n", bs, t, total / t / 1e6);
+    }
+    for (int b = 1; b < 4; b++) {
+        unsigned long bs = fblocks[b], total = 64UL * 1024 * 1024, cnt = 0;
+        double t0 = now();
+        for (unsigned long done = 0; done < total; done += bs, cnt++) {
+            void *p = IExec->AllocVecTags(bs, AVT_Type, MEMF_SHARED, AVT_ClearWithValue, 0, TAG_DONE);
+            IExec->FreeVec(p);
+        }
+        double t = now() - t0;
+        out("MEMTEST speed: AllocVecTags+clear %lu bytes: %.1f us each\n", bs, t * 1e6 / cnt);
+    }
     unsigned long blocks[] = { 4096, 65536, 1048576 };
     for (int b = 0; b < 3; b++) {
         unsigned long bs = blocks[b], total = 64UL * 1024 * 1024;

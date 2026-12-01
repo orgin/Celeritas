@@ -48,7 +48,7 @@ The Celeritas devices:
 - `celeritas-net[,host-loopback=on|off]`: the guest's sockets are host
   sockets (IPv4 TCP, UDP and ICMP echo only). `host-loopback=off` keeps
   guest programs away from services on the host's 127.0.0.0/8.
-- `celeritas-accel`: memory copies and 2D drawing done by the host. A
+- `celeritas-accel`: memory copies and fills and 2D drawing done by the host. A
   display driver registers its board memory once; fills, copies with
   minterms, 1-bit templates, patterns, lines and alpha composites are then
   one register write each, drawn by the host CPU exactly as the guest's own

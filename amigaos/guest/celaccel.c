@@ -7,6 +7,12 @@
  * smaller ones, and any the device refuses, go to the original functions.
  * Without the device the library does not start and nothing changes.
  *
+ * 1.2: memory fills (device version 4): memset and bzero of both C libraries,
+ * and exec allocations that clear (AllocMem/AllocVec with MEMF_CLEAR,
+ * AllocVecTagList with AVT_ClearWithValue): large ones are made without the
+ * clearing and then cleared by the host. Copies work with any device version
+ * from 1 (1.1 refused devices newer than its own header).
+ *
  * Copyright (c) 2026 Celeritas contributors
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
@@ -22,8 +28,8 @@
 
 #define LIBNAME "celaccel.library"
 #define VERSION 1
-#define REVISION 1
-#define VSTRING "celaccel.library 1.1 (29.11.2026) Celeritas"
+#define REVISION 2
+#define VSTRING "celaccel.library 1.2 (1.12.2026) Celeritas"
 
 /*
  * Smaller copies cost less on the guest CPU than the trip to the device.
@@ -33,9 +39,17 @@
  * ~500). The thresholds sit a little above the break-even sizes.
  */
 #define CA_MIN_EXEC 320
+/*
+ * Fills: the guest's own memset clears whole cache lines (dcbz) and does
+ * ~2.3 GB/s; a host fill costs ~0.4 us + very little per byte (memtest,
+ * 1.12.2026: 4 KB blocks 2.3 -> 6.4-7.1 GB/s, 64 KB+ 29-33 GB/s, but 512-byte
+ * blocks 1.6-1.8 -> 0.9 GB/s). Break-even ~1 KB.
+ */
+#define CA_MIN_FILL 2048
 
 struct ExecIFace *IExec;
 static volatile uint32 *regs;
+static int canFill;
 typedef void APICALL (*CopyFn)(struct ExecIFace *, CONST_APTR, APTR, uint32);
 static CopyFn oldCopyMem, oldCopyMemQuick;
 
@@ -43,18 +57,23 @@ static CopyFn oldCopyMem, oldCopyMemQuick;
    C arguments (no interface pointer) */
 typedef void *(*MemFn)(void *, const void *, size_t);
 typedef void (*BcopyFn)(const void *, void *, size_t);
+typedef void *(*MemsetFn)(void *, int, size_t);
+typedef void (*BzeroFn)(void *, size_t);
 struct LibcPatch {
     const char *name;
     uint32 version;
     int32 off_memcpy, off_memmove, off_bcopy; /* interface offsets, from the SDK's libc stubs */
     uint32 min_memcpy, min_memmove;           /* thresholds; bcopy uses min_memmove */
+    int32 off_memset, off_bzero;
     MemFn memcpy, memmove;
     BcopyFn bcopy;
+    MemsetFn memset;
+    BzeroFn bzero;
     BOOL patched;
 };
 static struct LibcPatch libcs[2] = {
-    { "newlib.library", 53, 1940, 1944, 2028, 320, 512 },
-    { "clib4.library", 2, 2676, 2664, 2696, 320, 320 },
+    { "newlib.library", 53, 1940, 1944, 2028, 320, 512, 1948, 2032 },
+    { "clib4.library", 2, 2676, 2664, 2696, 320, 320, 2680, 2700 },
 };
 
 static inline int hostcopy(CONST_APTR src, APTR dest, uint32 size)
@@ -68,6 +87,31 @@ static inline int hostcopy(CONST_APTR src, APTR dest, uint32 size)
     regs[CA_REG_COPY / 4] = (uint32)cp;
     __asm__ volatile("sync" ::: "memory");
     return cp[CA_CP_STATUS] == CA_DONE;
+}
+
+/* len bytes at dest set to value by the host; 0 when refused (nothing written) */
+static inline int hostfill(APTR dest, uint8 value, uint32 len)
+{
+    volatile uint32 f[CA_FL_WORDS];
+    if (!canFill) {
+        return 0;
+    }
+    f[CA_FL_DEST] = (uint32)dest;
+    f[CA_FL_VALUE] = value;
+    f[CA_FL_LEN] = len;
+    f[CA_FL_STATUS] = CA_REFUSED;
+    __asm__ volatile("sync" ::: "memory");
+    regs[CA_REG_FILL / 4] = (uint32)f;
+    __asm__ volatile("sync" ::: "memory");
+    return f[CA_FL_STATUS] == CA_DONE;
+}
+
+/* the guest's own fill, when the device refuses (exec has no memset) */
+static void slowfill(uint8 *p, uint8 value, uint32 len)
+{
+    while (len--) {
+        *p++ = value;
+    }
 }
 
 static void APICALL newCopyMem(struct ExecIFace *Self, CONST_APTR src, APTR dest, uint32 size)
@@ -104,11 +148,85 @@ static void APICALL newCopyMemQuick(struct ExecIFace *Self, CONST_APTR src, APTR
         if (len < libcs[n].min_memmove || !hostcopy(s, d, len)) {               \
             libcs[n].bcopy(s, d, len);                                          \
         }                                                                       \
+    }                                                                           \
+    static void *memset##n(void *d, int c, size_t len)                          \
+    {                                                                           \
+        if (len >= CA_MIN_FILL && hostfill(d, (uint8)c, len)) {                 \
+            return d;                                                           \
+        }                                                                       \
+        return libcs[n].memset(d, c, len);                                      \
+    }                                                                           \
+    static void bzero##n(void *d, size_t len)                                   \
+    {                                                                           \
+        if (len < CA_MIN_FILL || !hostfill(d, 0, len)) {                        \
+            libcs[n].bzero(d, len);                                             \
+        }                                                                       \
     }
 LIBC_WRAPPERS(0)
 LIBC_WRAPPERS(1)
-static const APTR libcNew[2][3] = { { (APTR)memcpy0, (APTR)memmove0, (APTR)bcopy0 },
-                                    { (APTR)memcpy1, (APTR)memmove1, (APTR)bcopy1 } };
+static const APTR libcNew[2][5] = { { (APTR)memcpy0, (APTR)memmove0, (APTR)bcopy0, (APTR)memset0, (APTR)bzero0 },
+                                    { (APTR)memcpy1, (APTR)memmove1, (APTR)bcopy1, (APTR)memset1, (APTR)bzero1 } };
+
+/* exec allocations that clear: made without clearing, then cleared by the host */
+typedef APTR APICALL (*AllocFn)(struct ExecIFace *, ULONG, ULONG);
+typedef APTR APICALL (*AllocTagsFn)(struct ExecIFace *, uint32, const struct TagItem *);
+static AllocFn oldAllocMem, oldAllocVec;
+static AllocTagsFn oldAllocVecTagList;
+
+static APTR APICALL newAllocMem(struct ExecIFace *Self, ULONG size, ULONG attr)
+{
+    if (!(attr & MEMF_CLEAR) || size < CA_MIN_FILL) {
+        return oldAllocMem(Self, size, attr);
+    }
+    APTR p = oldAllocMem(Self, size, attr & ~MEMF_CLEAR);
+    if (p && !hostfill(p, 0, size)) {
+        slowfill(p, 0, size);
+    }
+    return p;
+}
+
+static APTR APICALL newAllocVec(struct ExecIFace *Self, ULONG size, ULONG attr)
+{
+    if (!(attr & MEMF_CLEAR) || size < CA_MIN_FILL) {
+        return oldAllocVec(Self, size, attr);
+    }
+    APTR p = oldAllocVec(Self, size, attr & ~MEMF_CLEAR);
+    if (p && !hostfill(p, 0, size)) {
+        slowfill(p, 0, size);
+    }
+    return p;
+}
+
+/* a plain tag list (no TAG_MORE, TAG_SKIP or TAG_IGNORE, at most 15 tags)
+   with AVT_ClearWithValue: copied without it */
+static APTR APICALL newAllocVecTagList(struct ExecIFace *Self, uint32 size, const struct TagItem *tags)
+{
+    struct TagItem copy[16];
+    int n = 0, clear = -1;
+    if (size >= CA_MIN_FILL && tags) {
+        for (const struct TagItem *t = tags; t->ti_Tag != TAG_DONE; t++) {
+            if (t->ti_Tag == TAG_MORE || t->ti_Tag == TAG_SKIP || t->ti_Tag == TAG_IGNORE || n >= 15) {
+                clear = -1;
+                break;
+            }
+            if (t->ti_Tag == AVT_ClearWithValue) {
+                clear = (uint8)t->ti_Data;
+            } else {
+                copy[n++] = *t;
+            }
+        }
+    }
+    if (clear < 0) {
+        return oldAllocVecTagList(Self, size, tags);
+    }
+    copy[n].ti_Tag = TAG_DONE;
+    copy[n].ti_Data = 0;
+    APTR p = oldAllocVecTagList(Self, size, copy);
+    if (p && !hostfill(p, (uint8)clear, size)) {
+        slowfill(p, (uint8)clear, size);
+    }
+    return p;
+}
 
 static int bytesAre(const uint8 *p, const char *want, int n)
 {
@@ -136,7 +254,14 @@ static int libcBehaves(struct LibcPatch *lp)
         return 0;
     }
     lp->bcopy(a, b, 3); /* bcopy(src, dest) */
-    return bytesAre(b, "abade......", 11);
+    if (!bytesAre(b, "abade......", 11)) {
+        return 0;
+    }
+    if (lp->memset(b, 'x', 4) != b || !bytesAre(b, "xxxxe......", 11)) {
+        return 0;
+    }
+    lp->bzero(b + 1, 2);
+    return b[0] == 'x' && b[1] == 0 && b[2] == 0 && b[3] == 'x';
 }
 
 /* Patches a C library that is in memory. Called from libInit, so it does
@@ -159,6 +284,8 @@ static void patchLibc(int n)
     lp->memcpy = *(MemFn *)((uint8 *)I + lp->off_memcpy);
     lp->memmove = *(MemFn *)((uint8 *)I + lp->off_memmove);
     lp->bcopy = *(BcopyFn *)((uint8 *)I + lp->off_bcopy);
+    lp->memset = *(MemsetFn *)((uint8 *)I + lp->off_memset);
+    lp->bzero = *(BzeroFn *)((uint8 *)I + lp->off_bzero);
     if (!libcBehaves(lp)) {
         IExec->DebugPrintF("[celaccel] %s %lu.%lu: copy functions not where expected, left alone\n", lp->name,
                            (uint32)lib->lib_Version, (uint32)lib->lib_Revision);
@@ -167,11 +294,15 @@ static void patchLibc(int n)
         IExec->SetMethod(I, lp->off_memcpy, libcNew[n][0]);
         IExec->SetMethod(I, lp->off_memmove, libcNew[n][1]);
         IExec->SetMethod(I, lp->off_bcopy, libcNew[n][2]);
+        if (canFill) {
+            IExec->SetMethod(I, lp->off_memset, libcNew[n][3]);
+            IExec->SetMethod(I, lp->off_bzero, libcNew[n][4]);
+        }
         IExec->Permit();
         lp->patched = TRUE;
-        IExec->DebugPrintF("[celaccel] %s %lu.%lu: memcpy from %lu bytes, memmove and bcopy from %lu go to the host\n",
+        IExec->DebugPrintF("[celaccel] %s %lu.%lu: memcpy from %lu bytes, memmove and bcopy from %lu%s go to the host\n",
                            lp->name, (uint32)lib->lib_Version, (uint32)lib->lib_Revision, lp->min_memcpy,
-                           lp->min_memmove);
+                           lp->min_memmove, canFill ? ", memset and bzero from 2048" : "");
     }
     /* the interface is shared by all openers and stays with the library */
     IExec->DropInterface(I);
@@ -196,7 +327,8 @@ static int startDevice(void)
                 }
                 dev->FreeResourceRange(rr);
             }
-            ok = regs && regs[CA_REG_MAGIC / 4] == CA_MAGIC && regs[CA_REG_VERSION / 4] == CA_VERSION;
+            ok = regs && regs[CA_REG_MAGIC / 4] == CA_MAGIC && regs[CA_REG_VERSION / 4] >= 1;
+            canFill = ok && regs[CA_REG_VERSION / 4] >= 4 && (regs[CA_REG_CAPS / 4] & CA_CAP_FILL);
             /* the device stays locked and in use for as long as the system runs */
         } else if (dev) {
             IPCI->FreeDevice(dev);
@@ -256,9 +388,17 @@ static struct Library *libInit(struct Library *lib, BPTR seglist, struct ExecIFa
                                           (APTR)newCopyMem);
     oldCopyMemQuick = (CopyFn)IExec->SetMethod((struct Interface *)IExec,
                                                offsetof(struct ExecIFace, CopyMemQuick), (APTR)newCopyMemQuick);
+    if (canFill) {
+        oldAllocMem = (AllocFn)IExec->SetMethod((struct Interface *)IExec, offsetof(struct ExecIFace, AllocMem),
+                                                (APTR)newAllocMem);
+        oldAllocVec = (AllocFn)IExec->SetMethod((struct Interface *)IExec, offsetof(struct ExecIFace, AllocVec),
+                                                (APTR)newAllocVec);
+        oldAllocVecTagList = (AllocTagsFn)IExec->SetMethod(
+            (struct Interface *)IExec, offsetof(struct ExecIFace, AllocVecTagList), (APTR)newAllocVecTagList);
+    }
     IExec->Permit();
-    IExec->DebugPrintF("[celaccel] %s: CopyMem and CopyMemQuick from %lu bytes go to the host\n", VSTRING,
-                       (uint32)CA_MIN_EXEC);
+    IExec->DebugPrintF("[celaccel] %s: CopyMem and CopyMemQuick from %lu bytes go to the host%s\n", VSTRING,
+                       (uint32)CA_MIN_EXEC, canFill ? "; clearing allocations from 2048 bytes too" : "");
     patchLibc(0);
     patchLibc(1);
     return lib;

@@ -39,7 +39,7 @@ struct CAState {
     PCIDevice parent_obj;
     MemoryRegion mmio;      /* BAR0: COPY, BLIT and the read-only registers, without the BQL */
     MemoryRegion mmio_reg;  /* REGION, under the BQL (over mmio) */
-    uint64_t copies, refused, bytes, slow;
+    uint64_t copies, refused, bytes, slow, fills;
     /* host 2D: board memories (regions), see celeritas_accel.h */
     struct CARegion2D {
         C2DRegion r;
@@ -227,6 +227,47 @@ static bool use_tlb(void)
         on = tcg_enabled() && !(e && *e == '0');
     }
     return on;
+}
+
+/* memset of guest virtual memory: all or nothing (every page checked first) */
+static bool ca_fill(CPUState *cpu, uint32_t dest, uint8_t value, uint32_t len)
+{
+    size_t page = qemu_target_page_size();
+    if (len == 0) {
+        return true;
+    }
+    if ((uint64_t)dest + len > 0x100000000ull) {
+        return false;
+    }
+    int mmu_idx = cpu_mmu_index(cpu, false);
+    if (use_tlb() && tlb_all_ram(cpu, mmu_idx, dest, len, true)) {
+        while (len > 0) {
+            uint32_t l = MIN(len, page - (dest & (page - 1)));
+            void *p = tlb_host(cpu, mmu_idx, dest, l, true);
+            if (!p) {
+                return false; /* cannot happen after tlb_all_ram() */
+            }
+            memset(p, value, l);
+            dest += l;
+            len -= l;
+        }
+        return true;
+    }
+    if (!celeritas_guest_can_access(cpu, dest, len, true) || !all_ram(cpu, dest, len, true)) {
+        return false;
+    }
+    while (len > 0) {
+        uint32_t l = MIN(len, page - (dest & (page - 1)));
+        void *p = map_piece(cpu, dest, l, true);
+        if (!p) {
+            return false; /* cannot happen after all_ram() */
+        }
+        memset(p, value, l);
+        address_space_unmap(cpu->as, p, l, true, l);
+        dest += l;
+        len -= l;
+    }
+    return true;
 }
 
 static bool ca_copy(CAState *s, CPUState *cpu, uint32_t dest, uint32_t src, uint32_t len)
@@ -631,7 +672,7 @@ static uint64_t ca_read(void *opaque, hwaddr addr, unsigned size)
     case CA_REG_VERSION:
         return CA_VERSION;
     case CA_REG_CAPS:
-        return CA_CAP_COPY | (tcg_enabled() ? CA_CAP_2D : 0) | (tcg_enabled() && ccr_available() ? CA_CAP_CRYPTO : 0);
+        return CA_CAP_COPY | CA_CAP_FILL | (tcg_enabled() ? CA_CAP_2D : 0) | (tcg_enabled() && ccr_available() ? CA_CAP_CRYPTO : 0);
     }
     return 0;
 }
@@ -649,6 +690,22 @@ static void ca_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
     }
     if (addr == CA_REG_CRYPTO) {
         ca_crypto(s, cpu, val);
+        return;
+    }
+    if (addr == CA_REG_FILL) {
+        uint32_t f[CA_FL_WORDS];
+        if (!req_io(cpu, val, f, CA_FL_WORDS, false)) {
+            return;
+        }
+        bool ok = ca_fill(cpu, f[CA_FL_DEST], f[CA_FL_VALUE], f[CA_FL_LEN]);
+        if (ok) {
+            s->fills++;
+            s->bytes += f[CA_FL_LEN];
+        } else {
+            s->refused++;
+        }
+        f[CA_FL_STATUS] = ok ? CA_DONE : CA_REFUSED;
+        req_io(cpu, val + 4 * CA_FL_STATUS, f + CA_FL_STATUS, 1, true);
         return;
     }
     if (addr != CA_REG_COPY) {
