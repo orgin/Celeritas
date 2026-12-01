@@ -21,8 +21,14 @@
 #include <openssl/evp.h>
 #include <libraries/amisslmaster.h>
 
-/* the 5.1 API: any AmiSSL 5.1 or newer (the SDK default asks for its own version) */
+/* the 5.1 API (amissl_v3xx: any AmiSSL 5.1 or newer), or with -DAMISSL6 and
+   the AmiSSL 6 SDK the 6.1 API (amissl_v41x); the SDK default would ask for
+   its own exact version */
+#ifdef AMISSL6
+LONG AmiSSLAPIVersion = AMISSL_V4xx;
+#else
 LONG AmiSSLAPIVersion = AMISSL_V3xx;
+#endif
 
 static unsigned int seed = 12345;
 static unsigned int rnd(void)

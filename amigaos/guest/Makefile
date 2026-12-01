@@ -125,6 +125,14 @@ build/h2dbench: h2dbench.c eclock.h ../../include/hw/misc/celeritas_accel.h
 	$(CC) -mcrt=newlib -O2 -Wall -I../../include/hw/misc -o $@ h2dbench.c
 	ppc-amigaos-strip $@
 
+# the same against the AmiSSL 6 SDK (AMISSL6_SDK=...): uses amissl_v41x
+AMISSL6_SDK ?= /amissl6-sdk/AmiSSL/Developer
+build/cryptotest6: cryptotest.c
+	@mkdir -p build
+	$(CC) -mcrt=newlib -O2 -Wall -DAMISSL6 -I$(AMISSL6_SDK)/include -o $@ cryptotest.c \
+		-L$(AMISSL6_SDK)/lib/AmigaOS4/newlib -L$(AMISSL6_SDK)/lib/AmigaOS4 -lamisslstubs -lamisslauto
+	ppc-amigaos-strip $@
+
 build/cryptotest: cryptotest.c
 	@mkdir -p build
 	$(CC) -mcrt=newlib -O2 -Wall -I$(AMISSL_SDK)/include -o $@ cryptotest.c \
