@@ -17,12 +17,106 @@ typedef struct egl_dpy {
     bool y_0_top;
     uint32_t pos_x;
     uint32_t pos_y;
+    bool stale; /* Celeritas: flushes not read back (no VNC client) */
 } egl_dpy;
 
-/* ------------------------------------------------------------------ */
+/*
+ * Celeritas: reading the whole screen back after every flush (glReadPixels
+ * of 1920x1080x4, a GPU stall on the main thread, which also runs virgl)
+ * cost ~3 ms per flush. Only the flushed rectangle is read back, and nothing
+ * while no VNC client is connected; the surface is brought up to date when a
+ * client connects (next refresh). (A screendump cannot read a GL scanout.)
+ * CELERITAS_EGL_FULL_READBACK=1: upstream's full readback after every flush.
+ */
+static bool full_readback(void)
+{
+    static int full = -1;
+    if (full < 0) {
+        const char *e = getenv("CELERITAS_EGL_FULL_READBACK");
+        full = e && *e == '1';
+    }
+    return full;
+}
+
+static bool have_readers(void)
+{
+#ifdef CONFIG_VNC
+    return vnc_has_clients();
+#else
+    return true;
+#endif
+}
+
+/* rows y..y+h-1 of the blit framebuffer into the same rows of the surface
+   (its row r is the surface's row r, as for egl_fb_read) */
+static void read_rect(DisplaySurface *dst, egl_fb *src, int x, int y, int w, int h)
+{
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, src->framebuffer);
+    glReadBuffer(GL_COLOR_ATTACHMENT0_EXT);
+    glPixelStorei(GL_PACK_ROW_LENGTH, surface_stride(dst) / 4);
+    glReadPixels(x, y, w, h, GL_BGRA, GL_UNSIGNED_BYTE,
+                 surface_data(dst) + (size_t)y * surface_stride(dst) + (size_t)x * 4);
+    glPixelStorei(GL_PACK_ROW_LENGTH, 0);
+}
+
+/*
+ * CELERITAS_EGL_VERIFY=1: every 64th flush also reads the whole screen into a
+ * buffer of its own and compares it with the surface kept by the rectangle
+ * readbacks; the counts go to stdout (a check of this code, slow).
+ */
+static void egl_verify(egl_dpy *edpy)
+{
+    static int on = -1;
+    static uint64_t flushes, checks, bad;
+    if (on < 0) {
+        const char *e = getenv("CELERITAS_EGL_VERIFY");
+        on = e && *e == '1';
+    }
+    if (!on || ++flushes % 64) {
+        return;
+    }
+    int w = surface_width(edpy->ds), h = surface_height(edpy->ds), stride = surface_stride(edpy->ds);
+    g_autofree uint8_t *ref = g_malloc((size_t)stride * h);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, edpy->blit_fb.framebuffer);
+    glReadBuffer(GL_COLOR_ATTACHMENT0_EXT);
+    glPixelStorei(GL_PACK_ROW_LENGTH, stride / 4);
+    glReadPixels(0, 0, w, h, GL_BGRA, GL_UNSIGNED_BYTE, ref);
+    glPixelStorei(GL_PACK_ROW_LENGTH, 0);
+    int rows = 0, first = -1;
+    for (int r = 0; r < h; r++) {
+        if (memcmp(ref + (size_t)r * stride, surface_data(edpy->ds) + (size_t)r * stride, (size_t)w * 4)) {
+            rows++;
+            first = first < 0 ? r : first;
+        }
+    }
+    checks++;
+    bad += rows != 0;
+    if (rows || checks % 20 == 0) {
+        printf("egl-headless verify: %" PRIu64 " checks, %" PRIu64 " differing; this one %d rows (first %d)\n",
+               checks, bad, rows, first);
+        fflush(stdout);
+    }
+}
+
+static void egl_catch_up(egl_dpy *edpy)
+{
+    if (!edpy->stale || !edpy->ds || !edpy->blit_fb.framebuffer ||
+        surface_width(edpy->ds) != edpy->blit_fb.width ||
+        surface_height(edpy->ds) != edpy->blit_fb.height) {
+        return;
+    }
+    egl_fb_read(edpy->ds, &edpy->blit_fb);
+    edpy->stale = false;
+    dpy_gfx_update(edpy->dcl.con, 0, 0, surface_width(edpy->ds), surface_height(edpy->ds));
+}
 
 static void egl_refresh(DisplayChangeListener *dcl)
 {
+    egl_dpy *edpy = container_of(dcl, egl_dpy, dcl);
+
+    if (edpy->stale && have_readers()) {
+        egl_catch_up(edpy); /* a client connected since */
+    }
     graphic_hw_update(dcl->con);
 }
 
@@ -37,6 +131,7 @@ static void egl_gfx_switch(DisplayChangeListener *dcl,
     egl_dpy *edpy = container_of(dcl, egl_dpy, dcl);
 
     edpy->ds = new_surface;
+    edpy->stale = true; /* a new surface: everything to read back */
 }
 
 static QEMUGLContext egl_create_context(DisplayGLCtx *dgc,
@@ -160,8 +255,36 @@ static void egl_scanout_flush(DisplayChangeListener *dcl,
         egl_fb_blit(&edpy->blit_fb, &edpy->guest_fb, edpy->y_0_top);
     }
 
-    egl_fb_read(edpy->ds, &edpy->blit_fb);
-    dpy_gfx_update(edpy->dcl.con, x, y, w, h);
+    if (full_readback() || edpy->cursor_fb.texture ||
+        surface_width(edpy->ds) != edpy->blit_fb.width ||
+        surface_height(edpy->ds) != edpy->blit_fb.height) {
+        egl_fb_read(edpy->ds, &edpy->blit_fb);
+        edpy->stale = false;
+        dpy_gfx_update(edpy->dcl.con, x, y, w, h);
+        return;
+    }
+    if (!have_readers()) {
+        edpy->stale = true; /* read back when someone looks */
+        return;
+    }
+    if (edpy->stale) {
+        egl_catch_up(edpy);
+        return;
+    }
+    /* the flushed rectangle only, clipped to the surface */
+    int sw = surface_width(edpy->ds), sh = surface_height(edpy->ds);
+    int x0 = MIN((int)x, sw), y0 = MIN((int)y, sh);
+    int x1 = MIN((int)(x + w), sw), y1 = MIN((int)(y + h), sh);
+    if (w == 0 || h == 0) { /* no rectangle given: the whole screen */
+        x0 = y0 = 0;
+        x1 = sw;
+        y1 = sh;
+    }
+    if (x1 > x0 && y1 > y0) {
+        read_rect(edpy->ds, &edpy->blit_fb, x0, y0, x1 - x0, y1 - y0);
+        dpy_gfx_update(edpy->dcl.con, x0, y0, x1 - x0, y1 - y0);
+    }
+    egl_verify(edpy);
 }
 
 static const DisplayChangeListenerOps egl_ops = {

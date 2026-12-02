@@ -463,6 +463,8 @@ void vnc_parse(const char *str);
 int vnc_init_func(void *opaque, QemuOpts *opts, Error **errp);
 bool vnc_display_reload_certs(const char *id,  Error **errp);
 bool vnc_display_update(DisplayUpdateOptionsVNC *arg, Error **errp);
+/* Celeritas: true when any VNC display has a client connected */
+bool vnc_has_clients(void);
 
 /* input.c */
 int index_from_key(const char *key, size_t key_length);

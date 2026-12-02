@@ -67,6 +67,14 @@ like the GTK display; virtio-gpu puts it in the EDID's preferred timing.
 `-device virtio-gpu...,refresh_rate=<mHz>` sets the rate when the display
 passes none (egl-headless, VNC; otherwise QEMU's default 75 Hz).
 
+egl-headless (`ui/egl-headless.c`): after a GL flush only the flushed
+rectangle is read back from the GPU, and nothing while no VNC client is
+connected (the screen is read back in full when one connects). Upstream
+read the whole screen after every flush (~3 ms at 1920x1080, on the main
+thread that also runs virgl). `CELERITAS_EGL_FULL_READBACK=1` gives
+upstream's behaviour; `CELERITAS_EGL_VERIFY=1` checks the kept surface
+against full readbacks.
+
 virtio queue notifies under TCG (`hw/virtio/virtio-pci.c`): the notify
 register is served without the BQL; a queue with ioeventfd started is
 notified by setting its event notifier, so the vCPU does not wait while the

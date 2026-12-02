@@ -68,6 +68,19 @@ static const struct timeval VNC_REFRESH_LOSSY = { 2, 0 };
 static QTAILQ_HEAD(, VncDisplay) vnc_displays =
     QTAILQ_HEAD_INITIALIZER(vnc_displays);
 
+/* Celeritas: for egl-headless, which reads the screen back only for clients */
+bool vnc_has_clients(void)
+{
+    VncDisplay *vd;
+
+    QTAILQ_FOREACH(vd, &vnc_displays, next) {
+        if (!QTAILQ_EMPTY(&vd->clients)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static int vnc_cursor_define(VncState *vs);
 static void vnc_update_throttle_offset(VncState *vs);
 
