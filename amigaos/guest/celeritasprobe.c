@@ -29,6 +29,8 @@
 #include <exec/execbase.h>
 #include <dos/filehandler.h>
 #include <graphics/gfxbase.h>
+#include <graphics/displayinfo.h>
+#include <stddef.h>
 #include <intuition/intuition.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -300,6 +302,26 @@ static void status_guest(void)
     }
 }
 
+/* how often WaitTOF() returns, over half a second: a text for the report */
+static const char *vsync_rate(void)
+{
+    static char text[80];
+    double t0, t;
+    uint32 n = 0;
+    IGraphics->WaitTOF();
+    t0 = eclock_now();
+    do {
+        IGraphics->WaitTOF();
+        n++;
+    } while ((t = eclock_now() - t0) < 0.5 && n < 2000);
+    if (n / t > 1000) {
+        snprintf(text, sizeof text, "returns at once (no vertical blank from the driver)");
+    } else {
+        snprintf(text, sizeof text, "%.1f per second (measured)", n / t);
+    }
+    return text;
+}
+
 static void status_gfx(void)
 {
     uint16 v, r;
@@ -315,8 +337,26 @@ static void status_gfx(void)
             depth = IGraphics->GetBitMapAttr(s->RastPort.BitMap, BMA_DEPTH);
         }
         row("Default public screen", "%ldx%ld, %lu-bit", (long)s->Width, (long)s->Height, depth);
+        /* the screen mode's own refresh, when the mode gives its timing */
+        struct MonitorInfo mi;
+        uint32 mode = IGraphics->GetVPModeID(&s->ViewPort);
+        double nominal = 0;
+        if (mode != INVALID_ID &&
+            IGraphics->GetDisplayInfoData(NULL, &mi, sizeof mi, DTAG_MNTR, mode) >= offsetof(struct MonitorInfo, MinRow) &&
+            mi.TotalRows && mi.TotalColorClocks) {
+            nominal = 1e9 / (mi.TotalColorClocks * 280.0 * mi.TotalRows);
+        }
         IIntuition->UnlockPubScreen(NULL, s);
+        if (nominal >= 20 && nominal <= 1000) {
+            row("Screen mode refresh", "%.1f Hz", nominal);
+        } else {
+            row("Screen mode refresh", "not given by the mode");
+        }
     }
+    /* what programs get: how often WaitTOF() returns (the display's
+       vertical blank as the graphics driver delivers it; WaitBOVP()
+       returns at once on RTG screens, so it tells nothing) */
+    row("Screen updates (WaitTOF)", "%s", vsync_rate());
 }
 
 /* ---- benchmarks ---- */
