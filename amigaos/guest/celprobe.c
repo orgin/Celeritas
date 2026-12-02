@@ -10,9 +10,10 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include <stdio.h>
+#include <string.h>
 #include <proto/exec.h>
 
-#define VSTRING "CelProbe 1.2 (2.12.2026)"
+#define VSTRING "CelProbe 1.3 (2.12.2026)"
 static const char __attribute__((used)) verstag[] = "$VER: " VSTRING;
 
 /* celdt.library's "main" interface */
@@ -31,6 +32,14 @@ int main(void)
     struct Library *lib = IExec->OpenLibrary("SYS:Celeritas/bsdsocket.library", 4);
     if (lib == NULL) {
         printf("CelProbe: no Celeritas socket device\n");
+        rc = 5;
+    } else if (!lib->lib_IdString || !strstr((const char *)lib->lib_IdString, "Celeritas")) {
+        /* a bsdsocket.library was already in memory (Roadshow's, opened by
+           something that ran earlier): exec gives that one back */
+        printf("CelProbe: %s was loaded before CelProbe ran: Roadshow is used.\n"
+               "CelProbe: run C:CelProbe earlier in S:Startup-Sequence (CelInstall does it).\n",
+               lib->lib_IdString ? (char *)lib->lib_IdString : "bsdsocket.library");
+        IExec->CloseLibrary(lib);
         rc = 5;
     } else {
         printf("CelProbe: %s\n", (char *)lib->lib_IdString);

@@ -13,19 +13,29 @@
  * same disk then still boots on QEMU without Celeritas: CelProbe returns 5,
  * Roadshow starts as before, and the Celeritas libraries do not start.
  *
+ * 1.1: also S:Startup-Sequence (original kept as
+ * S:Startup-Sequence.pre-celeritas): C:CelProbe right before the line that
+ * mounts DEVS:DOSDrivers, so the Celeritas bsdsocket.library is in memory
+ * before a handler started at mount (sftp-handler, webdav-handler) or
+ * S:User-Startup opens bsdsocket.library; otherwise Roadshow's is loaded
+ * first and exec hands that one out.
+ *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include <stdio.h>
+#include <ctype.h>
 #include <string.h>
 #include <strings.h>
 #include <proto/exec.h>
 #include <proto/dos.h>
 
-#define VSTRING "CelInstall 1.0 (2.12.2026)"
+#define VSTRING "CelInstall 1.1 (2.12.2026)"
 static const char __attribute__((used)) verstag[] = "$VER: " VSTRING;
 
 #define NS "S:Network-Startup"
 #define NS_BACKUP "S:Network-Startup.pre-celeritas"
+#define SS "S:Startup-Sequence"
+#define SS_BACKUP "S:Startup-Sequence.pre-celeritas"
 #define MARK "; Celeritas: CelProbe"
 
 static const char *libs[] = { "bsdsocket.library", "celaccel.library", "celdt.library" };
@@ -166,6 +176,64 @@ static int patch_startup(void)
     return ok;
 }
 
+/* C:CelProbe before the DOSDrivers are mounted */
+static int patch_startup_sequence(void)
+{
+    char *t = read_text(SS);
+    if (!t) {
+        printf("No %s: run C:CelProbe early in your startup yourself.\n", SS);
+        return 0;
+    }
+    if (strstr(t, MARK)) {
+        printf("%s already runs CelProbe.\n", SS);
+        IExec->FreeVec(t);
+        return 1;
+    }
+    size_t len = strlen(t);
+    char *out = IExec->AllocVecTags(len + 1024, AVT_ClearWithValue, 0, TAG_DONE);
+    char *o = out;
+    int found = 0;
+    for (char *line = t; *line;) {
+        char *end = strchr(line, '\n');
+        size_t l = end ? (size_t)(end - line) : strlen(line);
+        const char *p = line;
+        while (p < line + l && (*p == ' ' || *p == '\t')) {
+            p++;
+        }
+        char buf[256];
+        snprintf(buf, sizeof buf, "%.*s", (int)(line + l - p), p);
+        for (char *c = buf; *c; c++) {
+            *c = tolower((unsigned char)*c);
+        }
+        if (!found && !strncmp(buf, "mount", 5) && strstr(buf, "dosdrivers")) {
+            found = 1;
+            o += sprintf(o, "%s loads the Celeritas parts before anything opens\n"
+                            "; bsdsocket.library (handlers mounted below, User-Startup). Undo: CelInstall UNINSTALL\n"
+                            "C:CelProbe >NIL:\n",
+                         MARK);
+        }
+        memcpy(o, line, l);
+        o += l;
+        *o++ = '\n';
+        line = end ? end + 1 : line + l;
+    }
+    *o = 0;
+    int ok = 0;
+    if (!found) {
+        printf("%s has no \"Mount ... DOSDrivers\" line: put C:CelProbe early in it yourself.\n", SS);
+    } else if (!exists(SS_BACKUP) && !copy_file(SS, SS_BACKUP)) {
+        printf("No copy of %s could be made: not changed.\n", SS);
+    } else if (!write_text(SS, out)) {
+        printf("Writing %s failed; the original is %s.\n", SS, SS_BACKUP);
+    } else {
+        printf("%s now runs CelProbe before the DOSDrivers are mounted (the original: %s).\n", SS, SS_BACKUP);
+        ok = 1;
+    }
+    IExec->FreeVec(out);
+    IExec->FreeVec(t);
+    return ok;
+}
+
 static int install(void)
 {
     char from[300], to[300];
@@ -189,7 +257,9 @@ static int install(void)
         printf("Some files were not copied: S:Network-Startup was not changed.\n");
         return 10;
     }
-    if (!patch_startup()) {
+    int ns = patch_startup();
+    int ss = patch_startup_sequence();
+    if (!ns || !ss) {
         return 5;
     }
     printf("Done. After the next boot, celeritasprobe shows what is active.\n");
@@ -208,6 +278,13 @@ static int uninstall(void)
         }
     } else {
         printf("No %s: %s left as it is.\n", NS_BACKUP, NS);
+    }
+    if (exists(SS_BACKUP)) {
+        if (copy_file(SS_BACKUP, SS)) {
+            IDOS->SetProtection(SS, EXDF_SCRIPT);
+            IDOS->Delete(SS_BACKUP);
+            printf("%s restored.\n", SS);
+        }
     }
     for (int i = 0; i < 3; i++) {
         snprintf(path, sizeof path, "SYS:Celeritas/%s", libs[i]);

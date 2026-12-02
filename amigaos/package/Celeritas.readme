@@ -31,9 +31,14 @@ Installing
   In a Shell, in this drawer:   CelInstall
 
 It copies the libraries to SYS:Celeritas/ and the commands to C:, and
-changes S:Network-Startup once (the original is kept as
-S:Network-Startup.pre-celeritas): CelProbe runs first, and Roadshow
-(AddNetInterface) only when CelProbe finds no Celeritas network device.
+changes two startup files once (the originals are kept as
+S:Startup-Sequence.pre-celeritas and S:Network-Startup.pre-celeritas):
+S:Startup-Sequence runs CelProbe before the DOSDrivers are mounted (so
+the Celeritas bsdsocket.library is loaded before a handler such as
+sftp-handler opens one), and in S:Network-Startup Roadshow
+(AddNetInterface) only starts when CelProbe finds no Celeritas network
+device. Running CelInstall again updates the files and adds whatever is
+missing.
 Reboot afterwards; then run celeritasprobe.
 
 Uninstalling
@@ -51,6 +56,9 @@ as before and the other parts still work.
 
 History
 
-  @DATE@  first package: bsdsocket.library @BSD@, celaccel.library @ACC@,
+  @DATE@  CelInstall 1.1: CelProbe also before the DOSDrivers are mounted
+              (a handler opening bsdsocket.library at mount loaded Roadshow's
+              first: no network); CelProbe 1.3 says so and lets Roadshow start.
+              First package: bsdsocket.library @BSD@, celaccel.library @ACC@,
               celdt.library @DT@, CelProbe @PROBE@, celeritasprobe @CP@,
               CelInstall @INST@
