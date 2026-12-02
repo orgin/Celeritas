@@ -9,7 +9,14 @@
  * helper_cel_func, which does the routine's work on the host and returns 1;
  * the block then returns to LR like the routine's blr. On 0 (memory that is
  * not plain RAM, a host error) the guest's own code runs.
- * CELERITAS_FUNCS=0 turns it off.
+ * CELERITAS_FUNCS=0 turns it off; CELERITAS_FUNCS_STATS=1 prints counts
+ * (block starts looked at, candidates, full checks, matches, time) when
+ * QEMU exits.
+ *
+ * Not worth it for short routines: dos.library's FGetC/FPutC fast paths
+ * done here (2.12.2026) made icon loading 50% slower; the helper call and
+ * its memory probes cost more than the ~20 translated instructions, and
+ * the call into the routine and its return stay.
  *
  * Copyright (c) 2026 Celeritas contributors
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -17,6 +24,7 @@
 
 #include "qemu/osdep.h"
 #include "qemu/thread.h"
+#include "qemu/timer.h"
 #include "cpu.h"
 #include "exec/helper-proto.h"
 #include "exec/target_page.h"
@@ -62,16 +70,48 @@ static uint64_t code_hash(const uint8_t *b, uint32_t n)
    CA_REG_INFO reports it */
 uint32_t celeritas_funcs_found;
 
+/* CELERITAS_FUNCS_STATS=1: counts printed when QEMU exits */
+static struct {
+    bool on;
+    uint64_t calls, candidates, cached_no, full, matches, ns;
+} fst;
+
+static void fst_dump(void)
+{
+    fprintf(stderr, "celeritas funcs: %" PRIu64 " block starts, %" PRIu64 " candidates, %" PRIu64
+            " known not, %" PRIu64 " full checks, %" PRIu64 " matches, %.1f ms\n",
+            fst.calls, fst.candidates, fst.cached_no, fst.full, fst.matches, fst.ns / 1e6);
+}
+
+static int func_at(CPUState *cs, target_ulong pc, uint32_t first);
+
 int celeritas_func_at(CPUState *cs, target_ulong pc, uint32_t first)
 {
     static int on = -1;
     if (on < 0) {
         const char *e = getenv("CELERITAS_FUNCS");
         on = !(e && *e == '0');
+        e = getenv("CELERITAS_FUNCS_STATS");
+        if (e && *e == '1') {
+            fst.on = true;
+            atexit(fst_dump);
+        }
     }
     if (!on) {
         return -1;
     }
+    if (!fst.on) {
+        return func_at(cs, pc, first);
+    }
+    int64_t t0 = get_clock();
+    fst.calls++;
+    int r = func_at(cs, pc, first);
+    fst.ns += get_clock() - t0;
+    return r;
+}
+
+static int func_at(CPUState *cs, target_ulong pc, uint32_t first)
+{
     bool candidate = false;
     for (int f = 0; f < CEL_FN_COUNT; f++) {
         candidate |= first == funcs[f].first;
@@ -79,6 +119,7 @@ int celeritas_func_at(CPUState *cs, target_ulong pc, uint32_t first)
     if (!candidate) {
         return -1;
     }
+    fst.candidates++;
     /*
      * Many functions start like these. Addresses already found to be none of
      * them are remembered with a hash of their first 32 bytes: an unchanged
@@ -100,6 +141,7 @@ int celeritas_func_at(CPUState *cs, target_ulong pc, uint32_t first)
     bool known_no = g_hash_table_contains(no, &k);
     qemu_mutex_unlock(&lock);
     if (known_no) {
+        fst.cached_no++;
         return -1;
     }
     for (int f = 0; f < CEL_FN_COUNT; f++) {
@@ -111,7 +153,9 @@ int celeritas_func_at(CPUState *cs, target_ulong pc, uint32_t first)
         if (cpu_memory_rw_debug(cs, pc, b, 4 * n, false)) {
             return -1;
         }
+        fst.full++;
         if (code_hash(b, n) == funcs[f].hash) {
+            fst.matches++;
             qatomic_or(&celeritas_funcs_found, 1u << f);
             return f;
         }

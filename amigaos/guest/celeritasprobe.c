@@ -45,7 +45,7 @@
 #include "celeritas_net.h"
 #include "eclock.h"
 
-#define VSTRING "celeritasprobe 1.2 (2.12.2026)"
+#define VSTRING "celeritasprobe 1.3 (2.12.2026)"
 static const char USED verstag[] = "$VER: " VSTRING;
 
 /* opened only when present (AmiSSL stubs and bsdsocket use these) */
@@ -243,7 +243,7 @@ static void status_host(void)
             }
         }
         row("Routine recognition", "on");
-        row("  Recognised so far", "%s", *list ? list : "none (AmiSSL's AES/GCM is recognised when first used)");
+        row("  Recognised so far", "%s", *list ? list : "none yet (each routine is recognised when it first runs)");
     }
 }
 
