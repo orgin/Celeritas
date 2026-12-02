@@ -50,6 +50,12 @@ struct FFSVol {
     FFSFlush flush;     /* the disk's write cache to stable storage (or NULL) */
     struct BlockList *blc; /* the block list of the file last written (blc_key) */
     uint32_t blc_key;
+    /* directory listing order: the entries of ord_dir sorted by header key
+       (FFS's own order), valid while ord_gen == dir_gen; dir_gen counts
+       every change of a hash chain */
+    uint32_t *ord_keys;
+    uint32_t ord_n, ord_cap, ord_dir, ord_gen, dir_gen;
+    bool ord_valid;
     bool disk_valid;    /* the root on the disk says "bitmap valid" */
     bool marking_clean;
     uint64_t part_offset;
@@ -422,6 +428,7 @@ void ffs_unmount(FFSVol *v)
     free(v->cache);
     free(v->cache_mem);
     free(v->ra_buf);
+    free(v->ord_keys);
     free(v->pend_key);
     free(v->pend_data);
     free(v->pend_hash);
@@ -732,23 +739,63 @@ static int locate(FFSVol *v, uint32_t dir, const char *path, uint32_t *key, bool
     return FFS_OK;
 }
 
+static int cmp_key(const void *a, const void *b)
+{
+    uint32_t x = *(const uint32_t *)a, y = *(const uint32_t *)b;
+    return x < y ? -1 : x > y;
+}
+
+/* reads all entry keys of dir from its hash table and chains, sorted */
+static int ord_build(FFSVol *v, uint32_t dir)
+{
+    int e;
+    v->ord_valid = false;
+    v->ord_n = 0;
+    for (uint32_t slot = 0; slot < v->hash_size; slot++) {
+        const uint8_t *d = get_header(v, dir, &e);
+        if (!d) {
+            return e;
+        }
+        uint32_t k = W(v, d, 6 + (int)slot);
+        for (uint32_t guard = 0; k && guard < v->num_blocks; guard++) {
+            if (v->ord_n == v->ord_cap) {
+                uint32_t cap = v->ord_cap ? v->ord_cap * 2 : 256;
+                uint32_t *n = realloc(v->ord_keys, cap * sizeof *n);
+                if (!n) {
+                    return FFS_ERR_NO_FREE_STORE;
+                }
+                v->ord_keys = n;
+                v->ord_cap = cap;
+            }
+            v->ord_keys[v->ord_n++] = k;
+            const uint8_t *h = get_header(v, k, &e);
+            if (!h) {
+                return e;
+            }
+            k = W(v, h, -4);
+        }
+    }
+    qsort(v->ord_keys, v->ord_n, sizeof *v->ord_keys, cmp_key);
+    v->ord_dir = dir;
+    v->ord_gen = v->dir_gen;
+    v->ord_valid = true;
+    return FFS_OK;
+}
+
 int ffs_dir_next(FFSVol *v, uint32_t dir, uint64_t *cursor, FFSInfo *info)
 {
     /*
-     * cursor: the key last returned (low 32 bits), its hash slot (bits
-     * 32-47) and how many entries came before it in that slot's chain
-     * (bits 48-63). If the last key is no longer an entry of this
-     * directory in that slot (deleted, its block perhaps reused), the
-     * chain is read again from its head and that many entries are
-     * skipped: new entries go in at the head, and a program that deletes
-     * each entry it gets back has removed exactly those before it.
+     * Entries come in ascending header key order, as AmigaOS 4's FFS lists
+     * them (Mount DEVS:DOSDrivers/~(#?.info) and WBStartup depend on it).
+     * cursor: the key last returned (low 32 bits; the high bits of older
+     * cursors are ignored). The next entry is the smallest key above it,
+     * so deleting the entry just returned (or any other) does not disturb
+     * the scan.
      */
     int e;
     if (dir == 0) {
         dir = v->root;
     }
-    uint32_t slot = (uint32_t)(*cursor >> 32) & 0xffff;
-    uint32_t idx = (uint32_t)(*cursor >> 48);
     uint32_t last = (uint32_t)*cursor;
     const uint8_t *d = get_header(v, dir, &e);
     if (!d) {
@@ -758,52 +805,37 @@ int ffs_dir_next(FFSVol *v, uint32_t dir, uint64_t *cursor, FFSInfo *info)
     if (t != FFS_ST_ROOT && t != FFS_ST_USERDIR) {
         return FFS_ERR_OBJECT_WRONG_TYPE;
     }
-    uint32_t next = 0;
-    if (last) {
-        int le;
-        const uint8_t *b = slot < v->hash_size ? get_header(v, last, &le) : NULL;
-        uint32_t nlen = 0;
-        const uint8_t *nm = b ? entry_name(v, b, &nlen) : NULL;
-        int32_t st = b ? (int32_t)W(v, b, -1) : 0;
-        if (b && nm && W(v, b, -3) == dir && st != FFS_ST_ROOT && name_hash(v, nm, nlen) == slot) {
-            next = W(v, b, -4);
-            idx++;
-        } else {
-            /* gone: the same position in the chain as it is now */
-            d = get_header(v, dir, &e);
-            if (!d) {
+    for (int pass = 0; pass < 2; pass++) {
+        if (pass || !v->ord_valid || v->ord_dir != dir || v->ord_gen != v->dir_gen) {
+            e = ord_build(v, dir);
+            if (e) {
                 return e;
             }
-            next = slot < v->hash_size ? W(v, d, 6 + slot) : 0;
-            for (uint32_t i = 0; i < idx && next; i++) {
-                const uint8_t *h = get_header(v, next, &e);
-                if (!h) {
-                    return e;
-                }
-                next = W(v, h, -4);
+        }
+        uint32_t lo = 0, hi = v->ord_n;
+        while (lo < hi) {
+            uint32_t mid = lo + (hi - lo) / 2;
+            if (v->ord_keys[mid] <= last) {
+                lo = mid + 1;
+            } else {
+                hi = mid;
             }
         }
-        if (!next) {
-            slot++;
-            idx = 0;
+        if (lo == v->ord_n) {
+            return FFS_ERR_NO_MORE_ENTRIES;
         }
-    }
-    while (!next && slot < v->hash_size) {
-        d = get_header(v, dir, &e);
-        if (!d) {
+        uint32_t next = v->ord_keys[lo];
+        const uint8_t *h = get_header(v, next, &e);
+        if (!h) {
             return e;
         }
-        next = W(v, d, 6 + slot);
-        idx = 0;
-        if (!next) {
-            slot++;
+        if (W(v, h, -3) != dir && !pass) {
+            continue; /* a change the counter missed: read the table again */
         }
+        *cursor = next;
+        return ffs_examine(v, next, info);
     }
-    if (!next) {
-        return FFS_ERR_NO_MORE_ENTRIES;
-    }
-    *cursor = ((uint64_t)(idx & 0xffff) << 48) | ((uint64_t)slot << 32) | next;
-    return ffs_examine(v, next, info);
+    return FFS_ERR_NO_MORE_ENTRIES;
 }
 
 /* ---- file data ---- */
@@ -1995,6 +2027,7 @@ static int dir_link(FFSVol *v, uint32_t dir, uint32_t key, const char *name)
         PW(v, d, slot, key);
         e = store(v, dir, d, 5);
     }
+    v->dir_gen++;
     free(d);
     free(h);
     return e;
@@ -2016,6 +2049,7 @@ static int dir_unlink(FFSVol *v, uint32_t dir, uint32_t key)
     uint32_t nlen;
     const uint8_t *n = entry_name(v, h, &nlen);
     uint32_t slot = 6 + name_hash(v, n, nlen), next = W(v, h, -4);
+    v->dir_gen++;
     e = load(v, dir, d);
     if (e) {
         goto out;
@@ -3208,6 +3242,7 @@ static bool val_use(FFSVol *v, uint32_t key)
    link of header prev now ends there */
 static void val_cut(FFSVol *v, uint32_t dir, uint32_t slot, uint32_t prev)
 {
+    v->dir_gen++;
     uint8_t *b = malloc(v->bsize);
     uint32_t k = prev ? prev : dir;
     if (b && load(v, k, b) == FFS_OK) {
