@@ -41,7 +41,7 @@
 #include <stddef.h>
 #include "celeritas_fs.h"
 
-#define VSTRING "celfs-handler 0.11 (30.11.2026) Celeritas"
+#define VSTRING "celfs-handler 0.12 (2.12.2026) Celeritas"
 static const char USED verstag[] = "$VER: " VSTRING;
 
 struct ExecIFace *IExec;
@@ -1994,6 +1994,40 @@ static const struct FileSystemVectors vectors = {
     .End_Marker = -1,
 };
 
+
+/*
+ * One of the optional "celfs-..." variables is set. At boot the system disk
+ * is mounted before ENV: exists, and GetVar() would then ask for the volume
+ * in a requester: ENV: is only read when the DOS list already has it (a
+ * non-blocking look; the process mounting us may hold the list), and with
+ * requesters off. Without ENV: the defaults apply.
+ */
+static BOOL env_set(const char *name)
+{
+    struct DosList *dl = IDOS->AttemptLockDosList(LDF_ALL | LDF_READ);
+    BOOL have = FALSE;
+    if (dl == NULL || dl == (struct DosList *)1) {
+        return FALSE;
+    }
+    have = IDOS->FindDosEntry(dl, "ENV", LDF_ALL) != NULL;
+    IDOS->UnLockDosList(LDF_ALL | LDF_READ);
+    if (!have) {
+        return FALSE;
+    }
+    struct Task *me = IExec->FindTask(NULL);
+    APTR oldwin = NULL;
+    if (me->tc_Node.ln_Type == NT_PROCESS) {
+        oldwin = ((struct Process *)me)->pr_WindowPtr;
+        ((struct Process *)me)->pr_WindowPtr = (APTR)-1;
+    }
+    char b[8];
+    LONG r = IDOS->GetVar(name, b, sizeof b, GVF_GLOBAL_ONLY);
+    if (me->tc_Node.ln_Type == NT_PROCESS) {
+        ((struct Process *)me)->pr_WindowPtr = oldwin;
+    }
+    return r >= 0;
+}
+
 /* ---- startup ---- */
 
 static BOOL find_device(void)
@@ -2089,9 +2123,9 @@ static int32 startup(struct Vol *v, struct DosPacket *pkt)
         return ERROR_NO_FREE_STORE;
     }
     /* the vector port: dos.library then calls us directly */
-    char nodename[64], env[8];
+    char nodename[64];
     bstr(dn->dn_Name, nodename, sizeof nodename);
-    if (IDOS->GetVar("celfs-packets", env, sizeof env, GVF_GLOBAL_ONLY) < 0) {
+    if (!env_set("celfs-packets")) {
         v->vp = IDOS->AllocDosObjectTags(DOS_FSVECTORPORT, ADO_Vectors, &vectors, ADO_Name, nodename, TAG_END);
     }
     if (v->vp) {
@@ -3597,7 +3631,6 @@ static BPTR fast_open_write(struct DOSIFace *Self, CONST_STRPTR name, LONG mode,
 /* called by each volume's handler process once it is up */
 static void fast_add(struct Vol *v)
 {
-    char env[8];
     IExec->Forbid();
     for (int i = 0; i < CF_MAX_VOLUMES; i++) {
         if (!fast_vols[i]) {
@@ -3608,12 +3641,12 @@ static void fast_add(struct Vol *v)
     BOOL install = !fast_installed;
     fast_installed = TRUE;
     IExec->Permit();
-    if (!install || IDOS->GetVar("celfs-nofast", env, sizeof env, GVF_GLOBAL_ONLY) >= 0) {
+    if (!install || env_set("celfs-nofast")) {
         return;
     }
-    exd_stats_on = IDOS->GetVar("celfs-stats", env, sizeof env, GVF_GLOBAL_ONLY) >= 0;
-    BOOL match = IDOS->GetVar("celfs-nomatch", env, sizeof env, GVF_GLOBAL_ONLY) < 0;
-    BOOL modify = IDOS->GetVar("celfs-nomodify", env, sizeof env, GVF_GLOBAL_ONLY) < 0;
+    exd_stats_on = env_set("celfs-stats");
+    BOOL match = !env_set("celfs-nomatch");
+    BOOL modify = !env_set("celfs-nomodify");
     struct Interface *i = (struct Interface *)IDOS;
     IExec->Forbid();
     orig_Lock = IExec->SetMethod(i, offsetof(struct DOSIFace, Lock), (APTR)fast_Lock);
@@ -3792,7 +3825,7 @@ static struct Library *libInit(struct Library *lib, BPTR seglist, struct ExecIFa
     lib->lib_Node.ln_Name = (STRPTR) "celfs.library";
     lib->lib_Flags = LIBF_SUMUSED | LIBF_CHANGED;
     lib->lib_Version = 0;
-    lib->lib_Revision = 5;
+    lib->lib_Revision = 12;
     lib->lib_IdString = (STRPTR)VSTRING;
     if (!find_device()) {
         return NULL;
