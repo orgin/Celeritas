@@ -25,6 +25,7 @@
 #include "hw/misc/celeritas_guestmem.h"
 #include "hw/misc/celeritas_2d.h"
 #include "hw/misc/celeritas_crypto.h"
+#include "hw/misc/celeritas_image.h"
 #include "system/physmem.h"
 #include "exec/translation-block.h"
 #include "qemu/rcu.h"
@@ -51,6 +52,7 @@ struct CAState {
     MemoryListener listener;
     uint64_t blits, blit_refused;
     uint64_t cryptos, crypto_refused, crypto_bytes;
+    uint64_t images;
     /* CELERITAS_ACCEL_STATS=1: where a blit's time goes, printed every 20000 blits */
     uint64_t st_n, st_slowreq, st_ns_req, st_ns_run, st_ns_dirty, st_inval;
 };
@@ -684,6 +686,50 @@ static void ca_hostinfo(CAState *s, CPUState *cpu, uint32_t va)
     req_io(cpu, va, w, CA_I_WORDS, true);
 }
 
+/* host datatypes: a picture probed or decoded (CA_REG_IMAGE) */
+static void ca_image(CAState *s, CPUState *cpu, uint32_t va)
+{
+    uint32_t m[CA_IM_WORDS];
+    if (!req_io(cpu, va, m, CA_IM_WORDS, false)) {
+        return;
+    }
+    uint32_t op = m[CA_IM_OP], len = m[CA_IM_SRCLEN];
+    bool ok = false;
+    CIInfo info;
+    g_autofree uint8_t *src = NULL;
+    g_autofree uint8_t *px = NULL;
+    if ((op == CA_IMOP_PROBE || op == CA_IMOP_DECODE) && cim_available() && len >= 8 && len <= CA_IM_MAXSRC) {
+        src = g_malloc(len);
+        ok = guest_rw(cpu, m[CA_IM_SRC], src, len, false) && cim_probe(src, len, &info) == 0;
+    }
+    if (ok && op == CA_IMOP_DECODE) {
+        size_t need = (size_t)info.w * info.h * cim_bpp(info.kind);
+        ok = m[CA_IM_DSTLEN] >= need && guest_writable(cpu, m[CA_IM_DST], need);
+        if (ok) {
+            px = g_try_malloc(need);
+            ok = px && cim_decode(src, len, &info, px, need) == 0 && guest_rw(cpu, m[CA_IM_DST], px, need, true);
+        }
+        if (ok) {
+            s->images++;
+        }
+    }
+    if (ok && m[CA_IM_PAL] && info.ncolors) {
+        ok = guest_rw(cpu, m[CA_IM_PAL], info.pal, sizeof info.pal, true);
+    }
+    if (ok) {
+        m[CA_IM_FORMAT] = info.format;
+        m[CA_IM_W] = info.w;
+        m[CA_IM_H] = info.h;
+        m[CA_IM_KIND] = info.kind;
+        m[CA_IM_DEPTH] = info.depth;
+        m[CA_IM_NCOLORS] = info.ncolors;
+        m[CA_IM_MASKING] = info.masking;
+        m[CA_IM_TRANS] = info.trans;
+    }
+    m[CA_IM_STATUS] = ok ? CA_DONE : CA_REFUSED;
+    req_io(cpu, va, m, CA_IM_WORDS, true);
+}
+
 static void ca_reg_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
 {
     CAState *s = opaque;
@@ -717,7 +763,8 @@ static uint64_t ca_read(void *opaque, hwaddr addr, unsigned size)
     case CA_REG_VERSION:
         return CA_VERSION;
     case CA_REG_CAPS:
-        return CA_CAP_COPY | CA_CAP_FILL | (tcg_enabled() ? CA_CAP_2D : 0) | (tcg_enabled() && ccr_available() ? CA_CAP_CRYPTO : 0);
+        return CA_CAP_COPY | CA_CAP_FILL | (tcg_enabled() ? CA_CAP_2D : 0) |
+               (tcg_enabled() && ccr_available() ? CA_CAP_CRYPTO : 0) | (cim_available() && env_on("CELERITAS_IMAGE") ? CA_CAP_IMAGE : 0);
     }
     return 0;
 }
@@ -735,6 +782,10 @@ static void ca_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
     }
     if (addr == CA_REG_CRYPTO) {
         ca_crypto(s, cpu, val);
+        return;
+    }
+    if (addr == CA_REG_IMAGE) {
+        ca_image(s, cpu, val);
         return;
     }
     if (addr == CA_REG_INFO) {

@@ -13,13 +13,23 @@
 
 # Celeritas socket device
 system_ss.add(when: 'CONFIG_CELERITAS_NET', if_true: files('celeritas_net.c'))
-system_ss.add(when: 'CONFIG_CELERITAS_ACCEL', if_true: files('celeritas_accel.c', 'celeritas_2d.c', 'celeritas_crypto.c'))
+system_ss.add(when: 'CONFIG_CELERITAS_ACCEL', if_true: files('celeritas_accel.c', 'celeritas_2d.c', 'celeritas_crypto.c', 'celeritas_image.c'))
 # host crypto (celeritas-accel version 3) needs the host's libcrypto; without
 # it the device works as before and reports no crypto
 celeritas_libcrypto = dependency('libcrypto', required: false, method: 'pkg-config')
 if celeritas_libcrypto.found()
   system_ss.add(when: 'CONFIG_CELERITAS_ACCEL', if_true: declare_dependency(dependencies: celeritas_libcrypto,
                 compile_args: '-DCELERITAS_HAVE_LIBCRYPTO'))
+endif
+
+# host datatypes (celeritas-accel version 6) need the host's libjpeg and
+# libpng; without them the device reports no image decoding
+celeritas_libjpeg = dependency('libjpeg', required: false, method: 'pkg-config')
+celeritas_libpng = dependency('libpng', required: false, method: 'pkg-config')
+if celeritas_libjpeg.found() and celeritas_libpng.found()
+  system_ss.add(when: 'CONFIG_CELERITAS_ACCEL', if_true: declare_dependency(
+                dependencies: [celeritas_libjpeg, celeritas_libpng],
+                compile_args: ['-DCELERITAS_HAVE_LIBJPEG', '-DCELERITAS_HAVE_LIBPNG']))
 endif
 
 # ivshmem devices

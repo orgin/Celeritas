@@ -88,6 +88,24 @@
  *   CA_I_NAME      32 bytes: the host build, NUL-terminated ("Celeritas
  *                  11.0.1, Dec  2 2026": QEMU version, build date)
  *
+ * Version 6 adds picture decoding for the guest's datatypes ("host
+ * datatypes"), when CA_CAP_IMAGE is set (QEMU built with libjpeg and
+ * libpng):
+ *
+ *   CA_REG_IMAGE    W   guest virtual address of a struct CAImage (CA_IM_*
+ *                       words), done before the write returns: status
+ *                       CA_DONE, or CA_REFUSED (then the guest's own
+ *                       datatype decodes the picture).
+ *
+ * CA_IMOP_PROBE reads the picture's header from CA_IM_SRC (CA_IM_SRCLEN
+ * bytes, the whole file) and fills CA_IM_FORMAT .. CA_IM_TRANS and, with
+ * CA_IM_PAL set, 768 bytes of palette (RGB triples) there. CA_IMOP_DECODE
+ * also writes all pixels to CA_IM_DST (CA_IM_DSTLEN bytes at least
+ * w * h * bytes per pixel of CA_IM_KIND, rows without padding). Only
+ * pictures decoded exactly as AmigaOS 4's jpeg.datatype 53.7 and
+ * png.datatype 53.10 decode them are done; anything else is refused.
+ * CELERITAS_IMAGE=0 on the host turns the feature off.
+ *
  * A guest checks CA_REG_VERSION >= the version it needs (newer devices keep
  * every older register).
  */
@@ -98,7 +116,7 @@
 #define CA_DEVICE_ID     0x00cf
 
 #define CA_MAGIC         0x43454c41 /* "CELA" */
-#define CA_VERSION       5
+#define CA_VERSION       6
 
 #define CA_REG_MAGIC     0x00
 #define CA_REG_VERSION   0x04
@@ -109,11 +127,13 @@
 #define CA_REG_CRYPTO    0x18
 #define CA_REG_FILL      0x1c
 #define CA_REG_INFO      0x20
+#define CA_REG_IMAGE     0x24
 
 #define CA_CAP_COPY      (1u << 0)
 #define CA_CAP_2D        (1u << 1)
 #define CA_CAP_CRYPTO    (1u << 2)
 #define CA_CAP_FILL      (1u << 3)
+#define CA_CAP_IMAGE     (1u << 4)
 
 /* struct CARegion */
 #define CA_RG_BASE       0
@@ -201,6 +221,38 @@
 #define CA_CP_LEN        2
 #define CA_CP_STATUS     3
 #define CA_CP_WORDS      4
+
+/* struct CAImage */
+#define CA_IM_OP         0  /* CA_IMOP_* */
+#define CA_IM_STATUS     1
+#define CA_IM_SRC        2
+#define CA_IM_SRCLEN     3
+#define CA_IM_DST        4
+#define CA_IM_DSTLEN     5
+#define CA_IM_PAL        6  /* 768 bytes for the palette, or 0 */
+#define CA_IM_FORMAT     7  /* out: CA_IF_* */
+#define CA_IM_W          8  /* out */
+#define CA_IM_H          9  /* out */
+#define CA_IM_KIND       10 /* out: CA_IK_*, the pixel format to write */
+#define CA_IM_DEPTH      11 /* out: BitMapHeader depth */
+#define CA_IM_NCOLORS    12 /* out: palette entries */
+#define CA_IM_MASKING    13 /* out: BitMapHeader masking */
+#define CA_IM_TRANS      14 /* out: BitMapHeader transparent colour */
+#define CA_IM_WORDS      16
+
+#define CA_IMOP_PROBE    1
+#define CA_IMOP_DECODE   2
+
+#define CA_IF_JPEG       1
+#define CA_IF_PNG        2
+
+#define CA_IK_RGB        0  /* 3 bytes per pixel: PBPAFMT_RGB */
+#define CA_IK_ARGB       2  /* 4: PBPAFMT_ARGB */
+#define CA_IK_LUT8       3  /* 1: PBPAFMT_LUT8, with the palette */
+#define CA_IK_GREY8      4  /* 1: PBPAFMT_GREY8 */
+
+#define CA_IM_MAXSRC     (64u << 20)
+#define CA_IM_MAXPIXELS  (64u << 20)
 
 /* struct CAInfo */
 #define CA_I_STATUS      0
