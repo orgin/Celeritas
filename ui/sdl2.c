@@ -104,20 +104,20 @@ static void sdl2_update_refresh(struct sdl2_console *scon)
     if (r == scon->refresh_mhz) {
         return;
     }
-    scon->refresh_mhz = r;
     if (!r || !scon->dcl.con || !dpy_ui_info_supported(scon->dcl.con)) {
         return;
     }
+    scon->refresh_mhz = r;
     info = *dpy_get_ui_info(scon->dcl.con);
-    if (!info.width || !info.height) {
-        /* no size sent yet: the window's (a UI info without one switches the output off) */
-        int w, h;
-        SDL_GetWindowSize(scon->real_window, &w, &h);
-        info.width = w;
-        info.height = h;
-    }
+    /*
+     * No size sent yet (the GL console's first window is a hidden 1x1
+     * dummy): the rate alone, size 0x0, which virtio-gpu takes as "rate
+     * only" and keeps its default size. The window's size here gave the
+     * guest an EDID of 1x1 with a pixel clock of 0, and drivers that read
+     * the EDID once at start (vividus.chip) never saw the rate.
+     */
     info.refresh_rate = r;
-    dpy_set_ui_info(scon->dcl.con, &info, true);
+    dpy_set_ui_info(scon->dcl.con, &info, false);
 }
 
 void sdl2_window_create(struct sdl2_console *scon)

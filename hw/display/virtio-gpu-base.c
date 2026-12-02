@@ -108,6 +108,18 @@ static void virtio_gpu_ui_info(void *opaque, uint32_t idx, QemuUIInfo *info)
         return;
     }
 
+    /*
+     * Celeritas: a display that knows the monitor's refresh rate before it
+     * has a size (SDL's first, hidden window) sends size 0x0 with the
+     * rate: only the rate changes, for the EDID; the output stays as it is
+     * (size 0x0 otherwise switches it off).
+     */
+    if (!info->width && !info->height && info->refresh_rate) {
+        g->req_state[idx].refresh_rate = info->refresh_rate;
+        virtio_gpu_notify_event(g, VIRTIO_GPU_EVENT_DISPLAY);
+        return;
+    }
+
     g->req_state[idx].x = info->xoff;
     g->req_state[idx].y = info->yoff;
     g->req_state[idx].refresh_rate = info->refresh_rate;
