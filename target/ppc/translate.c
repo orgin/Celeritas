@@ -3698,6 +3698,24 @@ static void gen_lookup_site_and_goto_ptr(DisasContext *ctx)
     tcg_gen_lookup_site_and_goto_ptr(site, pc);
 }
 
+/*
+ * Celeritas: a direct branch to another page (a call to a library function,
+ * a block running on into the next page) cannot be chained in system mode,
+ * so it looked its target up every time. Its target never changes, so the
+ * indirect jumps' cache (above) fits it exactly: one site per branch.
+ * CELERITAS_TB_SITES_DIRECT=0 turns it off.
+ */
+static bool direct_sites_ok(void)
+{
+    static int on = -1;
+
+    if (on < 0) {
+        const char *e = getenv("CELERITAS_TB_SITES_DIRECT");
+        on = !(e && *e == '0');
+    }
+    return on;
+}
+
 /***                                Branch                                 ***/
 static void gen_goto_tb(DisasContext *ctx, unsigned tb_slot_idx,
                         target_ulong dest)
@@ -3712,7 +3730,11 @@ static void gen_goto_tb(DisasContext *ctx, unsigned tb_slot_idx,
         tcg_gen_exit_tb(ctx->base.tb, tb_slot_idx);
     } else {
         tcg_gen_movi_tl(cpu_nip, dest & ~3);
-        gen_lookup_and_goto_ptr(ctx);
+        if (direct_sites_ok()) {
+            gen_lookup_site_and_goto_ptr(ctx);
+        } else {
+            gen_lookup_and_goto_ptr(ctx);
+        }
     }
 }
 
