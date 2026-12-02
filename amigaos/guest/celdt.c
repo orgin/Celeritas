@@ -15,6 +15,12 @@
  * datatype's own dispatcher does everything as before. Every other method
  * goes to the datatype's dispatcher; the classes have no instance data.
  *
+ * 1.1: z.library's one-shot Uncompress() and Uncompress2() (icon.library
+ * inflates every PNG icon with them) go to the host too (device version 7,
+ * CA_REG_ZLIB), from CELDT_ZMIN bytes of input: inflating is exact, and a
+ * stream the host does not finish with Z_OK (damaged, too little room)
+ * goes to z.library's own function, which then gives its own result.
+ *
  * Without the device (or without its image decoding) the library does not
  * start and nothing changes.
  *
@@ -40,13 +46,14 @@
 #include <interfaces/utility.h>
 #include <interfaces/datatypes.h>
 #include <interfaces/dtclass.h>
+#include <interfaces/z.h>
 #include <stddef.h>
 #include "celeritas_accel.h"
 
 #define LIBNAME "celdt.library"
 #define VERSION 1
-#define REVISION 0
-#define VSTRING "celdt.library 1.0 (2.12.2026) Celeritas"
+#define REVISION 1
+#define VSTRING "celdt.library 1.1 (2.12.2026) Celeritas"
 static const char __attribute__((used)) verstag[] = "$VER: " VSTRING;
 
 struct ExecIFace *IExec;
@@ -265,6 +272,86 @@ static BOOL install_one(struct Patched *p)
     return TRUE;
 }
 
+/* ---- z.library ---- */
+
+/* below this much input the guest's own inflate is about as fast */
+#define CELDT_ZMIN 256
+
+typedef int32 APICALL (*UncompressFn)(struct ZIFace *, APTR, uint32 *, CONST_APTR, uint32);
+typedef int32 APICALL (*Uncompress2Fn)(struct ZIFace *, APTR, uint32 *, CONST_APTR, uint32 *);
+static UncompressFn oUncompress;
+static Uncompress2Fn oUncompress2;
+
+/* TRUE: done by the host (Z_OK), *dl and *sl set */
+static BOOL host_inflate(APTR dst, uint32 *dl, CONST_APTR src, uint32 *sl)
+{
+    uint32 m[CA_Z_WORDS] __attribute__((aligned(32)));
+    if (*sl < CELDT_ZMIN || *sl > CA_Z_MAXLEN || *dl == 0 || *dl > CA_Z_MAXLEN) {
+        return FALSE;
+    }
+    m[CA_Z_STATUS] = CA_REFUSED;
+    m[CA_Z_DST] = (uint32)dst;
+    m[CA_Z_DSTLEN] = *dl;
+    m[CA_Z_SRC] = (uint32)src;
+    m[CA_Z_SRCLEN] = *sl;
+    __asm__ volatile("sync" ::: "memory");
+    regs[CA_REG_ZLIB / 4] = (uint32)m;
+    __asm__ volatile("sync" ::: "memory");
+    if (m[CA_Z_STATUS] != CA_DONE) {
+        return FALSE;
+    }
+    *dl = m[CA_Z_DSTLEN];
+    *sl = m[CA_Z_SRCLEN];
+    return TRUE;
+}
+
+static int32 APICALL nUncompress(struct ZIFace *Self, APTR dst, uint32 *dl, CONST_APTR src, uint32 sl)
+{
+    uint32 d = *dl, s = sl;
+    if (host_inflate(dst, &d, src, &s)) {
+        *dl = d;
+        return 0; /* Z_OK */
+    }
+    return oUncompress(Self, dst, dl, src, sl);
+}
+
+static int32 APICALL nUncompress2(struct ZIFace *Self, APTR dst, uint32 *dl, CONST_APTR src, uint32 *sl)
+{
+    uint32 d = *dl, s = *sl;
+    if (host_inflate(dst, &d, src, &s)) {
+        *dl = d;
+        *sl = s;
+        return 0; /* Z_OK */
+    }
+    return oUncompress2(Self, dst, dl, src, sl);
+}
+
+/* z.library 53 or newer, kept open; TRUE when its functions were taken over */
+static BOOL install_zlib(void)
+{
+    if (regs[CA_REG_VERSION / 4] < 7 || !(regs[CA_REG_CAPS / 4] & CA_CAP_ZLIB)) {
+        return FALSE;
+    }
+    struct Library *zb = IExec->OpenLibrary("z.library", 53);
+    struct ZIFace *IZ = zb ? (struct ZIFace *)IExec->GetInterface(zb, "main", 1, NULL) : NULL;
+    if (!IZ) {
+        if (zb) {
+            IExec->CloseLibrary(zb);
+        }
+        return FALSE;
+    }
+    IExec->Forbid();
+    oUncompress = (UncompressFn)IExec->SetMethod((struct Interface *)IZ, offsetof(struct ZIFace, Uncompress),
+                                                 (APTR)nUncompress);
+    oUncompress2 = (Uncompress2Fn)IExec->SetMethod((struct Interface *)IZ, offsetof(struct ZIFace, Uncompress2),
+                                                   (APTR)nUncompress2);
+    IExec->Permit();
+    /* the interface and the library stay: the functions now point here */
+    IExec->DebugPrintF("[celdt] z.library %ld.%ld: Uncompress from %lu bytes by the host\n", (int32)zb->lib_Version,
+                       (int32)zb->lib_Revision, (uint32)CELDT_ZMIN);
+    return TRUE;
+}
+
 /* ---- the library ---- */
 
 static int install_state; /* 0 not yet, 1 done, -1 failed */
@@ -296,6 +383,7 @@ static uint32 APICALL m_Install(struct Interface *Self)
     for (uint32 i = 0; i < NPATCHED; i++) {
         n += install_one(&patched[i]);
     }
+    n += install_zlib();
     install_state = n ? 1 : -1;
     return n;
 }

@@ -4,14 +4,15 @@
  * 5 (WARN): no device, start Roadshow as usual. Then, either way, the
  * optional parts:
  * celaccel.library (host memory copies and fills) and celdt.library (host
- * datatypes: JPEG and PNG decoded by the host), each only with its device.
+ * datatypes: JPEG and PNG decoded by the host; z.library's Uncompress),
+ * each only with its device.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include <stdio.h>
 #include <proto/exec.h>
 
-#define VSTRING "CelProbe 1.1 (2.12.2026)"
+#define VSTRING "CelProbe 1.2 (2.12.2026)"
 static const char __attribute__((used)) verstag[] = "$VER: " VSTRING;
 
 /* celdt.library's "main" interface */
@@ -54,7 +55,7 @@ int main(void)
     struct CelDTIFace *IDt = lib ? (struct CelDTIFace *)IExec->GetInterface(lib, "main", 1, NULL) : NULL;
     if (IDt) {
         uint32 n = IDt->Install();
-        printf("CelProbe: %s, %lu datatypes decoded by the host\n", (char *)lib->lib_IdString, n);
+        printf("CelProbe: %s, %lu libraries helped by the host (jpeg/png.datatype, z.library)\n", (char *)lib->lib_IdString, n);
         IExec->DropInterface((struct Interface *)IDt);
     } else {
         printf("CelProbe: no host datatypes\n");

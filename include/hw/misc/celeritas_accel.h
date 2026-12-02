@@ -86,6 +86,7 @@
  *   CA_I_BLITS
  *   CA_I_CRYPTOS
  *   CA_I_IMAGES    (version 6, after the name) pictures decoded since boot
+ *   CA_I_ZLIB      (version 7) zlib streams inflated since boot
  *   CA_I_NAME      32 bytes: the host build, NUL-terminated ("Celeritas
  *                  11.0.1, Dec  2 2026": QEMU version, build date)
  *
@@ -107,6 +108,18 @@
  * png.datatype 53.10 decode them are done; anything else is refused.
  * CELERITAS_IMAGE=0 on the host turns the feature off.
  *
+ * Version 7 adds zlib decompression (CA_CAP_ZLIB), for z.library's
+ * one-shot Uncompress()/Uncompress2():
+ *
+ *   CA_REG_ZLIB     W   guest virtual address of a struct CAZlib (CA_Z_*
+ *                       words): CA_Z_SRCLEN bytes at CA_Z_SRC (a zlib
+ *                       stream) inflated to CA_Z_DST (room for CA_Z_DSTLEN
+ *                       bytes); done (CA_DONE, CA_Z_DSTLEN = bytes written,
+ *                       CA_Z_SRCLEN = bytes used) only when the whole
+ *                       stream fits and is valid (zlib's Z_OK), else
+ *                       CA_REFUSED with nothing written: the guest's own
+ *                       z.library then does it (and gives its own result).
+ *
  * A guest checks CA_REG_VERSION >= the version it needs (newer devices keep
  * every older register).
  */
@@ -117,7 +130,7 @@
 #define CA_DEVICE_ID     0x00cf
 
 #define CA_MAGIC         0x43454c41 /* "CELA" */
-#define CA_VERSION       6
+#define CA_VERSION       7
 
 #define CA_REG_MAGIC     0x00
 #define CA_REG_VERSION   0x04
@@ -129,12 +142,14 @@
 #define CA_REG_FILL      0x1c
 #define CA_REG_INFO      0x20
 #define CA_REG_IMAGE     0x24
+#define CA_REG_ZLIB      0x28
 
 #define CA_CAP_COPY      (1u << 0)
 #define CA_CAP_2D        (1u << 1)
 #define CA_CAP_CRYPTO    (1u << 2)
 #define CA_CAP_FILL      (1u << 3)
 #define CA_CAP_IMAGE     (1u << 4)
+#define CA_CAP_ZLIB      (1u << 5)
 
 /* struct CARegion */
 #define CA_RG_BASE       0
@@ -255,6 +270,15 @@
 #define CA_IM_MAXSRC     (64u << 20)
 #define CA_IM_MAXPIXELS  (64u << 20)
 
+/* struct CAZlib */
+#define CA_Z_STATUS      0
+#define CA_Z_DST         1
+#define CA_Z_DSTLEN      2  /* in: room; out: bytes written */
+#define CA_Z_SRC         3
+#define CA_Z_SRCLEN      4  /* in: bytes there; out: bytes used */
+#define CA_Z_WORDS       5
+#define CA_Z_MAXLEN      (64u << 20)
+
 /* struct CAInfo */
 #define CA_I_STATUS      0
 #define CA_I_HOSTFEAT    1
@@ -268,7 +292,8 @@
 #define CA_I_NAME        9
 #define CA_I_NAMELEN     32
 #define CA_I_IMAGES      (CA_I_NAME + CA_I_NAMELEN / 4) /* version 6: pictures decoded */
-#define CA_I_WORDS       (CA_I_IMAGES + 1)
+#define CA_I_ZLIB        (CA_I_IMAGES + 1)              /* version 7: zlib streams inflated */
+#define CA_I_WORDS       (CA_I_ZLIB + 1)
 
 #define CA_HF_IDLE        (1u << 0) /* idle loops wait on the host (CELERITAS_IDLE) */
 #define CA_HF_FAST_SC     (1u << 1) /* fast system calls (CELERITAS_FAST_SC) */

@@ -26,6 +26,7 @@
 #include "hw/misc/celeritas_2d.h"
 #include "hw/misc/celeritas_crypto.h"
 #include "hw/misc/celeritas_image.h"
+#include <zlib.h>
 #include "system/physmem.h"
 #include "exec/translation-block.h"
 #include "qemu/rcu.h"
@@ -52,7 +53,7 @@ struct CAState {
     MemoryListener listener;
     uint64_t blits, blit_refused;
     uint64_t cryptos, crypto_refused, crypto_bytes;
-    uint64_t images;
+    uint64_t images, zlibs;
     /* CELERITAS_ACCEL_STATS=1: where a blit's time goes, printed every 20000 blits */
     uint64_t st_n, st_slowreq, st_ns_req, st_ns_run, st_ns_dirty, st_inval;
 };
@@ -679,6 +680,7 @@ static void ca_hostinfo(CAState *s, CPUState *cpu, uint32_t va)
     w[CA_I_BLITS] = s->blits;
     w[CA_I_CRYPTOS] = s->cryptos;
     w[CA_I_IMAGES] = s->images;
+    w[CA_I_ZLIB] = s->zlibs;
     char name[CA_I_NAMELEN] = { 0 };
     snprintf(name, sizeof name, "Celeritas %s, %s", QEMU_VERSION, __DATE__);
     for (int i = 0; i < CA_I_NAMELEN / 4; i++) {
@@ -731,6 +733,34 @@ static void ca_image(CAState *s, CPUState *cpu, uint32_t va)
     req_io(cpu, va, m, CA_IM_WORDS, true);
 }
 
+/* z.library's Uncompress()/Uncompress2() on the host (CA_REG_ZLIB):
+   inflating is exact, so only whole valid streams are done here */
+static void ca_zlib(CAState *s, CPUState *cpu, uint32_t va)
+{
+    uint32_t m[CA_Z_WORDS];
+    if (!req_io(cpu, va, m, CA_Z_WORDS, false)) {
+        return;
+    }
+    uint32_t sl = m[CA_Z_SRCLEN], room = m[CA_Z_DSTLEN];
+    bool ok = false;
+    if (sl > 0 && sl <= CA_Z_MAXLEN && room > 0 && room <= CA_Z_MAXLEN && guest_writable(cpu, m[CA_Z_DST], room)) {
+        g_autofree uint8_t *src = g_try_malloc(sl);
+        g_autofree uint8_t *dst = g_try_malloc(room);
+        if (src && dst && guest_rw(cpu, m[CA_Z_SRC], src, sl, false)) {
+            uLongf dl = room;
+            uLong used = sl;
+            if (uncompress2(dst, &dl, src, &used) == Z_OK && guest_rw(cpu, m[CA_Z_DST], dst, dl, true)) {
+                m[CA_Z_DSTLEN] = dl;
+                m[CA_Z_SRCLEN] = used;
+                ok = true;
+                s->zlibs++;
+            }
+        }
+    }
+    m[CA_Z_STATUS] = ok ? CA_DONE : CA_REFUSED;
+    req_io(cpu, va, m, CA_Z_WORDS, true);
+}
+
 static void ca_reg_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
 {
     CAState *s = opaque;
@@ -765,7 +795,8 @@ static uint64_t ca_read(void *opaque, hwaddr addr, unsigned size)
         return CA_VERSION;
     case CA_REG_CAPS:
         return CA_CAP_COPY | CA_CAP_FILL | (tcg_enabled() ? CA_CAP_2D : 0) |
-               (tcg_enabled() && ccr_available() ? CA_CAP_CRYPTO : 0) | (cim_available() && env_on("CELERITAS_IMAGE") ? CA_CAP_IMAGE : 0);
+               (tcg_enabled() && ccr_available() ? CA_CAP_CRYPTO : 0) | (cim_available() && env_on("CELERITAS_IMAGE") ? CA_CAP_IMAGE : 0) |
+               (env_on("CELERITAS_ZLIB") ? CA_CAP_ZLIB : 0);
     }
     return 0;
 }
@@ -783,6 +814,10 @@ static void ca_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
     }
     if (addr == CA_REG_CRYPTO) {
         ca_crypto(s, cpu, val);
+        return;
+    }
+    if (addr == CA_REG_ZLIB) {
+        ca_zlib(s, cpu, val);
         return;
     }
     if (addr == CA_REG_IMAGE) {

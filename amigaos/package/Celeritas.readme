@@ -17,7 +17,8 @@ Contents
                           (device celeritas-accel)
   Libs/celdt.library      JPEG and PNG pictures decoded by the host, with
                           exactly the pixels jpeg.datatype and png.datatype
-                          produce (celeritas-accel version 6)
+                          produce (celeritas-accel version 6), and
+                          z.library's Uncompress (version 7; every PNG icon)
   C/CelProbe              loads the parts above at boot
   C/celeritasprobe        shows every Celeritas feature and whether it is
                           active; "celeritasprobe BENCHMARK" also times them
