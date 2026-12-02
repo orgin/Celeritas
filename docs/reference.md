@@ -1,0 +1,182 @@
+# Celeritas reference
+
+Everything Celeritas adds to QEMU 11.0.1, with its options and switches.
+For setting a system up see [setup.md](setup.md); for working on Celeritas
+see [development.md](development.md).
+
+Principles that hold for every part:
+
+- **Same results.** Whatever the host does for the guest gives exactly the
+  result the guest's own code would: the same bytes, pixels, attributes and
+  return codes. Anything the host cannot do exactly that way is handed back,
+  and the guest's own code does it.
+- **Always a fallback.** Every device and AmigaOS part is optional. Without
+  it, AmigaOS does the work itself; the same disk boots on standard QEMU and
+  on real hardware.
+- **Programs run unmodified.** Nothing needs changes in AmigaOS programs.
+
+## Devices
+
+### celeritas-accel (PCI 1b36:00cf)
+
+`-device celeritas-accel` (no options). One 4 KB register window; requests
+are guest addresses of small structures, done before the register write
+returns, with status done or refused (refused: the guest does it itself).
+The register layout is in `include/hw/misc/celeritas_accel.h`.
+
+| Version | Adds | Used by |
+| --- | --- | --- |
+| 1 | memory copies (`CA_REG_COPY`) | celaccel.library: CopyMem, CopyMemQuick, memcpy/memmove/bcopy of newlib and clib4 |
+| 2 | 2D drawing in registered board memory (`CA_REG_REGION`, `CA_REG_BLIT`): fills, copies with minterms, templates, patterns, lines, alpha composites | a display driver (Vividus's vividus.chip) |
+| 3 | AES-CTR and AES-GCM (`CA_REG_CRYPTO`), with the host's libcrypto | an AmiSSL built with `amigaos/amissl/0001-celeritas-host-crypto.patch` (the official AmiSSL is handled by routine recognition instead, below) |
+| 4 | memory fills (`CA_REG_FILL`) | celaccel.library: memset/bzero, clearing allocations |
+| 5 | host-side status (`CA_REG_INFO`): which speed-ups are on, routines recognised, request counts, the build | celeritasprobe |
+| 6 | JPEG and PNG decoding (`CA_REG_IMAGE`), with libjpeg and libpng | celdt.library (jpeg.datatype, png.datatype) |
+| 7 | zlib decompression (`CA_REG_ZLIB`) | celdt.library (z.library's Uncompress/Uncompress2) |
+
+Capabilities depend on the build: crypto needs libcrypto, pictures need
+libjpeg and libpng. The device reports what it has (`CA_REG_CAPS`), and the
+guest only uses what is reported.
+
+Exactness of the picture decoding: JPEG is decoded as AmigaOS 4's
+jpeg.datatype 53.7 does (libjpeg's exact integer IDCT, no fancy upsampling,
+Adobe CMYK converted as R = C·K/255), PNG as png.datatype 53.10 does
+(16-bit samples keep their high byte, no gamma, the datatype's palette depth
+and transparency rules). Arithmetic-coded, 12-bit and lossless JPEG, CMYK
+without an Adobe marker, unusual PNG transparency and any damaged data are
+refused and decoded by the guest's datatype.
+
+### celeritas-net (PCI 1b36:00ce)
+
+`-nic none -device celeritas-net[,host-loopback=on|off]`
+
+The guest's sockets are host sockets (IPv4 TCP, UDP and ICMP echo). The
+AmigaOS side is the Celeritas `bsdsocket.library` (same interface as
+Roadshow's). No NAT: guest servers listen on the host, and `127.0.0.1` in
+the guest is the host. `host-loopback=off` (default `on`) keeps guest
+programs away from the host's `127.0.0.0/8`. Name lookups run on a host
+thread while the calling task waits.
+
+### celeritas-fs (PCI 1b36:00d0)
+
+`-device celeritas-fs,drive=ID[,unit=N,devname=NAME,cache-mb=64,meta-mb=64]`
+
+AmigaDOS file systems (OFS/FFS, DOS\0 to DOS\7) of a drive's partitions
+done by the host. One device per drive, any number of drives.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `drive` | (required) | the `-drive id=` of the disk |
+| `unit` | 0 | the AmigaOS unit of that disk (first IDE drive 0, second 1) |
+| `devname` | `a1ide.device` | the AmigaOS device the partitions are mounted from |
+| `cache-mb` | 64 | host cache for file data, per volume (MB) |
+| `meta-mb` | 64 | host cache for directory and allocation blocks, per volume (MB) |
+
+The AmigaOS side is `celfs.kmod` in the Kickstart (see setup.md). It takes
+over the DOS\7 file system entry; partitions on a drive with a
+`celeritas-fs` device are done by the host, all others go to
+FastFileSystem. Writes are queued and committed in the background; while a
+volume has unwritten changes its root block's "bitmap valid" flag is
+cleared, so a volume found invalid at mount (after a crash) is validated
+like FFS does. Directory listings come in FFS's own order (ascending header
+block), so programs that act in listing order behave as with FFS.
+
+### Limits
+
+With `celeritas-fs` or `celeritas-net`, `savevm` and migration are refused:
+they hold host state (queued writes, caches, open sockets).
+
+## CPU emulation
+
+These work with the Celeritas binary alone, no device or AmigaOS part
+needed. Each has a switch (below) to turn it off for comparisons.
+
+| Speed-up | What it does |
+| --- | --- |
+| TLB congruence-class flushes | `tlbie` of the 32-bit hash MMU flushes only its congruence class (one CPU) instead of the whole TLB; the soft TLB keeps a minimum and maximum size while class flushes are used |
+| Fast system calls | `sc` on 7xx/74xx CPUs is delivered from translated code without taking QEMU's global lock |
+| Fast Disable/Enable | the AmigaOS 4 kernel's MSR helper (behind Disable, Enable, Supervisor) is done directly instead of through a system call |
+| Idle detection | the kernel's idle loop (`b .`) sleeps until an interrupt is pending instead of spinning |
+| Jump site caches | every indirect jump (`blr`, `bctr`) and every direct branch to another page remembers its last two targets and jumps straight there while they are valid; when both miss, a table shared by all jumps is checked in generated code before the full lookup |
+| Routine recognition | when code starts at a known routine (OpenSSL's AES and GCM functions as in AmiSSL 5 and 6), recognised by its machine code, the host does that call's work |
+| Lockless MMIO | device registers marked lockless (the Celeritas devices, virtio notifications) are served without QEMU's global lock |
+| AltiVec | faster `vperm` and related instructions (G4 CPUs) |
+
+## Display
+
+- **Refresh rate (SDL):** `-display sdl` passes the refresh rate of the
+  monitor its window is on (updated when the window moves to another
+  monitor), from the moment QEMU starts. virtio-gpu puts it in the EDID's
+  preferred timing; Vividus sets its screen update rate from it.
+- **`refresh_rate=<mHz>`** on `virtio-gpu-pci`/`virtio-gpu-gl-pci`: the rate
+  when the display passes none (egl-headless, VNC; otherwise QEMU's default
+  75 Hz).
+- **egl-headless:** after a GL flush only the flushed rectangle is read back,
+  and nothing while no VNC client is connected.
+- **virtio notifications under TCG:** served without the global lock;
+  virtio-gpu has `ioeventfd` on by default (standard QEMU: off).
+
+## Environment switches
+
+Set when starting QEMU, for example `CELERITAS_TB_TABLE=0 qemu-system-ppc ...`.
+Defaults are the normal setting; the switches are for comparisons and
+diagnosis.
+
+### Speed-ups (on by default; `=0` turns them off)
+
+| Switch | Turns off |
+| --- | --- |
+| `CELERITAS_TLB_CLASSES=0` | TLB congruence-class flushes (full flushes) |
+| `CELERITAS_TLB_MIN_BITS=n` | (not on/off) log2 of the soft TLB's smallest size with class flushes, default 10 |
+| `CELERITAS_TLB_MAX_BITS=n` | (not on/off) log2 of its largest size, default 12 |
+| `CELERITAS_FAST_SC=0` | fast system calls |
+| `CELERITAS_MSRSC=0` | fast Disable/Enable (`=check`: run the kernel's path and compare) |
+| `CELERITAS_IDLE=0` | idle detection |
+| `CELERITAS_TB_SITES=0` | all jump site caches |
+| `CELERITAS_TB_SITES_DIRECT=0` | the caches on direct branches to another page |
+| `CELERITAS_TB_TABLE=0` | the shared jump table |
+| `CELERITAS_FUNCS=0` | routine recognition |
+| `CELERITAS_VIRTIO_FASTNOTIFY=0` | virtio notifications without the global lock |
+| `CELERITAS_IMAGE=0` | picture decoding (`celeritas-accel` reports none) |
+| `CELERITAS_ZLIB=0` | zlib decompression (`celeritas-accel` reports none) |
+| `CELERITAS_ACCEL_TLB=0` | the fast guest-memory path of `celeritas-accel` |
+| `CELERITAS_NET_NODELAY=0` | TCP_NODELAY on `celeritas-net` sockets (on by default; the guest can still change it per socket) |
+| `CELERITAS_NET_SPIN_US=n` | (not on/off) how long `celeritas-net` waits for a fast reply before using an interrupt, default 200 µs; 0 never waits |
+| `CELERITAS_FS_SYNC=1` | (off by default) commit `celeritas-fs` writes at once instead of in the background |
+| `CELERITAS_EGL_FULL_READBACK=1` | (off by default) egl-headless reads the whole screen after every flush, as standard QEMU |
+
+### Statistics and diagnosis (off by default)
+
+| Switch | Prints |
+| --- | --- |
+| `CELERITAS_TB_STATS=1` | at exit: why jump site caches missed (empty, other target, invalid block, TLB flush) |
+| `CELERITAS_TB_STATS_DIR=dir` | with the above: when a file `dir/tbdump.req` exists, the jumps that miss most (guest addresses) are written to `dir/tbdump.txt` |
+| `CELERITAS_TB_TRACE_FROM=addr` | with the above: the targets of the jump at guest address `addr` (hex), first 300 misses |
+| `CELERITAS_FUNCS_STATS=1` | at exit: what routine recognition looked at, matched, and its time |
+| `CELERITAS_ACCEL_STATS=1` | where the time of host 2D requests goes |
+| `CELERITAS_FS_STATS=1` | at exit: `celeritas-fs` calls per operation, disk I/O and guest memory time |
+| `CELERITAS_EGL_VERIFY=1` | egl-headless checks its kept screen against full readbacks (to stdout) |
+
+## AmigaOS programs
+
+The AmigaOS parts and test programs are listed with their versions in
+[amigaos/README.md](../amigaos/README.md). For users:
+
+| Program | Purpose |
+| --- | --- |
+| `bsdsocket.library` | sockets for `celeritas-net` |
+| `celaccel.library` | host copies and fills |
+| `celdt.library` | host JPEG/PNG decoding and z.library decompression |
+| `celfs.kmod` | the file system for `celeritas-fs` (in the Kickstart) |
+| `CelProbe` | loads the libraries at boot |
+| `CelInstall` | installs/uninstalls the parts |
+| `celeritasprobe [BENCHMARK] [DIR=drawer]` | status and benchmarks |
+
+## Graphics drivers
+
+Celeritas does not need any particular graphics driver: every graphics card
+QEMU offers the AmigaOne machine works as on standard QEMU. *Vividus* (a
+separate AmigaOS 4 driver for virtio-gpu, not part of Celeritas and not
+publicly available yet) uses Celeritas's host 2D, the refresh rate and the
+faster virtio paths when it runs on Celeritas, and works without them on
+standard QEMU. Without Vividus those features are simply unused.

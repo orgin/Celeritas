@@ -60,13 +60,19 @@ stock QEMU and on Celeritas.
 
 ## Installing
 
-`amigaos/package/make_lha.sh` builds `Celeritas.lha` (the libraries, CelProbe,
-celeritasprobe and `CelInstall`) and copies it to the releases folder. On the
-AmigaOS side, `CelInstall` in the unpacked drawer does everything below
-(`CelInstall UNINSTALL` undoes it, restoring `S:Network-Startup` from the
-copy it keeps). By hand:
+The user guide is [docs/setup.md](../docs/setup.md). In short:
 
-Copy `bsdsocket.library`, `celaccel.library` and `celdt.library` to `SYS:Celeritas/` and
-`CelProbe` to `C:`. In the startup script, run `C:CelProbe` where Roadshow
-would be started, and start Roadshow only when CelProbe returns 5. Start QEMU
-with `-nic none -device celeritas-net -device celeritas-accel`.
+- `AMISSL_SDK_DIR=<AmiSSL 5 SDK> sh amigaos/package/make_lha.sh` builds
+  `amigaos/package/dist/Celeritas.lha` (the three libraries, CelProbe,
+  celeritasprobe and CelInstall).
+- On the Amiga, `CelInstall` in the unpacked drawer copies the libraries to
+  `SYS:Celeritas/` and the commands to `C:`, puts `C:CelProbe` in
+  `S:Startup-Sequence` before the DOS drivers are mounted (so the Celeritas
+  `bsdsocket.library` is loaded before any handler opens one), and in
+  `S:Network-Startup` starts Roadshow only when CelProbe returns 5 (no
+  Celeritas network device). Originals are kept; `CelInstall UNINSTALL`
+  restores them.
+- celfs goes into the Kickstart: `tools/mkkick.py SRC.zip DST.zip` adds
+  `build/celfs-handler` as `Kickstart/celfs.kmod` after fastfilesystem.
+- QEMU: `-device celeritas-accel`, `-nic none -device celeritas-net`, and
+  `-device celeritas-fs,drive=ID,unit=N` per disk.

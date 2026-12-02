@@ -8,15 +8,31 @@ changes that make the emulated AmigaOS 4 machine faster.
 Celeritas is based on QEMU but is not part of the QEMU project and is not
 endorsed by it. QEMU is a trademark of Fabrice Bellard.
 
+## Documentation
+
+- [docs/setup.md](docs/setup.md): setting up an AmigaOS 4.1 system on
+  Celeritas, step by step (build, Kickstart, the AmigaOS parts, the command
+  line, checking it).
+- [docs/reference.md](docs/reference.md): every device, option, speed-up and
+  environment switch.
+- [docs/development.md](docs/development.md): the tree, building, tests,
+  profiling and the rules the code follows.
+- [amigaos/README.md](amigaos/README.md): the AmigaOS programs and libraries.
+
+Every Celeritas part is optional: without a device or AmigaOS part, AmigaOS
+does that work itself, and the same disk boots on standard QEMU and on real
+hardware.
+
 ## Status
 
 The tree is QEMU 11.0.1 with everything removed that the AmigaOS 4 build does
 not use, plus speed changes for AmigaOS 4: faster PowerPC emulation (TLB
-congruence-class flushes, the kernel's MSR helper without the `sc` round trip,
-idle-loop halting, indirect-jump site caches, AltiVec, MMIO without the global
-lock for regions marked lockless), and three devices that
-hand work to the host, with their AmigaOS 4 side in `amigaos/` (see
-`amigaos/README.md`).
+congruence-class flushes, fast system calls, the kernel's MSR helper without
+the `sc` round trip, idle-loop halting, jump caches for indirect jumps and
+cross-page branches with a shared table, recognised AmiSSL routines done by
+the host, AltiVec, MMIO without the global lock for regions marked
+lockless), and three devices that hand work to the host, with their AmigaOS
+4 side in `amigaos/` (see `amigaos/README.md`).
 
 ## What is included
 
@@ -41,25 +57,21 @@ The Celeritas devices:
 
 - `celeritas-fs,drive=ID[,unit=N,devname=NAME,cache-mb=64,meta-mb=64]`:
   AmigaDOS file systems (OFS/FFS, DOS\0 to DOS\7) of a drive's partitions
-  done by the host. Writes are queued and committed asynchronously; the
+  done by the host; one device per drive, any number of drives. The AmigaOS
+  side is `celfs.kmod` in the Kickstart (`tools/mkkick.py`). Writes are queued and committed asynchronously; the
   root's "bitmap valid" flag is cleared while a volume has unwritten
   changes, and a volume found invalid at mount is validated (its bitmap
   rebuilt from the directory tree), as FFS does.
 - `celeritas-net[,host-loopback=on|off]`: the guest's sockets are host
   sockets (IPv4 TCP, UDP and ICMP echo only). `host-loopback=off` keeps
   guest programs away from services on the host's 127.0.0.0/8.
-- `celeritas-accel`: memory copies and fills and 2D drawing done by the host. A
-  display driver registers its board memory once; fills, copies with
-  minterms, 1-bit templates, patterns, lines and alpha composites are then
-  one register write each, drawn by the host CPU exactly as the guest's own
-  code draws them (`hw/misc/celeritas_2d.c`, host test
-  `tests/celeritas-2d`). Its registers are served without QEMU's global
-  lock: under TCG, MMIO regions marked lockless no longer take it.
-  Version 3 adds bulk encryption ("host crypto"): AES-CTR and AES-GCM
-  for the guest's TLS/SSH library, done with the host's libcrypto (AES-NI)
-  and a PCLMULQDQ GHASH (`hw/misc/celeritas_crypto.c`, host test
-  `tests/celeritas-crypto`). Built in when the host has libcrypto; a guest
-  AmiSSL with `amigaos/amissl/0001-celeritas-host-crypto.patch` uses it.
+- `celeritas-accel`: work the guest hands to the host, by version: memory
+  copies (1), 2D drawing for a display driver (2), AES-CTR/GCM with the
+  host's libcrypto (3), memory fills (4), host-side status for
+  celeritasprobe (5), JPEG/PNG decoding exactly as AmigaOS 4's datatypes do
+  (6), zlib decompression for z.library (7). Its registers are served
+  without QEMU's global lock. Details and exactness rules:
+  [docs/reference.md](docs/reference.md#celeritas-accel-pci-1b3600cf).
 
 Display refresh to the guest: the SDL display passes the refresh rate of the
 monitor its window is on (updated when the window moves to another display),
@@ -99,6 +111,12 @@ device, savevm and migration are refused.
 Host side: TCG, OpenGL with virglrenderer, SDL, GTK, VNC, egl-headless,
 user-mode networking (slirp), on Linux hosts.
 
+Graphics: every graphics card QEMU offers the AmigaOne machine works as on
+standard QEMU. Host 2D, the monitor refresh rate in the EDID and the faster
+virtio paths are used by Vividus, a separate AmigaOS 4 driver for virtio-gpu
+(not part of Celeritas, not publicly available yet); without it they simply
+go unused.
+
 Firmware files in `pc-bios/`: the option ROMs that `e1000e`, `e1000`,
 `rtl8139` and `ati-vga` load (`efi-*.rom`, `vgabios-ati.bin`), the Sam460ex
 U-Boot (`u-boot-sam460.bin`), the Pegasos II firmware (`vof.bin`) and the
@@ -107,8 +125,11 @@ device trees in `pc-bios/dtb/`.
 ## Building
 
 Needs the usual QEMU build dependencies: a C compiler, Python 3, Meson and
-Ninja (Meson comes with the tree), GLib, pixman, libslirp, libfdt, and for
-the displays SDL2, GTK 3, libepoxy, libgbm and virglrenderer.
+Ninja (Meson comes with the tree), GLib, pixman, zlib, libslirp, libfdt, and
+for the displays SDL2, GTK 3, libepoxy, libgbm and virglrenderer. Optional:
+libcrypto (host crypto, AmiSSL routines), libjpeg and libpng (host picture
+decoding); without them those features are simply absent. Package names:
+[docs/setup.md](docs/setup.md#2-build-celeritas).
 
 ```
 ./configure --target-list=ppc-softmmu --enable-opengl --enable-virglrenderer \
