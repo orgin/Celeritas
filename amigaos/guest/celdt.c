@@ -47,6 +47,7 @@
 #define VERSION 1
 #define REVISION 0
 #define VSTRING "celdt.library 1.0 (2.12.2026) Celeritas"
+static const char __attribute__((used)) verstag[] = "$VER: " VSTRING;
 
 struct ExecIFace *IExec;
 static struct DOSIFace *IDOS;

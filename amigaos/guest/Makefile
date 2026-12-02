@@ -5,7 +5,7 @@ SDK = /opt/ppc-amigaos/ppc-amigaos/SDK/include
 LIBFLAGS = -O2 -Wall -Wno-unused-parameter -fno-builtin -nostdlib -nostartfiles \
 	-I../../include/hw/misc -I$(SDK)/netinclude
 
-all: build/bsdsocket.library build/celaccel.library build/celdt.library build/CelProbe build/timeit build/crc32 build/memtest build/ifprobe build/copybench build/memtest4 build/celfs-handler build/treecrc build/fsinfo build/dosbench build/nametest build/ifdump build/primbench build/allocbench build/dostrace build/walkbench build/matchtrace build/notifytest build/modtest build/h2dbench build/readbench build/dtbench build/dtattrs
+all: build/bsdsocket.library build/celaccel.library build/celdt.library build/CelProbe build/CelInstall build/timeit build/crc32 build/memtest build/ifprobe build/copybench build/memtest4 build/celfs-handler build/treecrc build/fsinfo build/dosbench build/nametest build/ifdump build/primbench build/allocbench build/dostrace build/walkbench build/matchtrace build/notifytest build/modtest build/h2dbench build/readbench build/dtbench build/dtattrs
 
 # needs the AmiSSL 5 SDK (AMISSL_SDK=.../AmiSSL/Developer); not part of 'all'
 AMISSL_SDK ?= /amissl-sdk/AmiSSL/Developer
@@ -19,6 +19,11 @@ build/celdt.library: celdt.c ../../include/hw/misc/celeritas_accel.h
 	@mkdir -p build
 	$(CC) $(LIBFLAGS) -o $@.debug celdt.c -lgcc
 	ppc-amigaos-strip --strip-all -R .comment -o $@ $@.debug
+
+build/CelInstall: celinstall.c
+	@mkdir -p build
+	$(CC) -mcrt=newlib -O2 -Wall -o $@ celinstall.c
+	ppc-amigaos-strip $@
 
 build/CelProbe: celprobe.c
 	@mkdir -p build

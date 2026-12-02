@@ -45,7 +45,7 @@
 #include "celeritas_net.h"
 #include "eclock.h"
 
-#define VSTRING "celeritasprobe 1.0 (2.12.2026)"
+#define VSTRING "celeritasprobe 1.1 (2.12.2026)"
 static const char USED verstag[] = "$VER: " VSTRING;
 
 /* opened only when present (AmiSSL stubs and bsdsocket use these) */
@@ -129,7 +129,10 @@ static BOOL accel_info(void)
         return FALSE;
     }
     memcpy(info, blk, sizeof info);
-    info[CA_I_WORDS - 1] &= 0xffffff00; /* the name ends here at the latest */
+    info[CA_I_NAME + CA_I_NAMELEN / 4 - 1] &= 0xffffff00; /* the name ends here at the latest */
+    if (ca_version < 6) {
+        info[CA_I_IMAGES] = 0;
+    }
     return TRUE;
 }
 
@@ -147,7 +150,8 @@ static BOOL in_memory(struct List *list, const char *name, uint16 *ver, uint16 *
         *rev = l->lib_Revision;
         if (id) {
             const char *is = l->lib_IdString ? (const char *)l->lib_IdString : "";
-            if (!strncmp(is, "$VER: ", 6)) {
+            /* written so that no second version tag ends up in this program */
+            if (is[0] == '$' && !strncmp(is + 1, "VER: ", 5)) {
                 is += 6;
             }
             snprintf(id, idlen, "%s", is);
@@ -203,9 +207,10 @@ static void status_host(void)
     row("Host memory fills", "%s", onoff(ca_version >= 4 && (ca_caps & CA_CAP_FILL)));
     row("Host 2D drawing", "%s", onoff(ca_version >= 2 && (ca_caps & CA_CAP_2D)));
     row("Host crypto", "%s", onoff(ca_version >= 3 && (ca_caps & CA_CAP_CRYPTO)));
+    row("Host picture decoding", "%s", onoff(ca_version >= 6 && (ca_caps & CA_CAP_IMAGE)));
     if (have_info) {
-        row("Used since boot", "%lu copies, %lu fills, %lu 2D operations, %lu crypto requests", info[CA_I_COPIES],
-            info[CA_I_FILLS], info[CA_I_BLITS], info[CA_I_CRYPTOS]);
+        row("Used since boot", "%lu copies, %lu fills, %lu 2D operations, %lu crypto requests, %lu pictures",
+            info[CA_I_COPIES], info[CA_I_FILLS], info[CA_I_BLITS], info[CA_I_CRYPTOS], info[CA_I_IMAGES]);
     }
 
     printf("\nCPU emulation (host side)\n");
@@ -289,6 +294,7 @@ static void status_guest(void)
     char id[80];
     printf("\nGuest libraries\n");
     row("celaccel.library", "%s", lib_loaded("celaccel.library", &v, &r, id, sizeof id) ? id : "not loaded");
+    row("celdt.library", "%s", lib_loaded("celdt.library", &v, &r, id, sizeof id) ? id : "not loaded");
     if (lib_loaded("amisslmaster.library", &v, &r, NULL, 0)) {
         uint16 v2 = 0, r2 = 0;
         BOOL ssl = lib_loaded("amissl.library", &v2, &r2, NULL, 0);
@@ -741,8 +747,8 @@ int main(void)
         bench_net();
         if (have_info && accel_info()) {
             printf("\n");
-            row("Device use since boot", "%lu copies, %lu fills, %lu 2D operations, %lu crypto requests",
-                info[CA_I_COPIES], info[CA_I_FILLS], info[CA_I_BLITS], info[CA_I_CRYPTOS]);
+            row("Device use since boot", "%lu copies, %lu fills, %lu 2D operations, %lu crypto requests, %lu pictures",
+                info[CA_I_COPIES], info[CA_I_FILLS], info[CA_I_BLITS], info[CA_I_CRYPTOS], info[CA_I_IMAGES]);
             if (info[CA_I_HOSTFEAT] & CA_HF_FUNCS) {
                 char list[200] = "";
                 for (int i = 0; i < (int)(sizeof fn_names / sizeof fn_names[0]); i++) {

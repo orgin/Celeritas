@@ -1,0 +1,55 @@
+Short:        Celeritas guest parts for AmigaOS 4.1
+Author:       orgin
+Type:         util/sys
+Version:      @DATE@
+Requires:     AmigaOS 4.1 FE, the Celeritas QEMU (celeritas-accel, celeritas-net)
+Architecture: ppc-amigaos
+
+The AmigaOS side of Celeritas, the QEMU made faster for AmigaOS 4. Each
+part starts only when QEMU has its device; on any other QEMU or machine
+nothing changes, and the same disk boots as before.
+
+Contents
+
+  Libs/bsdsocket.library  sockets done by the host (device celeritas-net):
+                          replaces Roadshow when the device is there
+  Libs/celaccel.library   memory copies and fills done by the host
+                          (device celeritas-accel)
+  Libs/celdt.library      JPEG and PNG pictures decoded by the host, with
+                          exactly the pixels jpeg.datatype and png.datatype
+                          produce (celeritas-accel version 6)
+  C/CelProbe              loads the parts above at boot
+  C/celeritasprobe        shows every Celeritas feature and whether it is
+                          active; "celeritasprobe BENCHMARK" also times them
+  CelInstall              installs and uninstalls
+
+The file system part (celfs) is not here: it is in Kickstart-celeritas.zip.
+
+Installing
+
+  In a Shell, in this drawer:   CelInstall
+
+It copies the libraries to SYS:Celeritas/ and the commands to C:, and
+changes S:Network-Startup once (the original is kept as
+S:Network-Startup.pre-celeritas): CelProbe runs first, and Roadshow
+(AddNetInterface) only when CelProbe finds no Celeritas network device.
+Reboot afterwards; then run celeritasprobe.
+
+Uninstalling
+
+  CelInstall UNINSTALL          (restores S:Network-Startup)
+
+QEMU options
+
+  -device celeritas-accel       copies, fills, host 2D, host crypto, pictures
+  -nic none -device celeritas-net
+                                the Celeritas network (instead of e1000e)
+
+Without celeritas-net (e.g. with the emulated e1000e card), Roadshow starts
+as before and the other parts still work.
+
+History
+
+  @DATE@  first package: bsdsocket.library @BSD@, celaccel.library @ACC@,
+              celdt.library @DT@, CelProbe @PROBE@, celeritasprobe @CP@,
+              CelInstall @INST@

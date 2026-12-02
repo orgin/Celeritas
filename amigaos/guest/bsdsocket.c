@@ -35,6 +35,7 @@
 #define VERSION 4
 #define REVISION 901
 #define VSTRING "bsdsocket.library 4.901 (30.11.2026) Celeritas"
+static const char __attribute__((used)) verstag[] = "$VER: " VSTRING;
 
 /* errno values (Roadshow's sys/errno.h) */
 #define E_INTR 4

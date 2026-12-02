@@ -678,6 +678,7 @@ static void ca_hostinfo(CAState *s, CPUState *cpu, uint32_t va)
     w[CA_I_FILLS] = s->fills;
     w[CA_I_BLITS] = s->blits;
     w[CA_I_CRYPTOS] = s->cryptos;
+    w[CA_I_IMAGES] = s->images;
     char name[CA_I_NAMELEN] = { 0 };
     snprintf(name, sizeof name, "Celeritas %s, %s", QEMU_VERSION, __DATE__);
     for (int i = 0; i < CA_I_NAMELEN / 4; i++) {

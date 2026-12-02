@@ -30,6 +30,7 @@
 #define VERSION 1
 #define REVISION 2
 #define VSTRING "celaccel.library 1.2 (1.12.2026) Celeritas"
+static const char __attribute__((used)) verstag[] = "$VER: " VSTRING;
 
 /*
  * Smaller copies cost less on the guest CPU than the trip to the device.

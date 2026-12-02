@@ -1,7 +1,8 @@
 /*
  * CelProbe: loads the Celeritas bsdsocket.library when QEMU has the
  * Celeritas socket device. Return code 0: loaded, the system uses it;
- * 5 (WARN): no device, start Roadshow as usual. Then the optional parts:
+ * 5 (WARN): no device, start Roadshow as usual. Then, either way, the
+ * optional parts:
  * celaccel.library (host memory copies and fills) and celdt.library (host
  * datatypes: JPEG and PNG decoded by the host), each only with its device.
  *
@@ -9,6 +10,9 @@
  */
 #include <stdio.h>
 #include <proto/exec.h>
+
+#define VSTRING "CelProbe 1.1 (2.12.2026)"
+static const char __attribute__((used)) verstag[] = "$VER: " VSTRING;
 
 /* celdt.library's "main" interface */
 struct CelDTIFace {
@@ -22,16 +26,19 @@ struct CelDTIFace {
 
 int main(void)
 {
+    int rc = 0;
     struct Library *lib = IExec->OpenLibrary("SYS:Celeritas/bsdsocket.library", 4);
     if (lib == NULL) {
         printf("CelProbe: no Celeritas socket device\n");
-        return 5;
+        rc = 5;
+    } else {
+        printf("CelProbe: %s\n", (char *)lib->lib_IdString);
+        IExec->CloseLibrary(lib); /* stays in memory: it is never unloaded */
     }
-    printf("CelProbe: %s\n", (char *)lib->lib_IdString);
-    IExec->CloseLibrary(lib); /* stays in memory: it is never unloaded */
-    /* the accelerator is optional: without its device the library does not
-       start. It also patches the C libraries that are in memory, so clib4
-       is loaded first (when there is one). */
+    /* the optional parts, also without the socket device (a system on the
+       emulated network card): each starts only with its device. The
+       accelerator also patches the C libraries that are in memory, so
+       clib4 is loaded first (when there is one). */
     struct Library *clib4 = IExec->OpenLibrary("clib4.library", 2);
     lib = IExec->OpenLibrary("SYS:Celeritas/celaccel.library", 1);
     if (clib4) {
@@ -55,5 +62,5 @@ int main(void)
     if (lib) {
         IExec->CloseLibrary(lib);
     }
-    return 0;
+    return rc;
 }

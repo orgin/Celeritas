@@ -85,6 +85,7 @@
  *   CA_I_FILLS     2D operations, crypto requests (each wraps at 2^32)
  *   CA_I_BLITS
  *   CA_I_CRYPTOS
+ *   CA_I_IMAGES    (version 6, after the name) pictures decoded since boot
  *   CA_I_NAME      32 bytes: the host build, NUL-terminated ("Celeritas
  *                  11.0.1, Dec  2 2026": QEMU version, build date)
  *
@@ -266,7 +267,8 @@
 #define CA_I_CRYPTOS     8
 #define CA_I_NAME        9
 #define CA_I_NAMELEN     32
-#define CA_I_WORDS       (CA_I_NAME + CA_I_NAMELEN / 4)
+#define CA_I_IMAGES      (CA_I_NAME + CA_I_NAMELEN / 4) /* version 6: pictures decoded */
+#define CA_I_WORDS       (CA_I_IMAGES + 1)
 
 #define CA_HF_IDLE        (1u << 0) /* idle loops wait on the host (CELERITAS_IDLE) */
 #define CA_HF_FAST_SC     (1u << 1) /* fast system calls (CELERITAS_FAST_SC) */
