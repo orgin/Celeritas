@@ -23,7 +23,7 @@ foreach m : [
   ['sdl', sdl, files('sdlaudio.c')],
   ['jack', jack, files()],
   ['sndio', sndio, files('sndioaudio.c')],
-  ['pipewire', pipewire, files()],
+  ['pipewire', pipewire, files('pwaudio.c')],
   ['spice', spice, files()]
 ]
   if m[1].found()

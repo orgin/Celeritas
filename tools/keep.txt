@@ -72,6 +72,7 @@ audio/mixeng_template.h
 audio/noaudio.c
 audio/ossaudio.c
 audio/paaudio.c
+audio/pwaudio.c
 audio/rate_template.h
 audio/sdlaudio.c
 audio/sndioaudio.c
