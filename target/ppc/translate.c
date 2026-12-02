@@ -3693,6 +3693,7 @@ static void gen_lookup_site_and_goto_ptr(DisasContext *ctx)
         gen_lookup_and_goto_ptr(ctx);
         return;
     }
+    site->from = ctx->cia;
     TCGv_i64 pc = tcg_temp_new_i64();
     tcg_gen_extu_tl_i64(pc, cpu_nip);
     tcg_gen_lookup_site_and_goto_ptr(site, pc);

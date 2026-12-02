@@ -2554,11 +2554,51 @@ void tcg_gen_goto_tb(unsigned idx)
     tcg_gen_op1i(INDEX_op_goto_tb, 0, idx);
 }
 
+/* jumps into the entry's block when it is valid for pc; else to miss */
+static void gen_site_entry(TCGv_ptr sp, TCGv_i64 pc, TCGLabel *miss, size_t o_pc, size_t o_tb, size_t o_genp,
+                           size_t o_gen, bool check_flags)
+{
+    TCGv_i64 have = tcg_temp_new_i64();
+    TCGv_ptr tbp = tcg_temp_new_ptr();
+    TCGv_ptr gp = tcg_temp_new_ptr();
+    TCGv_i32 a = tcg_temp_new_i32();
+    TCGv_i64 ga = tcg_temp_new_i64();
+    TCGv_i64 gb = tcg_temp_new_i64();
+    TCGv_ptr code = tcg_temp_new_ptr();
+
+    tcg_gen_ld_i64(have, sp, o_pc);
+    tcg_gen_brcond_i64(TCG_COND_NE, have, pc, miss);
+    tcg_gen_ld_ptr(tbp, sp, o_tb);
+    tcg_gen_ld_i32(a, tbp, offsetof(TranslationBlock, cflags));
+    tcg_gen_andi_i32(a, a, CF_INVALID);
+    tcg_gen_brcondi_i32(TCG_COND_NE, a, 0, miss);
+    if (check_flags) {
+        /* a shared entry may hold a block made for another CPU state
+           (privilege, MMU): it must be this block's own */
+        TCGv_i32 fl = tcg_temp_new_i32();
+        TCGv_i64 cb = tcg_temp_new_i64();
+        tcg_gen_ld_i32(fl, tbp, offsetof(TranslationBlock, cflags));
+        tcg_gen_brcondi_i32(TCG_COND_NE, fl, tcg_ctx->gen_tb->cflags, miss);
+        tcg_gen_ld_i32(fl, tbp, offsetof(TranslationBlock, flags));
+        tcg_gen_brcondi_i32(TCG_COND_NE, fl, tcg_ctx->gen_tb->flags, miss);
+        tcg_gen_ld_i64(cb, tbp, offsetof(TranslationBlock, cs_base));
+        tcg_gen_brcondi_i64(TCG_COND_NE, cb, tcg_ctx->gen_tb->cs_base, miss);
+    }
+    tcg_gen_ld_ptr(gp, sp, o_genp);
+    tcg_gen_ld_i64(ga, gp, 0);
+    tcg_gen_ld_i64(gb, sp, o_gen);
+    tcg_gen_brcond_i64(TCG_COND_NE, ga, gb, miss);
+    tcg_gen_ld_ptr(code, tbp, offsetof(TranslationBlock, tc.ptr));
+    tcg_gen_op1i(INDEX_op_goto_ptr, TCG_TYPE_PTR, tcgv_ptr_arg(code));
+}
+
 /*
  * Celeritas: as tcg_gen_lookup_and_goto_ptr, for an indirect jump with a
  * site cache (exec/tb-site.h): pc is the target address, as the CPU state
- * will have it. A hit (same pc, block still valid, its page's TLB class
- * generation unchanged) jumps straight into the block.
+ * will have it. A hit on either of the site's entries, or on the shared
+ * table's entry for pc (same pc, block still valid, its page's TLB class
+ * generation unchanged; for the table also the same block flags) jumps
+ * straight into the block; otherwise helper_lookup_tb_site.
  */
 void tcg_gen_lookup_site_and_goto_ptr(void *site, TCGv_i64 pc)
 {
@@ -2569,27 +2609,33 @@ void tcg_gen_lookup_site_and_goto_ptr(void *site, TCGv_i64 pc)
     plugin_gen_disable_mem_helpers();
 
     TCGv_ptr sp = tcg_constant_ptr(site);
+    TCGLabel *second = gen_new_label();
     TCGLabel *miss = gen_new_label();
-    TCGv_i64 have = tcg_temp_new_i64();
-    TCGv_ptr tbp = tcg_temp_new_ptr();
-    TCGv_ptr gp = tcg_temp_new_ptr();
-    TCGv_i32 a = tcg_temp_new_i32();
-    TCGv_i64 ga = tcg_temp_new_i64();
-    TCGv_i64 gb = tcg_temp_new_i64();
     TCGv_ptr code = tcg_temp_new_ptr();
 
-    tcg_gen_ld_i64(have, sp, offsetof(TBSite, pc));
-    tcg_gen_brcond_i64(TCG_COND_NE, have, pc, miss);
-    tcg_gen_ld_ptr(tbp, sp, offsetof(TBSite, tb));
-    tcg_gen_ld_i32(a, tbp, offsetof(TranslationBlock, cflags));
-    tcg_gen_andi_i32(a, a, CF_INVALID);
-    tcg_gen_brcondi_i32(TCG_COND_NE, a, 0, miss);
-    tcg_gen_ld_ptr(gp, sp, offsetof(TBSite, genp));
-    tcg_gen_ld_i64(ga, gp, 0);
-    tcg_gen_ld_i64(gb, sp, offsetof(TBSite, gen));
-    tcg_gen_brcond_i64(TCG_COND_NE, ga, gb, miss);
-    tcg_gen_ld_ptr(code, tbp, offsetof(TranslationBlock, tc.ptr));
-    tcg_gen_op1i(INDEX_op_goto_ptr, TCG_TYPE_PTR, tcgv_ptr_arg(code));
+    gen_site_entry(sp, pc, second, offsetof(TBSite, pc), offsetof(TBSite, tb), offsetof(TBSite, genp),
+                   offsetof(TBSite, gen), false);
+    gen_set_label(second);
+    if (tb_table_on()) {
+        TCGLabel *table = gen_new_label();
+        gen_site_entry(sp, pc, table, offsetof(TBSite, pc2), offsetof(TBSite, tb2), offsetof(TBSite, genp2),
+                       offsetof(TBSite, gen2), false);
+        gen_set_label(table);
+        /* the shared table: entry (pc >> 2) & mask */
+        TCGv_i64 idx = tcg_temp_new_i64();
+        TCGv_ptr ep = tcg_temp_new_ptr();
+        tcg_gen_shri_i64(idx, pc, 2);
+        tcg_gen_andi_i64(idx, idx, (1 << TB_TABLE_BITS) - 1);
+        QEMU_BUILD_BUG_ON(sizeof(TBEntry) != 32);
+        tcg_gen_shli_i64(idx, idx, 5);
+        tcg_gen_trunc_i64_ptr(ep, idx);
+        tcg_gen_add_ptr(ep, ep, tcg_constant_ptr(tb_table));
+        gen_site_entry(ep, pc, miss, offsetof(TBEntry, pc), offsetof(TBEntry, tb), offsetof(TBEntry, genp),
+                       offsetof(TBEntry, gen), true);
+    } else {
+        gen_site_entry(sp, pc, miss, offsetof(TBSite, pc2), offsetof(TBSite, tb2), offsetof(TBSite, genp2),
+                       offsetof(TBSite, gen2), false);
+    }
     gen_set_label(miss);
     gen_helper_lookup_tb_site(code, tcg_env, sp);
     tcg_gen_op1i(INDEX_op_goto_ptr, TCG_TYPE_PTR, tcgv_ptr_arg(code));
