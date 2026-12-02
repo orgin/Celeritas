@@ -964,7 +964,7 @@ static void ca_class_init(ObjectClass *klass, const void *data)
     k->device_id = CA_DEVICE_ID;
     k->revision = 1;
     k->class_id = PCI_CLASS_OTHERS;
-    dc->desc = "Celeritas accelerator (memory copies, 2D drawing and bulk encryption done by the host)";
+    dc->desc = "Celeritas accelerator (memory copies and fills, 2D drawing, encryption, JPEG/PNG decoding and zlib done by the host)";
     dc->vmsd = &ca_vmstate;
     set_bit(DEVICE_CATEGORY_MISC, dc->categories);
 }
