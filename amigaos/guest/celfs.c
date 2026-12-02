@@ -41,12 +41,15 @@
 #include <stddef.h>
 #include "celeritas_fs.h"
 
-#define VSTRING "celfs-handler 0.12 (2.12.2026) Celeritas"
+#define VSTRING "celfs-handler 0.13 (2.12.2026) Celeritas"
 static const char USED verstag[] = "$VER: " VSTRING;
 
 struct ExecIFace *IExec;
 struct DOSIFace *IDOS;
-static volatile uint32 *regs; /* the device: shared by all volumes */
+/* the devices, one per drive done by the host (0.13: any number) */
+#define CF_MAXDEV 16
+static volatile uint32 *devs[CF_MAXDEV];
+static int ndevs;
 static BPTR ffs_seglist;      /* the FastFileSystem we stand in for (module use) */
 /* the handler's hand-made segment (module use; see libInit) */
 static struct {
@@ -60,6 +63,7 @@ static struct {
  * through FSV.FSPrivate. Everything in it is used under 'sem'.
  */
 struct Vol {
+    volatile uint32 *regs; /* the device of this volume's drive */
     struct MsgPort *port; /* the vector port's message port, or pr_MsgPort */
     struct FileSystemVectorPort *vp;
     struct SignalSemaphore *sem;
@@ -117,15 +121,20 @@ struct Req {
     uint32 w[CF_RQ_WORDS];
 };
 
-static int32 call(struct Vol *v, struct Req *rq, uint32 op)
+static int32 call_dev(volatile uint32 *regs, uint32 vol, struct Req *rq, uint32 op)
 {
     rq->w[CF_RQ_OP] = op;
-    rq->w[CF_RQ_VOL] = v ? v->vol : 0;
+    rq->w[CF_RQ_VOL] = vol;
     rq->w[CF_RQ_ERROR] = ERROR_ACTION_NOT_KNOWN;
     __asm__ volatile("sync" ::: "memory");
     regs[CF_REG_CALL / 4] = (uint32)rq;
     __asm__ volatile("sync" ::: "memory");
     return (int32)rq->w[CF_RQ_ERROR];
+}
+
+static int32 call(struct Vol *v, struct Req *rq, uint32 op)
+{
+    return call_dev(v->regs, v->vol, rq, op);
 }
 
 static void clear(struct Req *rq)
@@ -2030,39 +2039,54 @@ static BOOL env_set(const char *name)
 
 /* ---- startup ---- */
 
+/* every Celeritas file system device (one per drive); FALSE when none */
 static BOOL find_device(void)
 {
+    if (ndevs) {
+        return TRUE;
+    }
     struct Library *ExpansionBase = IExec->OpenLibrary("expansion.library", 50);
     struct PCIIFace *IPCI =
         ExpansionBase ? (struct PCIIFace *)IExec->GetInterface(ExpansionBase, "pci", 1, NULL) : NULL;
-    if (IPCI) {
+    int n = 0;
+    for (uint32 i = 0; IPCI && n < CF_MAXDEV; i++) {
         struct PCIDevice *dev =
-            IPCI->FindDeviceTags(FDT_VendorID, CF_VENDOR_ID, FDT_DeviceID, CF_DEVICE_ID, TAG_DONE);
-        if (dev) {
-            /* shared: every mounted celfs partition talks to the same device */
-            dev->WriteConfigWord(PCI_COMMAND, dev->ReadConfigWord(PCI_COMMAND) | PCI_COMMAND_MEMORY);
-            struct PCIResourceRange *rr = dev->GetResourceRange(0);
-            if (rr) {
-                regs = (volatile uint32 *)rr->BaseAddress;
-                dev->FreeResourceRange(rr);
-            }
-            IPCI->FreeDevice(dev);
+            IPCI->FindDeviceTags(FDT_VendorID, CF_VENDOR_ID, FDT_DeviceID, CF_DEVICE_ID, FDT_Index, i, TAG_DONE);
+        if (!dev) {
+            break;
         }
+        /* shared: every celfs volume of this drive talks to this device */
+        dev->WriteConfigWord(PCI_COMMAND, dev->ReadConfigWord(PCI_COMMAND) | PCI_COMMAND_MEMORY);
+        struct PCIResourceRange *rr = dev->GetResourceRange(0);
+        volatile uint32 *r = NULL;
+        if (rr) {
+            r = (volatile uint32 *)rr->BaseAddress;
+            dev->FreeResourceRange(rr);
+        }
+        IPCI->FreeDevice(dev);
+        if (r && r[CF_REG_MAGIC / 4] == CF_MAGIC && r[CF_REG_VERSION / 4] == CF_VERSION) {
+            devs[n++] = r;
+        } else if (r) {
+            IExec->DebugPrintF("[celfs] device at %p: magic %08lx version %ld\n", r, r[CF_REG_MAGIC / 4],
+                               r[CF_REG_VERSION / 4]);
+        }
+    }
+    if (IPCI) {
         IExec->DropInterface((struct Interface *)IPCI);
     }
     if (ExpansionBase) {
         IExec->CloseLibrary(ExpansionBase);
     }
-    if (!regs) {
+    if (!n) {
         IExec->DebugPrintF("[celfs] no Celeritas file system device (PCI %04lx:%04lx)\n", (uint32)CF_VENDOR_ID,
                            (uint32)CF_DEVICE_ID);
         return FALSE;
     }
-    if (regs[CF_REG_MAGIC / 4] != CF_MAGIC || regs[CF_REG_VERSION / 4] != CF_VERSION) {
-        IExec->DebugPrintF("[celfs] device at %p: magic %08lx version %ld\n", regs, regs[CF_REG_MAGIC / 4],
-                           regs[CF_REG_VERSION / 4]);
-        return FALSE;
+    IExec->Forbid();
+    if (!ndevs) {
+        ndevs = n;
     }
+    IExec->Permit();
     return TRUE;
 }
 
@@ -2104,7 +2128,13 @@ static int32 startup(struct Vol *v, struct DosPacket *pkt)
     char devname[64];
     bstr(fssm->fssm_Device, devname, sizeof devname);
     rq.w[CF_RQ_NAME] = (uint32)devname;
-    int32 e = call(NULL, &rq, CF_OP_MOUNT);
+    /* the device whose drive this partition is on (the others answer
+       ERROR_NO_DISK: not their drive) */
+    int32 e = ERROR_NO_DISK;
+    for (int i = 0; i < ndevs && e == ERROR_NO_DISK; i++) {
+        e = call_dev(devs[i], 0, &rq, CF_OP_MOUNT);
+        v->regs = devs[i];
+    }
     if (e && e != ERROR_NOT_A_DOS_DISK) {
         if (e != ERROR_NO_DISK) {
             IExec->DebugPrintF("[celfs] mount failed: %ld\n", e);
@@ -3784,7 +3814,10 @@ static const CONST_APTR libInterfaces[] = { lib_managerTags, NULL };
  */
 static void reset_statics(void)
 {
-    regs = NULL;
+    for (int i = 0; i < CF_MAXDEV; i++) {
+        devs[i] = NULL;
+    }
+    ndevs = 0;
     ffs_seglist = 0;
     for (int i = 0; i < EXD_CACHE_MAX; i++) {
         exd_cache[i] = NULL;
@@ -3825,7 +3858,7 @@ static struct Library *libInit(struct Library *lib, BPTR seglist, struct ExecIFa
     lib->lib_Node.ln_Name = (STRPTR) "celfs.library";
     lib->lib_Flags = LIBF_SUMUSED | LIBF_CHANGED;
     lib->lib_Version = 0;
-    lib->lib_Revision = 12;
+    lib->lib_Revision = 13;
     lib->lib_IdString = (STRPTR)VSTRING;
     if (!find_device()) {
         return NULL;
