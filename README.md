@@ -135,7 +135,7 @@ decoding); without them those features are simply absent. Package names:
 ./configure --target-list=ppc-softmmu --enable-opengl --enable-virglrenderer \
     --enable-slirp --enable-sdl --enable-gtk --enable-vnc \
     --disable-docs --disable-rust --disable-tools --disable-guest-agent
-make
+make -j$(nproc)
 ```
 
 The result is `build/qemu-system-ppc`. `make install` installs it with its

@@ -8,3 +8,6 @@ common_ss.add(when: 'CONFIG_TCG', if_true: files(
 common_ss.add(files('disas-common.c'))
 system_ss.add(files('disas-mon.c'))
 specific_ss.add(capstone)
+# Celeritas: capstone (host disassembly for -d) is kept: configure finds it
+# when installed, and without this file the build failed (2026-12-02)
+common_ss.add(when: capstone, if_true: [files('capstone.c'), capstone])

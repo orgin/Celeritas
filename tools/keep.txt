@@ -319,6 +319,7 @@ crypto/tlssession.c
 crypto/trace-events
 crypto/trace.h
 crypto/x509-utils.c
+disas/capstone.c
 disas/disas-common.c
 disas/disas-host.c
 disas/disas-internal.h

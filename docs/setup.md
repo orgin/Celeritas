@@ -44,14 +44,15 @@ sudo apt install build-essential python3 ninja-build pkg-config \
 ```
 
 Three of them switch features on and are optional: `libssl-dev` (host
-crypto), `libjpeg-dev` and `libpng-dev` (host picture decoding).
+crypto), `libjpeg-dev` and `libpng-dev` (host picture decoding). Also
+optional: `libcapstone-dev` (host disassembly in QEMU's `-d` debug logs).
 Without them Celeritas builds and runs, and the guest does that work itself.
 
 ```
 ./configure --target-list=ppc-softmmu --enable-opengl --enable-virglrenderer \
     --enable-slirp --enable-sdl --enable-gtk --enable-vnc \
     --disable-docs --disable-rust --disable-tools --disable-guest-agent
-make
+make -j$(nproc)
 ```
 
 The result is `build/qemu-system-ppc`. Run it from the build directory with
