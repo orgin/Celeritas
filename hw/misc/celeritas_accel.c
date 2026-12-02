@@ -639,6 +639,51 @@ static void ca_crypto(CAState *s, CPUState *cpu, uint32_t va)
     req_io(cpu, va + 4 * CA_X_STATUS, x + CA_X_STATUS, 1, true);
 }
 
+/* routines recognised so far (target/ppc/celeritas_funcs.c; absent in
+   builds without it) */
+extern uint32_t celeritas_funcs_found __attribute__((weak));
+
+/* a CELERITAS_* switch that is on unless set to 0, read as its user reads it */
+static bool env_on(const char *name)
+{
+    const char *e = getenv(name);
+    return !(e && *e == '0');
+}
+
+static int env_bits(const char *name, int dflt, int lo)
+{
+    const char *e = getenv(name);
+    int bits = e ? atoi(e) : dflt;
+    return MAX(MIN(bits, 20), lo); /* 32 - TARGET_PAGE_BITS on this target */
+}
+
+static void ca_hostinfo(CAState *s, CPUState *cpu, uint32_t va)
+{
+    uint32_t w[CA_I_WORDS] = { 0 };
+    const char *e = getenv("CELERITAS_FS_SYNC");
+    w[CA_I_STATUS] = CA_DONE;
+    w[CA_I_HOSTFEAT] = (tcg_enabled() && env_on("CELERITAS_IDLE") ? CA_HF_IDLE : 0) |
+                       (tcg_enabled() && env_on("CELERITAS_FAST_SC") ? CA_HF_FAST_SC : 0) |
+                       (tcg_enabled() && env_on("CELERITAS_MSRSC") ? CA_HF_MSRSC : 0) |
+                       (tcg_enabled() && env_on("CELERITAS_TLB_CLASSES") ? CA_HF_TLB_CLASSES : 0) |
+                       (tcg_enabled() && env_on("CELERITAS_FUNCS") ? CA_HF_FUNCS : 0) |
+                       (tcg_enabled() && env_on("CELERITAS_VIRTIO_FASTNOTIFY") ? CA_HF_FASTNOTIFY : 0) |
+                       (!(e && *e == '1') ? CA_HF_FS_ASYNC : 0);
+    w[CA_I_FUNCS] = &celeritas_funcs_found ? qatomic_read(&celeritas_funcs_found) : 0;
+    w[CA_I_TLBMIN] = env_bits("CELERITAS_TLB_MIN_BITS", 10, 6);
+    w[CA_I_TLBMAX] = MAX(env_bits("CELERITAS_TLB_MAX_BITS", 12, 6), (int)w[CA_I_TLBMIN]);
+    w[CA_I_COPIES] = s->copies;
+    w[CA_I_FILLS] = s->fills;
+    w[CA_I_BLITS] = s->blits;
+    w[CA_I_CRYPTOS] = s->cryptos;
+    char name[CA_I_NAMELEN] = { 0 };
+    snprintf(name, sizeof name, "Celeritas %s, %s", QEMU_VERSION, __DATE__);
+    for (int i = 0; i < CA_I_NAMELEN / 4; i++) {
+        w[CA_I_NAME + i] = ldl_be_p(name + 4 * i);
+    }
+    req_io(cpu, va, w, CA_I_WORDS, true);
+}
+
 static void ca_reg_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
 {
     CAState *s = opaque;
@@ -690,6 +735,10 @@ static void ca_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
     }
     if (addr == CA_REG_CRYPTO) {
         ca_crypto(s, cpu, val);
+        return;
+    }
+    if (addr == CA_REG_INFO) {
+        ca_hostinfo(s, cpu, val);
         return;
     }
     if (addr == CA_REG_FILL) {

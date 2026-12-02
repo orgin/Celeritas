@@ -9,14 +9,17 @@
 #include <devices/timer.h>
 
 static struct TimerIFace *ec_ITimer;
+static struct TimeRequest *ec_tr;
+static struct MsgPort *ec_mp;
 
 static double eclock_now(void)
 {
-    static struct TimeRequest *tr;
+    struct TimeRequest *tr = ec_tr;
     if (!ec_ITimer) {
-        struct MsgPort *mp = IExec->AllocSysObject(ASOT_PORT, NULL);
+        struct MsgPort *mp = ec_mp = IExec->AllocSysObject(ASOT_PORT, NULL);
         tr = IExec->AllocSysObjectTags(ASOT_IOREQUEST, ASOIOR_Size, sizeof(struct TimeRequest),
                                        ASOIOR_ReplyPort, mp, TAG_DONE);
+        ec_tr = tr;
         if (!tr || IExec->OpenDevice("timer.device", UNIT_MICROHZ, (struct IORequest *)tr, 0) != 0) {
             return 0;
         }
@@ -25,4 +28,18 @@ static double eclock_now(void)
     struct EClockVal ev;
     uint32 freq = ec_ITimer->ReadEClock(&ev);
     return ((double)ev.ev_hi * 4294967296.0 + ev.ev_lo) / freq;
+}
+
+/* gives the timer back (its port holds a signal) */
+static void __attribute__((unused)) eclock_close(void)
+{
+    if (ec_ITimer) {
+        IExec->DropInterface((struct Interface *)ec_ITimer);
+        IExec->CloseDevice((struct IORequest *)ec_tr);
+        ec_ITimer = NULL;
+    }
+    IExec->FreeSysObject(ASOT_IOREQUEST, ec_tr);
+    IExec->FreeSysObject(ASOT_PORT, ec_mp);
+    ec_tr = NULL;
+    ec_mp = NULL;
 }

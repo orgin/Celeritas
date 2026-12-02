@@ -133,6 +133,14 @@ build/cryptotest6: cryptotest.c
 		-L$(AMISSL6_SDK)/lib/AmigaOS4/newlib -L$(AMISSL6_SDK)/lib/AmigaOS4 -lamisslstubs -lamisslauto
 	ppc-amigaos-strip $@
 
+# the feature/status program; AmiSSL is opened at run time (the SDK only for
+# headers and stubs), so it starts without AmiSSL
+build/celeritasprobe: celeritasprobe.c eclock.h ../../include/hw/misc/celeritas_accel.h
+	@mkdir -p build
+	$(CC) -mcrt=newlib -O2 -Wall -I../../include/hw/misc -I$(AMISSL_SDK)/include -I$(SDK)/netinclude \
+		-o $@ celeritasprobe.c -L$(AMISSL_SDK)/lib/AmigaOS4/newlib -L$(AMISSL_SDK)/lib/AmigaOS4 -lamisslstubs -lauto
+	ppc-amigaos-strip $@
+
 build/cryptotest: cryptotest.c
 	@mkdir -p build
 	$(CC) -mcrt=newlib -O2 -Wall -I$(AMISSL_SDK)/include -o $@ cryptotest.c \

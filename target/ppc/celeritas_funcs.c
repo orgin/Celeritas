@@ -58,6 +58,10 @@ static uint64_t code_hash(const uint8_t *b, uint32_t n)
     return h;
 }
 
+/* routines recognised so far, bit (1 << CEL_FN_*): celeritas-accel's
+   CA_REG_INFO reports it */
+uint32_t celeritas_funcs_found;
+
 int celeritas_func_at(CPUState *cs, target_ulong pc, uint32_t first)
 {
     static int on = -1;
@@ -108,6 +112,7 @@ int celeritas_func_at(CPUState *cs, target_ulong pc, uint32_t first)
             return -1;
         }
         if (code_hash(b, n) == funcs[f].hash) {
+            qatomic_or(&celeritas_funcs_found, 1u << f);
             return f;
         }
     }

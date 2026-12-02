@@ -68,6 +68,26 @@
  *                       of value, like memset, done or refused (nothing
  *                       written) before the write returns.
  *
+ * Version 5 adds what the host does that the guest cannot see (for status
+ * programs):
+ *
+ *   CA_REG_INFO     W   guest virtual address of a struct CAInfo (CA_I_*
+ *                       words), filled before the write returns; status
+ *                       CA_DONE.
+ *
+ *   CA_I_HOSTFEAT  CA_HF_* bits: the host-side speed-ups switched on
+ *   CA_I_FUNCS     bit (1 << n) per guest routine the host has recognised and
+ *                  does itself so far (CA_FN_*; recognition happens when the
+ *                  routine first runs)
+ *   CA_I_TLBMIN    log2 of the soft TLB's smallest and largest table while
+ *   CA_I_TLBMAX    class flushes are used
+ *   CA_I_COPIES    requests done by the device since boot: copies, fills,
+ *   CA_I_FILLS     2D operations, crypto requests (each wraps at 2^32)
+ *   CA_I_BLITS
+ *   CA_I_CRYPTOS
+ *   CA_I_NAME      32 bytes: the host build, NUL-terminated ("Celeritas
+ *                  11.0.1, Dec  2 2026": QEMU version, build date)
+ *
  * A guest checks CA_REG_VERSION >= the version it needs (newer devices keep
  * every older register).
  */
@@ -78,7 +98,7 @@
 #define CA_DEVICE_ID     0x00cf
 
 #define CA_MAGIC         0x43454c41 /* "CELA" */
-#define CA_VERSION       4
+#define CA_VERSION       5
 
 #define CA_REG_MAGIC     0x00
 #define CA_REG_VERSION   0x04
@@ -88,6 +108,7 @@
 #define CA_REG_BLIT      0x14
 #define CA_REG_CRYPTO    0x18
 #define CA_REG_FILL      0x1c
+#define CA_REG_INFO      0x20
 
 #define CA_CAP_COPY      (1u << 0)
 #define CA_CAP_2D        (1u << 1)
@@ -180,6 +201,35 @@
 #define CA_CP_LEN        2
 #define CA_CP_STATUS     3
 #define CA_CP_WORDS      4
+
+/* struct CAInfo */
+#define CA_I_STATUS      0
+#define CA_I_HOSTFEAT    1
+#define CA_I_FUNCS       2
+#define CA_I_TLBMIN      3
+#define CA_I_TLBMAX      4
+#define CA_I_COPIES      5
+#define CA_I_FILLS       6
+#define CA_I_BLITS       7
+#define CA_I_CRYPTOS     8
+#define CA_I_NAME        9
+#define CA_I_NAMELEN     32
+#define CA_I_WORDS       (CA_I_NAME + CA_I_NAMELEN / 4)
+
+#define CA_HF_IDLE        (1u << 0) /* idle loops wait on the host (CELERITAS_IDLE) */
+#define CA_HF_FAST_SC     (1u << 1) /* fast system calls (CELERITAS_FAST_SC) */
+#define CA_HF_MSRSC       (1u << 2) /* fast Disable/Enable/Supervisor (CELERITAS_MSRSC) */
+#define CA_HF_TLB_CLASSES (1u << 3) /* tlbie flushes one congruence class (CELERITAS_TLB_CLASSES) */
+#define CA_HF_FUNCS       (1u << 4) /* recognised routines run on the host (CELERITAS_FUNCS) */
+#define CA_HF_FASTNOTIFY  (1u << 5) /* virtio notifies without the big lock (CELERITAS_VIRTIO_FASTNOTIFY) */
+#define CA_HF_FS_ASYNC    (1u << 6) /* celfs commits in the background (not CELERITAS_FS_SYNC) */
+
+/* CA_I_FUNCS bits */
+#define CA_FN_AES_ENCRYPT 0 /* OpenSSL AES_encrypt */
+#define CA_FN_GCM_GMULT   1 /* gcm_gmult_4bit */
+#define CA_FN_GCM_GHASH   2 /* gcm_ghash_4bit */
+#define CA_FN_GCM_ENC     3 /* CRYPTO_gcm128_encrypt */
+#define CA_FN_GCM_DEC     4 /* CRYPTO_gcm128_decrypt */
 
 #define CA_DONE          0
 #define CA_REFUSED       1
