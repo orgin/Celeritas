@@ -80,6 +80,46 @@ static struct sdl2_console *get_scon_from_window(uint32_t window_id)
     return NULL;
 }
 
+/*
+ * Celeritas: the refresh rate of the display the window is on, in mHz
+ * (0 when SDL cannot tell), passed to the guest through the UI info like
+ * GTK's gd_update_monitor_refresh_rate (virtio-gpu puts it in the EDID).
+ */
+static uint32_t sdl2_display_refresh(struct sdl2_console *scon)
+{
+    SDL_DisplayMode mode;
+    int idx = scon->real_window ? SDL_GetWindowDisplayIndex(scon->real_window) : -1;
+
+    if (idx < 0 || SDL_GetCurrentDisplayMode(idx, &mode) != 0 || mode.refresh_rate <= 0) {
+        return 0;
+    }
+    return (uint32_t)mode.refresh_rate * 1000;
+}
+
+static void sdl2_update_refresh(struct sdl2_console *scon)
+{
+    uint32_t r = sdl2_display_refresh(scon);
+    QemuUIInfo info;
+
+    if (r == scon->refresh_mhz) {
+        return;
+    }
+    scon->refresh_mhz = r;
+    if (!r || !scon->dcl.con || !dpy_ui_info_supported(scon->dcl.con)) {
+        return;
+    }
+    info = *dpy_get_ui_info(scon->dcl.con);
+    if (!info.width || !info.height) {
+        /* no size sent yet: the window's (a UI info without one switches the output off) */
+        int w, h;
+        SDL_GetWindowSize(scon->real_window, &w, &h);
+        info.width = w;
+        info.height = h;
+    }
+    info.refresh_rate = r;
+    dpy_set_ui_info(scon->dcl.con, &info, true);
+}
+
 void sdl2_window_create(struct sdl2_console *scon)
 {
     int flags = 0;
@@ -130,6 +170,7 @@ void sdl2_window_create(struct sdl2_console *scon)
     }
 
     sdl_update_caption(scon);
+    sdl2_update_refresh(scon);
 }
 
 void sdl2_window_destroy(struct sdl2_console *scon)
@@ -604,6 +645,7 @@ static void handle_windowevent(SDL_Event *ev)
             memset(&info, 0, sizeof(info));
             info.width = ev->window.data1;
             info.height = ev->window.data2;
+            info.refresh_rate = scon->refresh_mhz; /* Celeritas: keep the rate */
             dpy_set_ui_info(scon->dcl.con, &info, true);
         }
         sdl2_redraw(scon);
@@ -653,6 +695,14 @@ static void handle_windowevent(SDL_Event *ev)
         break;
     case SDL_WINDOWEVENT_SHOWN:
         scon->hidden = false;
+        sdl2_update_refresh(scon);
+        break;
+    case SDL_WINDOWEVENT_MOVED:
+#if SDL_VERSION_ATLEAST(2, 0, 18)
+    case SDL_WINDOWEVENT_DISPLAY_CHANGED:
+#endif
+        /* Celeritas: another display may have another refresh rate */
+        sdl2_update_refresh(scon);
         break;
     case SDL_WINDOWEVENT_HIDDEN:
         scon->hidden = true;

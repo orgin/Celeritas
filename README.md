@@ -61,6 +61,12 @@ The Celeritas devices:
   `tests/celeritas-crypto`). Built in when the host has libcrypto; a guest
   AmiSSL with `amigaos/amissl/0001-celeritas-host-crypto.patch` uses it.
 
+Display refresh to the guest: the SDL display passes the refresh rate of the
+monitor its window is on (updated when the window moves to another display),
+like the GTK display; virtio-gpu puts it in the EDID's preferred timing.
+`-device virtio-gpu...,refresh_rate=<mHz>` sets the rate when the display
+passes none (egl-headless, VNC; otherwise QEMU's default 75 Hz).
+
 virtio queue notifies under TCG (`hw/virtio/virtio-pci.c`): the notify
 register is served without the BQL; a queue with ioeventfd started is
 notified by setting its event notifier, so the vCPU does not wait while the

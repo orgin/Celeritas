@@ -46,6 +46,7 @@ struct sdl2_console {
     SDL_GLContext winctx;
     QKbdState *kbd;
     bool has_dmabuf;
+    uint32_t refresh_mhz; /* Celeritas: the window's display refresh, 0 unknown */
 #ifdef CONFIG_OPENGL
     QemuGLShader *gls;
     egl_fb guest_fb;
