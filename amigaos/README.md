@@ -20,6 +20,7 @@ stock QEMU and on Celeritas.
 | File | What |
 | --- | --- |
 | `guest/memtest.c` | checks CopyMem, CopyMemQuick, memcpy, memmove and bcopy against a byte loop (sizes, alignments, overlaps), memset, bzero and the clearing allocations, and times copies, fills and clearing allocations; built for newlib (`memtest`) and clib4 (`memtest4`) |
+| `guest/readbench.c` | `readbench [FILE]`: writes a 16 MB file (default `SYS:readbench.tmp`), then times Read() of it with 4 KB to 16 MB chunks, into a buffer the program has just written and into a fresh one; deletes the file. |
 | `guest/copybench.c` | time per copy by size: the guest's own copy functions against the host copy. Run it without celaccel.library loaded. |
 | `guest/h2dbench.c` | host 2D (`celeritas-accel` version 2): registers 8 MB of its own as board memory, checks a few results against the CPU's, and prints ns per operation (an empty request, fills, copies and 1-bit templates by size) for the host and for plain CPU loops. |
 | `guest/cryptotest.c` | AES-GCM and AES-CTR through AmiSSL (5.1 API): each message encrypted in one update (with the Celeritas AmiSSL, done by the host) and in small pieces (done by the guest), which must agree, and decrypted both ways with the tag checked; 256 bytes to 2.5 MB, all key sizes; then MB/s. `make build/cryptotest AMISSL_SDK=...` |
