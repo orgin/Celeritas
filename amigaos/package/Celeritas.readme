@@ -1,64 +1,42 @@
-Short:        Celeritas guest parts for AmigaOS 4.1
+Short:        AmigaOS parts of Celeritas, QEMU made faster
 Author:       orgin
 Type:         util/sys
-Version:      @DATE@
-Requires:     AmigaOS 4.1 FE, the Celeritas QEMU (celeritas-accel, celeritas-net)
+Version:      1.0
+Requires:     AmigaOS 4.1 FE, the Celeritas QEMU (github.com/orgin/Celeritas)
 Architecture: ppc-amigaos
 
-The AmigaOS side of Celeritas, the QEMU made faster for AmigaOS 4. Each
-part starts only when QEMU has its device; on any other QEMU or machine
-nothing changes, and the same disk boots as before.
+Celeritas is a version of QEMU made for AmigaOS 4. This archive holds its
+AmigaOS parts: they hand work to the PC through the Celeritas QEMU devices
+(memory copies and fills, the network, the file system, JPEG and PNG
+pictures, z.library). The results are exactly what AmigaOS itself would
+produce; programs run unmodified.
 
-Contents
-
-  Libs/bsdsocket.library  sockets done by the host (device celeritas-net):
-                          replaces Roadshow when the device is there
-  Libs/celaccel.library   memory copies and fills done by the host
-                          (device celeritas-accel)
-  Libs/celdt.library      JPEG and PNG pictures decoded by the host, with
-                          exactly the pixels jpeg.datatype and png.datatype
-                          produce (celeritas-accel version 6), and
-                          z.library's Uncompress (version 7; every PNG icon)
-  C/CelProbe              loads the parts above at boot
-  C/celeritasprobe        shows every Celeritas feature and whether it is
-                          active; "celeritasprobe BENCHMARK" also times them
-  CelInstall              installs and uninstalls
-
-The file system part (celfs) is not here: it is in Kickstart-celeritas.zip.
+Every part starts only when its QEMU device is there. On standard QEMU or
+on real hardware nothing changes, and the system keeps booting there.
 
 Installing
 
-  In a Shell, in this drawer:   CelInstall
+  Double-click "Install" in the Celeritas drawer. Celeritas.guide in the
+  same drawer explains every part, the QEMU command line, the Kickstart
+  module and troubleshooting.
 
-It copies the libraries to SYS:Celeritas/ and the commands to C:, and
-changes two startup files once (the originals are kept as
-S:Startup-Sequence.pre-celeritas and S:Network-Startup.pre-celeritas):
-S:Startup-Sequence runs CelProbe before the DOSDrivers are mounted (so
-the Celeritas bsdsocket.library is loaded before a handler such as
-sftp-handler opens one), and in S:Network-Startup Roadshow
-(AddNetInterface) only starts when CelProbe finds no Celeritas network
-device. Running CelInstall again updates the files and adds whatever is
-missing.
-Reboot afterwards; then run celeritasprobe.
+Contents
 
-Uninstalling
+  Install                 Installer script (install and uninstall)
+  Celeritas.guide         the documentation
+  CelInstall              installs/uninstalls from a Shell
+  Libs/bsdsocket.library  sockets through celeritas-net             @BSD@
+  Libs/celaccel.library   memory copies and fills by the PC          @ACC@
+  Libs/celdt.library      JPEG/PNG and z.library by the PC           @DT@
+  C/CelProbe              loads the parts at boot                    @PROBE@
+  C/celeritasprobe        status and benchmarks                      @CP@
+  Kickstart/celfs.kmod    the Celeritas file system                  @FS@
+  (CelInstall                                                        @INST@)
 
-  CelInstall UNINSTALL          (restores S:Network-Startup)
-
-QEMU options
-
-  -device celeritas-accel       copies, fills, host 2D, host crypto, pictures
-  -nic none -device celeritas-net
-                                the Celeritas network (instead of e1000e)
-
-Without celeritas-net (e.g. with the emulated e1000e card), Roadshow starts
-as before and the other parts still work.
+The QEMU side is built from the source code at
+https://github.com/orgin/Celeritas (docs/setup.md).
 
 History
 
-  @DATE@  CelInstall 1.1: CelProbe also before the DOSDrivers are mounted
-              (a handler opening bsdsocket.library at mount loaded Roadshow's
-              first: no network); CelProbe 1.3 says so and lets Roadshow start.
-              First package: bsdsocket.library @BSD@, celaccel.library @ACC@,
-              celdt.library @DT@, CelProbe @PROBE@, celeritasprobe @CP@,
-              CelInstall @INST@
+  1.0 (@DATE@)
+    First release with an Installer script and Celeritas.guide.

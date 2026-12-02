@@ -1,0 +1,359 @@
+@database Celeritas.guide
+@$VER: Celeritas.guide 1.0 (2.12.2026)
+@author "orgin"
+@(c) "Celeritas contributors, GPL-2.0-or-later"
+@wordwrap
+@node Main "Celeritas"
+
+@{b}Celeritas - AmigaOS 4.1 made faster on QEMU@{ub}
+
+Celeritas is a version of QEMU made for AmigaOS 4, plus a few small AmigaOS
+parts (this archive). Work that AmigaOS would otherwise do on the emulated
+CPU is handed to the PC: memory copies, the network, the file system,
+encryption, JPEG and PNG pictures, z.library. The results are exactly what
+AmigaOS itself would produce; programs run unmodified.
+
+Every part is optional. Each one starts only when its QEMU device is there.
+On standard QEMU or on real hardware nothing changes, so the same system
+keeps booting there.
+
+  @{" What Celeritas does       " link Parts}
+  @{" What you need             " link Requirements}
+  @{" Installing                " link Installing}
+  @{" The QEMU command line     " link QEMU}
+  @{" Kickstart (celfs)         " link Kickstart}
+  @{" Network                   " link Network}
+  @{" File system               " link FileSystem}
+  @{" Graphics and Vividus      " link Graphics}
+  @{" celeritasprobe            " link Probe}
+  @{" Troubleshooting           " link Troubleshooting}
+  @{" Uninstalling              " link Uninstalling}
+  @{" The files in this archive " link Files}
+  @{" More information          " link More}
+  @{" History                   " link History}
+
+@endnode
+@node Parts "What Celeritas does"
+
+@{b}What Celeritas does@{ub}
+
+Celeritas works in three layers. You can stop after any of them.
+
+@{b}1. The Celeritas QEMU program@{ub} (built on the PC, see @{"More information" link More})
+   Faster emulation of the PowerPC for AmigaOS 4: system calls,
+   Disable/Enable, memory mapping, idle loops, and the calls and returns
+   between functions. AmiSSL's AES-GCM encryption (HTTPS, SFTP) is done by
+   the PC with the official AmiSSL. Nothing to install on the Amiga side.
+
+@{b}2. The Celeritas devices@{ub} (options on the QEMU command line)
+   celeritas-accel  memory copies and fills, 2D drawing, encryption,
+                    JPEG/PNG decoding and zlib done by the PC
+   celeritas-net    the Amiga's sockets are the PC's sockets
+   celeritas-fs     the file system of your disks done by the PC
+
+@{b}3. The AmigaOS parts@{ub} (this archive)
+   They use the devices from inside AmigaOS.
+
+What happens when something is missing:
+
+   No celeritas-accel or celaccel.library: memory copies and fills are
+   done by the emulated CPU, as before.
+   No celdt.library: jpeg.datatype, png.datatype and z.library work as
+   before.
+   No celeritas-net or Celeritas bsdsocket.library: Roadshow starts as
+   before, on the emulated network card.
+   No celeritas-fs or celfs.kmod: FastFileSystem serves your disks, as
+   before.
+
+@endnode
+@node Requirements "What you need"
+
+@{b}What you need@{ub}
+
+  - AmigaOS 4.1 Final Edition (tested with Update 3) on QEMU's AmigaOne
+    machine.
+  - The Celeritas QEMU program on the PC (Linux). It is built from the
+    source code on GitHub; see @{"More information" link More}.
+  - For celfs: your Kickstart with celfs.kmod added; see
+    @{"Kickstart" link Kickstart}.
+
+Nothing else is required. AmiSSL, a network stack and Vividus are all
+optional.
+
+@endnode
+@node Installing "Installing"
+
+@{b}Installing@{ub}
+
+Double-click @{b}Install@{ub} in this drawer. The Installer:
+
+  - copies bsdsocket.library, celaccel.library and celdt.library to
+    SYS:Celeritas, and CelProbe and celeritasprobe to C:;
+  - changes two startup files once (recommended), keeping the originals
+    as S:Startup-Sequence.pre-celeritas and S:Network-Startup.pre-celeritas:
+      S:Startup-Sequence runs C:CelProbe before the DOS drivers are
+      mounted, so the Celeritas bsdsocket.library is loaded before any
+      handler (an SFTP or WebDAV handler mounted at boot) opens one;
+      in S:Network-Startup, Roadshow (AddNetInterface) only starts when
+      there is no Celeritas network device;
+  - optionally adds celfs.kmod to SYS:Kickstart (see
+    @{"Kickstart" link Kickstart});
+  - optionally copies this guide to SYS:Documentation/Celeritas.
+
+Installing again updates the files and changes only what is not done yet.
+
+@{b}Install while your current network still works.@{ub} Before the parts are
+installed, celeritas-net gives the Amiga no network at all. So install with
+your usual QEMU command line first, then switch to celeritas-net
+(@{"The QEMU command line" link QEMU}).
+
+@{b}From a Shell@{ub}, without the Installer: in this drawer, @{b}CelInstall@{ub}
+copies the files and changes the startup files in one go.
+
+Reboot afterwards, then type @{b}celeritasprobe@{ub} in a Shell
+(@{"celeritasprobe" link Probe}).
+
+@endnode
+@node QEMU "The QEMU command line"
+
+@{b}The QEMU command line@{ub}
+
+A complete example (system and work disk on celfs, Celeritas network,
+Vividus graphics, sound):
+
+  qemu-system-ppc -machine amigaone -L <celeritas>/pc-bios
+    -rtc base=localtime -cpu g3 -m 2048
+    -display sdl,gl=on -vga none
+    -device virtio-gpu-gl-pci,addr=0x0F,blob=true,hostmem=256M
+    -device es1370,addr=0x0A
+    -drive id=hd0,media=disk,format=raw,file=system.img
+    -device celeritas-fs,drive=hd0,unit=0
+    -drive id=hd1,media=disk,format=raw,file=work.img
+    -device celeritas-fs,drive=hd1,unit=1
+    -kernel bboot -initrd Kickstart-celeritas.zip
+    -drive if=none,id=cd -device ide-cd,drive=cd,bus=ide.1
+    -nic none -device celeritas-net
+    -audio pipewire
+    -device celeritas-accel
+
+The Celeritas parts:
+
+  @{b}-device celeritas-accel@{ub}
+     The accelerator. No options.
+
+  @{b}-nic none -device celeritas-net@{ub}
+     The Celeritas network instead of an emulated network card
+     (@{"Network" link Network}). To keep the emulated card, use your usual
+     -device e1000e line instead: Roadshow then starts as before.
+
+  @{b}-device celeritas-fs,drive=hdN,unit=N@{ub}
+     One for each disk the PC should serve (@{"File system" link FileSystem}).
+
+  @{b}Graphics@{ub}
+     The example uses Vividus. Any other graphics card works too, for
+     example -device sm501 (@{"Graphics and Vividus" link Graphics}).
+
+@{b}Put devices with a fixed addr= first.@{ub} QEMU gives devices without an
+address the next free PCI slot in command-line order. If a Celeritas device
+comes first, it may take the slot another device asks for, and QEMU stops
+with "slot N function 0 not available".
+
+Never let two QEMUs use the same disk image at once. With celeritas-fs or
+celeritas-net, QEMU's savevm (snapshots of the running machine) is not
+available.
+
+@endnode
+@node Kickstart "Kickstart"
+
+@{b}Kickstart (celfs)@{ub}
+
+celfs, the Celeritas file system, is a Kickstart module (celfs.kmod in the
+Kickstart drawer of this archive) so that the system disk can be served by
+the PC from the first moment of booting. Without celeritas-fs devices the
+module does nothing, so the Kickstart keeps booting everywhere.
+
+@{b}QEMU's AmigaOne machine@{ub} usually loads the Kickstart from a zip on the
+PC (-kernel bboot -initrd Kickstart.zip). Add celfs there, on the PC, with
+the tool in the Celeritas source code:
+
+  tools/mkkick.py Kickstart.zip Kickstart-celeritas.zip
+
+It adds celfs.kmod and the line "MODULE Kickstart/celfs.kmod" right after
+"MODULE Kickstart/fastfilesystem" in the Kicklayout. Then boot with
+-initrd Kickstart-celeritas.zip.
+
+@{b}A Kickstart booted from SYS:Kickstart@{ub}: the Installer can do it (option
+"celfs in SYS:Kickstart"): it copies celfs.kmod there and adds the same line
+to SYS:Kickstart/Kicklayout, keeping the original as
+SYS:Kickstart/Kicklayout.pre-celeritas.
+
+@endnode
+@node Network "Network"
+
+@{b}Network (celeritas-net)@{ub}
+
+With -nic none -device celeritas-net, the Amiga's sockets are the PC's own
+sockets. The Celeritas bsdsocket.library replaces Roadshow while that
+device is there; it has the same interface, so every network program works
+unmodified.
+
+  - No NAT and no port forwarding: a server started on the Amiga listens
+    on the PC, and 127.0.0.1 on the Amiga is the PC.
+  - Add host-loopback=off to keep Amiga programs away from services on
+    the PC's 127.0.0.0/8 (-device celeritas-net,host-loopback=off).
+  - IPv4 TCP, UDP and ICMP echo (ping).
+
+Without the device, Roadshow starts as before on the emulated network
+card; the installed startup files take care of that.
+
+@endnode
+@node FileSystem "File system"
+
+@{b}File system (celeritas-fs and celfs)@{ub}
+
+celfs serves AmigaOS's own disk format (OFS/FFS, DOS\0 to DOS\7) from the
+PC: listing, copying, creating and deleting files become much faster. The
+disk stays an ordinary Amiga disk: FastFileSystem reads it as before.
+
+  - One -device celeritas-fs,drive=hdN,unit=N per disk, any number of
+    disks. drive= names the -drive id=; unit= is the disk's AmigaOS unit
+    (the first IDE disk 0, the second 1).
+  - celfs takes over DOS\7 partitions (the standard AmigaOS 4 type) on
+    those disks. Other partitions and other disks stay with FastFileSystem.
+  - Writes are queued and written in the background. A disk that was not
+    written completely (QEMU killed) is validated at the next mount, as
+    FastFileSystem does.
+  - Needs celfs.kmod in the Kickstart (@{"Kickstart" link Kickstart}).
+
+@endnode
+@node Graphics "Graphics and Vividus"
+
+@{b}Graphics and Vividus@{ub}
+
+Celeritas works with every graphics card QEMU offers the AmigaOne machine,
+for example -device sm501 with AmigaOS's own SM501 driver. Nothing in
+Celeritas needs a particular graphics driver.
+
+@{b}Vividus@{ub} is a separate AmigaOS 4 graphics driver for QEMU's virtio-gpu
+(32-bit screens, OpenGL on the PC's graphics card). It is not part of
+Celeritas and works on standard QEMU too. When it runs on Celeritas it also
+uses:
+
+  - 2D drawing done by the PC (celeritas-accel);
+  - the monitor's refresh rate, passed by Celeritas's SDL display, so the
+    screen updates at your monitor's rate;
+  - faster screen updates and virtio notifications.
+
+Without Vividus these simply go unused.
+
+@endnode
+@node Probe "celeritasprobe"
+
+@{b}celeritasprobe@{ub}
+
+  celeritasprobe [BENCHMARK] [DIR=<drawer>]
+
+Shows every Celeritas part and whether it is active: the devices and what
+they have done since boot, the CPU speed-ups, which partitions the PC
+serves, whether bsdsocket.library is the Celeritas one, the AmigaOS
+libraries, and the graphics (with the screen's measured update rate).
+
+@{b}BENCHMARK@{ub} also times memory, system calls, 2D drawing, files, encryption
+(AmiSSL) and the network over 127.0.0.1, about 20 seconds in all. The file
+test uses a temporary drawer in SYS: (DIR=Work: uses another disk) and
+deletes it afterwards.
+
+celeritasprobe runs on any AmigaOS 4.1 system; without Celeritas it says so,
+and the benchmarks measure the system as it is. Return code 0 on a
+Celeritas system, 5 without.
+
+@endnode
+@node Troubleshooting "Troubleshooting"
+
+@{b}Troubleshooting@{ub}
+
+@{b}No network with celeritas-net; celeritasprobe shows Roadshow's
+bsdsocket.library.@{ub}
+Something opened bsdsocket.library before CelProbe ran. Install again with
+the startup changes: they put C:CelProbe before the DOS drivers are
+mounted. Until then, boot with your old network card line: Roadshow then
+starts as before.
+
+@{b}QEMU stops with "slot N function 0 not available".@{ub}
+Put the devices with a fixed addr= before the others
+(@{"The QEMU command line" link QEMU}).
+
+@{b}A disk is not listed under "Partitions done by the host".@{ub}
+Check its -device celeritas-fs line (drive= and unit=), that the partition
+is DOS\7, and that the Kickstart has celfs.kmod.
+
+@{b}The screen updates at 60 Hz on a faster monitor (Vividus).@{ub}
+Use the SDL display (-display sdl,gl=on). With egl-headless or VNC, set the
+rate yourself: -device virtio-gpu-gl-pci,...,refresh_rate=144000 (in mHz).
+
+@{b}Something behaves differently.@{ub}
+Every speed-up can be switched off with an environment variable when QEMU
+starts, to see whether it is involved; see @{"More information" link More}.
+
+@endnode
+@node Uninstalling "Uninstalling"
+
+@{b}Uninstalling@{ub}
+
+Double-click @{b}Install@{ub} and choose "Uninstall Celeritas", or type
+@{b}CelInstall UNINSTALL@{ub} in a Shell in this drawer. It restores
+S:Startup-Sequence, S:Network-Startup and SYS:Kickstart/Kicklayout from the
+copies kept at installation, and removes SYS:Celeritas, C:CelProbe,
+C:celeritasprobe, SYS:Kickstart/celfs.kmod and this guide.
+
+@endnode
+@node Files "The files in this archive"
+
+@{b}The files in this archive@{ub}
+
+  Install                  the Installer script
+  Celeritas.guide          this guide
+  CelInstall               installs and uninstalls from a Shell; the
+                           Installer uses it for the startup files
+  Libs/bsdsocket.library   sockets through celeritas-net
+  Libs/celaccel.library    memory copies and fills by the PC
+  Libs/celdt.library       JPEG/PNG decoding for jpeg.datatype and
+                           png.datatype, and z.library's Uncompress, by
+                           the PC
+  C/CelProbe               loads the libraries at boot, each only when its
+                           device is there
+  C/celeritasprobe         status and benchmarks
+  Kickstart/celfs.kmod     the Celeritas file system
+
+Every program and library carries a version string: type
+"Version <file> FULL" to see it.
+
+@endnode
+@node More "More information"
+
+@{b}More information@{ub}
+
+The source code, the build instructions for the PC and the full
+documentation (every device option and switch) are on GitHub:
+
+  https://github.com/orgin/Celeritas
+
+  docs/setup.md        setting up a system step by step
+  docs/reference.md    every device, option and environment switch
+  docs/development.md  working on Celeritas
+
+Celeritas is based on QEMU but is not part of the QEMU project and is not
+endorsed by it. QEMU is a trademark of Fabrice Bellard. Celeritas is free
+software under the GNU General Public License, version 2 or later.
+
+@endnode
+@node History "History"
+
+@{b}History@{ub}
+
+@{b}1.0 (2.12.2026)@{ub}
+  First release: bsdsocket.library 4.901, celaccel.library 1.2,
+  celdt.library 1.1, CelProbe 1.3, celeritasprobe 1.3, CelInstall 1.3,
+  celfs 0.13, Installer script and this guide.
+
+@endnode

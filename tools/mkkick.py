@@ -9,7 +9,8 @@ an AmigaOS 4 Kickstart zip as booted by QEMU's AmigaOne machine
 SRC.zip: a zip of a Kickstart drawer (Kickstart/Kicklayout and the
 Kickstart/*.kmod modules). DST.zip gets the same contents with
 Kickstart/celfs.kmod added and "MODULE Kickstart/celfs.kmod" in the
-Kicklayout right after "MODULE Kickstart/fastfilesystem" (celfs takes over
+Kicklayout right after every "MODULE Kickstart/fastfilesystem" line (any
+letter case; celfs takes over
 the DOS\\7 file system, so it must come after it). An older celfs.kmod in
 SRC is replaced. CELFS_KMOD defaults to amigaos/guest/build/celfs-handler.
 
@@ -42,14 +43,20 @@ def main():
             continue  # an older one: replaced below
         data = zi.read(it.filename)
         if it.filename.endswith('Kicklayout'):
-            t = data.decode('latin-1').replace('MODULE Kickstart/celfs.kmod\n', '')
-            if 'MODULE Kickstart/fastfilesystem\n' not in t:
+            out, found = [], False
+            for line in data.decode('latin-1').splitlines(keepends=True):
+                key = line.strip().lower()
+                if key == 'module kickstart/celfs.kmod':
+                    continue  # an older line: put back after the file system
+                out.append(line)
+                if key == 'module kickstart/fastfilesystem':
+                    out.append('MODULE Kickstart/celfs.kmod\n')
+                    found = True
+            if not found:
                 zo.close()
                 os.unlink(tmp)
                 sys.exit(f'no "MODULE Kickstart/fastfilesystem" line in the Kicklayout of {src}')
-            t = t.replace('MODULE Kickstart/fastfilesystem\n',
-                          'MODULE Kickstart/fastfilesystem\nMODULE Kickstart/celfs.kmod\n', 1)
-            data = t.encode('latin-1')
+            data = ''.join(out).encode('latin-1')
             seen = True
         zo.writestr(it, data)
     if not seen:

@@ -122,19 +122,27 @@ and drives without a device, stay with FastFileSystem.
 
 ## 5. The AmigaOS side: Celeritas.lha
 
-`Celeritas.lha` holds the AmigaOS parts:
+`Celeritas.lha` holds the AmigaOS parts, an Installer script and
+`Celeritas.guide` (AmigaGuide, the same information for Amiga users):
 
 | File | What it does |
 | --- | --- |
+| `Install` | the Installer script: install or uninstall |
+| `Celeritas.guide` | the documentation |
 | `Libs/bsdsocket.library` | the socket library for `celeritas-net`; replaces Roadshow while that device is there |
 | `Libs/celaccel.library` | host memory copies and fills |
 | `Libs/celdt.library` | host JPEG/PNG decoding for jpeg.datatype and png.datatype, host z.library decompression |
 | `C/CelProbe` | loads the parts above at boot, each only when its device is present |
 | `C/celeritasprobe` | shows what is active; `celeritasprobe BENCHMARK` measures it |
-| `CelInstall` | installs and uninstalls |
+| `Kickstart/celfs.kmod` | the Celeritas file system (section 4) |
+| `CelInstall` | installs and uninstalls from a Shell; the Installer uses it for the startup files |
 
-To build it yourself (needs Docker for the AmigaOS cross compiler and the
-AmiSSL 5 SDK for celeritasprobe's encryption test):
+Every program and library carries a `$VER` tag (`Version <file> FULL`).
+
+Download it from the
+[releases](https://github.com/orgin/Celeritas/releases), or build it
+(needs Docker for the AmigaOS cross compiler and the AmiSSL 5 SDK for
+celeritasprobe's encryption test):
 
 ```
 sh amigaos/build.sh
@@ -143,16 +151,10 @@ AMISSL_SDK_DIR=/path/to/amissl-sdk sh amigaos/package/make_lha.sh
 
 The archive is `amigaos/package/dist/Celeritas.lha`.
 
-**Install:** copy the archive to the Amiga (with your current network or a
-shared disk), unpack it, and in a Shell in the unpacked `Celeritas`
-drawer run:
-
-```
-CelInstall
-```
-
-It copies the libraries to `SYS:Celeritas/` and the commands to `C:`, and
-changes two startup files once, keeping copies of the originals
+**Install:** copy the archive to the Amiga, unpack it and double-click
+`Install` in the `Celeritas` drawer (or type `CelInstall` in a Shell
+there). It copies the libraries to `SYS:Celeritas/` and the commands to
+`C:`, and changes two startup files once, keeping copies of the originals
 (`S:Startup-Sequence.pre-celeritas`, `S:Network-Startup.pre-celeritas`):
 
 - `S:Startup-Sequence` runs `C:CelProbe` before the DOS drivers are mounted,
@@ -161,8 +163,12 @@ changes two startup files once, keeping copies of the originals
 - in `S:Network-Startup`, Roadshow (`AddNetInterface`) only starts when
   CelProbe finds no Celeritas network device.
 
-Running `CelInstall` again updates the files and adds only what is missing.
-`CelInstall UNINSTALL` restores both startup files and removes the parts.
+Optionally it adds `celfs.kmod` to `SYS:Kickstart` (for a Kickstart booted
+from that drawer; with a Kickstart zip use `tools/mkkick.py`, section 4)
+and copies the guide to `SYS:Documentation/Celeritas`. Installing again
+updates the files and changes only what is not done yet. Uninstalling (the
+Installer's "Uninstall Celeritas", or `CelInstall UNINSTALL`) restores the
+startup files and the Kicklayout and removes the parts.
 
 **Install while your current network still works:** without the parts
 installed, `celeritas-net` gives the guest no network at all (Roadshow has
