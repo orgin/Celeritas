@@ -1,7 +1,7 @@
 Short:        AmigaOS parts of Celeritas, QEMU made faster
 Author:       orgin
 Type:         util/sys
-Version:      1.0
+Version:      1.1
 Requires:     AmigaOS 4.1 FE, the Celeritas QEMU (github.com/orgin/Celeritas)
 Architecture: ppc-amigaos
 
@@ -38,5 +38,8 @@ https://github.com/orgin/Celeritas (docs/setup.md).
 
 History
 
-  1.0 (@DATE@)
+  1.1 (@DATE@)
+    Proper icons for the drawer, the Installer script and the guide.
+
+  1.0 (2.12.2026)
     First release with an Installer script and Celeritas.guide.
