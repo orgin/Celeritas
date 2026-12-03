@@ -17,7 +17,7 @@ audio_modules = {}
 foreach m : [
   ['alsa', alsa, files('alsaaudio.c')],
   ['coreaudio', coreaudio, files()],
-  ['dsound', dsound, files()],
+  ['dsound', dsound, files('dsoundaudio.c', 'audio_win_int.c')],
   ['oss', oss, files('ossaudio.c')],
   ['pa', pulse, files('paaudio.c')],
   ['sdl', sdl, files('sdlaudio.c')],

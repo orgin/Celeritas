@@ -64,7 +64,11 @@ audio/audio-hmp-cmds.c
 audio/audio_int.h
 audio/audio-mixeng-be.c
 audio/audio_template.h
+audio/audio_win_int.c
+audio/audio_win_int.h
 audio/dbusaudio.c
+audio/dsoundaudio.c
+audio/dsound_template.h
 audio/meson.build
 audio/mixeng.c
 audio/mixeng.h
