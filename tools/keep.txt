@@ -1652,6 +1652,7 @@ pc-bios/efi-e1000.rom
 pc-bios/efi-rtl8139.rom
 pc-bios/keymaps/meson.build
 pc-bios/meson.build
+pc-bios/qemu-nsis.ico
 pc-bios/README
 pc-bios/u-boot-sam460.bin
 pc-bios/vgabios-ati.bin
@@ -2175,3 +2176,4 @@ util/vfio-helpers.c
 util/vhost-user-server.c
 util/yank.c
 VERSION
+version.rc
