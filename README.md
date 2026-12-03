@@ -109,7 +109,9 @@ bitmap, queued writes; open sockets) that cannot be saved: with either
 device, savevm and migration are refused.
 
 Host side: TCG, OpenGL with virglrenderer, SDL, GTK, VNC, egl-headless,
-user-mode networking (slirp), on Linux hosts.
+user-mode networking (slirp), on Linux hosts; Windows hosts build with
+MSYS2 MINGW64 (celeritas-net uses Winsock there; one known limit: two
+guest contexts cannot both wait on duplicates of one socket).
 
 Graphics: every graphics card QEMU offers the AmigaOne machine works as on
 standard QEMU. Host 2D, the monitor refresh rate in the EDID and the faster

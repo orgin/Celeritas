@@ -23,7 +23,10 @@ For the details of every device, option and switch see
 
 ## 1. What you need
 
-- A Linux PC (x86-64). Celeritas has only been built and tested on Linux.
+- A PC with Linux (x86-64), where Celeritas is developed and tested. It also
+  builds and runs on Windows with MSYS2 MINGW64 (tested on Windows 11 with
+  `-display sdl,gl=on`, `celeritas-accel`, `celeritas-net` and
+  `celeritas-fs`); the steps below are for Linux.
 - AmigaOS 4.1 Final Edition (tested with Update 3) installed on a disk image
   for QEMU's AmigaOne machine (`-machine amigaone`), and the Kickstart zip
   you boot it with (`-kernel bboot -initrd Kickstart.zip`). If your system
