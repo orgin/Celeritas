@@ -103,6 +103,7 @@ if have_block
   if config_host_data.get('CONFIG_INOTIFY1')
     util_ss.add(files('filemonitor-inotify.c'), inotify)
   else
+    util_ss.add(files('filemonitor-stub.c'))
   endif
   if host_os == 'linux'
     util_ss.add(files('vhost-user-server.c'), vhost_user)

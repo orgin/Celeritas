@@ -534,6 +534,7 @@ hw/display/virtio-gpu-gl.c
 hw/display/virtio-gpu-pci.c
 hw/display/virtio-gpu-pci-gl.c
 hw/display/virtio-gpu-udmabuf.c
+hw/display/virtio-gpu-udmabuf-stubs.c
 hw/display/virtio-gpu-virgl.c
 hw/dma/i8257.c
 hw/dma/Kconfig
@@ -1832,6 +1833,7 @@ scsi/meson.build
 scsi/pr-helper.h
 scsi/pr-manager.c
 scsi/pr-manager-helper.c
+scsi/pr-manager-stub.c
 scsi/trace-events
 scsi/trace.h
 scsi/utils.c
@@ -2159,6 +2161,7 @@ util/fdmon-epoll.c
 util/fdmon-poll.c
 util/fifo8.c
 util/filemonitor-inotify.c
+util/filemonitor-stub.c
 util/getauxval.c
 util/guest-random.c
 util/hbitmap.c

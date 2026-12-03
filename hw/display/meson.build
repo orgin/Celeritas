@@ -42,6 +42,7 @@ if config_all_devices.has_key('CONFIG_VIRTIO_GPU')
   if host_os == 'linux'
     virtio_gpu_ss.add(files('virtio-gpu-udmabuf.c'))
   else
+    virtio_gpu_ss.add(files('virtio-gpu-udmabuf-stubs.c'))
   endif
   hw_display_modules += {'virtio-gpu': virtio_gpu_ss}
 
