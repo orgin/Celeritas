@@ -25,7 +25,16 @@
 #include <stdlib.h>
 #include <string.h>
 #include "hw/misc/celeritas_ffs.h"
+#ifdef _WIN32
+/* Windows has no <sys/uio.h>. QEMU defines struct iovec there with these
+   members (include/qemu/osdep.h), so celeritas_fs.c sees the same type. */
+struct iovec {
+    void *iov_base;
+    size_t iov_len;
+};
+#else
 #include <sys/uio.h>
+#endif
 
 #define T_SHORT 2
 #define T_DATA 8
