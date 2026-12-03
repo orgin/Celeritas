@@ -47,11 +47,48 @@ static void os_undo_timer_resolution(void)
     timeEndPeriod(mm_tc.wPeriodMin);
 }
 
+/*
+ * Celeritas: Windows 11 may ignore timeBeginPeriod() for a process it
+ * power-throttles, and every timed wait then takes the default timer
+ * period (15.625 ms) however short it is asked to be. Opt out of that
+ * (PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION with the state bit
+ * clear), so the resolution requested above is kept. The call is looked
+ * up at run time: QEMU builds for the Windows 8 API, and a Windows
+ * without this class just fails the call, which changes nothing.
+ */
+typedef struct {
+    ULONG Version;
+    ULONG ControlMask;
+    ULONG StateMask;
+} CeleritasPowerThrottlingState;
+
+#define CELERITAS_PROCESS_POWER_THROTTLING 4             /* ProcessPowerThrottling */
+#define CELERITAS_POWER_THROTTLING_VERSION 1
+#define CELERITAS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION 0x4
+
+static void os_keep_timer_resolution(void)
+{
+    typedef BOOL (WINAPI *SetProcessInformationFn)(HANDLE, int, LPVOID, DWORD);
+    CeleritasPowerThrottlingState state = {
+        .Version = CELERITAS_POWER_THROTTLING_VERSION,
+        .ControlMask = CELERITAS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION,
+        .StateMask = 0,
+    };
+    SetProcessInformationFn set_info = (SetProcessInformationFn)
+        GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetProcessInformation");
+
+    if (set_info) {
+        set_info(GetCurrentProcess(), CELERITAS_PROCESS_POWER_THROTTLING,
+                 &state, sizeof(state));
+    }
+}
+
 void os_setup_early_signal_handling(void)
 {
     SetConsoleCtrlHandler(qemu_ctrl_handler, TRUE);
     timeGetDevCaps(&mm_tc, sizeof(mm_tc));
     timeBeginPeriod(mm_tc.wPeriodMin);
+    os_keep_timer_resolution();
     atexit(os_undo_timer_resolution);
 }
 
