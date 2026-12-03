@@ -34,6 +34,7 @@ blobs = [
   'efi-e1000.rom',
   'efi-rtl8139.rom',
   'efi-e1000e.rom',
+  'qemu-nsis.bmp',
   'u-boot-sam460.bin',
   'vof.bin',
   'vof-nvram.bin',

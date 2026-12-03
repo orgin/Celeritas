@@ -841,7 +841,7 @@ if host_os == 'windows'
 
   win = import('windows')
   version_res = win.compile_resources('version.rc',
-                                      depend_files: files(),
+                                      depend_files: files('pc-bios/qemu-nsis.ico'),
                                       include_directories: include_directories('.'))
   host_dsosuf = '.dll'
 elif host_os == 'darwin'
@@ -4571,7 +4571,7 @@ if host_machine.system() == 'windows'
 
   nsis = custom_target('nsis',
                        output: 'qemu-setup-' + meson.project_version() + '.exe',
-                       input: files(),
+                       input: files('qemu.nsi'),
                        build_always_stale: true,
                        command: nsis_cmd + ['@INPUT@'])
   alias_target('installer', nsis)

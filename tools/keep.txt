@@ -1684,6 +1684,7 @@ pc-bios/keymaps/ru
 pc-bios/keymaps/th
 pc-bios/keymaps/tr
 pc-bios/meson.build
+pc-bios/qemu-nsis.bmp
 pc-bios/qemu-nsis.ico
 pc-bios/README
 pc-bios/u-boot-sam460.bin
@@ -1767,6 +1768,7 @@ qapi/yank.json
 qemu-img-cmds.hx
 qemu-io-cmds.c
 qemu-keymap.c
+qemu.nsi
 qemu-options.hx
 qobject/block-qdict.c
 qobject/json-lexer.c
