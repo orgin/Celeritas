@@ -2234,7 +2234,16 @@ static GtkWidget *gd_create_menu_machine(GtkDisplayState *s)
 static void gl_area_realize(GtkGLArea *area, VirtualConsole *vc)
 {
     gtk_gl_area_make_current(area);
-    qemu_egl_display = eglGetCurrentDisplay();
+    /*
+     * Celeritas: as in ui/sdl2.c, a desktop GL context (WGL on Windows)
+     * has no EGL behind it: libepoxy's eglGetCurrentDisplay is then a
+     * NULL pointer. Only ask for the EGL display when EGL is present;
+     * otherwise it stays EGL_NO_DISPLAY and dmabuf is reported
+     * unsupported.
+     */
+    if (epoxy_has_egl()) {
+        qemu_egl_display = eglGetCurrentDisplay();
+    }
     vc->gfx.has_dmabuf = qemu_egl_has_dmabuf();
     if (!vc->gfx.has_dmabuf) {
         error_report("GtkGLArea console lacks DMABUF support.");
