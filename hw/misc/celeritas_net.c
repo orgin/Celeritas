@@ -31,6 +31,7 @@
 #include "system/memory.h"
 #include "hw/misc/celeritas_net.h"
 
+#ifndef _WIN32
 #include <sys/socket.h>
 #include <sys/ioctl.h>
 #include <netinet/in.h>
@@ -38,6 +39,7 @@
 #include <arpa/inet.h>
 #include <netdb.h>
 #include <poll.h>
+#endif
 
 #define TYPE_CELERITAS_NET "celeritas-net"
 OBJECT_DECLARE_SIMPLE_TYPE(CNState, CELERITAS_NET)
@@ -103,6 +105,9 @@ typedef struct CNCtx {
     bool committed;         /* the watches are set in the main loop */
     int narmed;
     QEMUTimer *timer;
+#ifdef _WIN32
+    QEMUTimer *wtimer;      /* see ctx_recheck */
+#endif
 } CNCtx;
 
 typedef struct CNReleased {
@@ -124,6 +129,31 @@ struct CNState {
 };
 
 /* ---- errors and flags ---------------------------------------------------- */
+
+#ifdef _WIN32
+/*
+ * Winsock reports errors through WSAGetLastError() (also in SO_ERROR), as
+ * WSABASEERR plus the BSD error number, which is also the Amiga's. QEMU's
+ * socket wrappers (include/system/os-win32.h) set errno as well, but map
+ * many codes to EIO, so the Winsock code is used.
+ */
+#define HOST_ERRNO() WSAGetLastError()
+#define HOST_EAGAIN WSAEWOULDBLOCK
+
+static int amiga_errno(int e)
+{
+    if (e > WSABASEERR && e <= WSABASEERR + 71) {
+        return e - WSABASEERR;
+    }
+    switch (e) {
+    case WSA_NOT_ENOUGH_MEMORY: return A_ENOMEM;
+    case WSA_INVALID_HANDLE: return A_EBADF;
+    default: return A_EINVAL;
+    }
+}
+#else
+#define HOST_ERRNO() errno
+#define HOST_EAGAIN EAGAIN
 
 static int amiga_errno(int e)
 {
@@ -166,23 +196,32 @@ static int amiga_errno(int e)
         return e > 0 && e <= 34 ? e : A_EINVAL; /* 1..34 are the same */
     }
 }
+#endif
 
 static int host_msgflags(uint32_t f)
 {
+#ifdef _WIN32
+    int h = 0; /* no SIGPIPE; the sockets are non-blocking (cn_wrap) */
+#else
     int h = MSG_NOSIGNAL | MSG_DONTWAIT;
+#endif
     if (f & A_MSG_OOB) h |= MSG_OOB;
     if (f & A_MSG_PEEK) h |= MSG_PEEK;
     if (f & A_MSG_DONTROUTE) h |= MSG_DONTROUTE;
+#ifdef MSG_EOR
     if (f & A_MSG_EOR) h |= MSG_EOR;
+#endif
     return h; /* WAITALL is done by the guest library; DONTWAIT: see callers */
 }
 
 static uint32_t amiga_msgflags(int h)
 {
     uint32_t f = 0;
+#ifndef _WIN32 /* Winsock has no MSG_TRUNC, MSG_CTRUNC or MSG_EOR */
     if (h & MSG_TRUNC) f |= A_MSG_TRUNC;
     if (h & MSG_CTRUNC) f |= A_MSG_CTRUNC;
     if (h & MSG_EOR) f |= A_MSG_EOR;
+#endif
     if (h & MSG_OOB) f |= A_MSG_OOB;
     return f;
 }
@@ -314,6 +353,236 @@ static void gunmap(GMap *m, size_t done)
     m->n = 0;
 }
 
+/* ---- host sockets ---------------------------------------------------------- */
+
+/*
+ * The calls that differ between hosts. Host sockets are file descriptors
+ * on every host: on Windows, CRT descriptors of Winsock sockets, as QEMU's
+ * socket wrappers (accept, close, getsockopt, ioctlsocket, ... in
+ * include/system/os-win32.h) and qemu_set_fd_handler() take them. Plain
+ * Winsock calls take the SOCKET, from _get_osfhandle().
+ */
+#ifdef _WIN32
+
+/* makes a new socket descriptor non-blocking; -1 and the Winsock error on
+   failure (the descriptor is closed) */
+static int cn_nonblock(int fd)
+{
+    /* accept() gives the socket the listening socket's WSAEventSelect */
+    WSAEventSelect((SOCKET)_get_osfhandle(fd), NULL, 0);
+    if (!qemu_set_blocking(fd, false, NULL)) {
+        int e = WSAGetLastError();
+        close(fd);
+        WSASetLastError(e);
+        return -1;
+    }
+    return fd;
+}
+
+/* a new Winsock socket as a descriptor, non-blocking */
+static int cn_wrap(SOCKET h)
+{
+    int fd = _open_osfhandle(h, _O_BINARY);
+    if (fd < 0) {
+        closesocket(h);
+        WSASetLastError(WSAEMFILE);
+        return -1;
+    }
+    return cn_nonblock(fd);
+}
+
+static int cn_socket(int domain, int type, int protocol)
+{
+    /* not inherited by child processes, as SOCK_CLOEXEC */
+    SOCKET h = WSASocketW(domain, type, protocol, NULL, 0, WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT);
+    return h == INVALID_SOCKET ? -1 : cn_wrap(h);
+}
+
+static int cn_accept(int fd, struct sockaddr *sa, socklen_t *sl)
+{
+    int h = accept(fd, sa, sl); /* QEMU's wrapper: a descriptor */
+    return h < 0 ? -1 : cn_nonblock(h);
+}
+
+/*
+ * A second descriptor for the same socket. Note: Winsock keeps one
+ * WSAEventSelect per socket, not per descriptor, so two contexts cannot
+ * both wait for the same socket in the main loop.
+ */
+static int cn_dup(int fd)
+{
+    WSAPROTOCOL_INFOW pi;
+    if (WSADuplicateSocketW((SOCKET)_get_osfhandle(fd), GetCurrentProcessId(), &pi)) {
+        return -1;
+    }
+    SOCKET h = WSASocketW(FROM_PROTOCOL_INFO, FROM_PROTOCOL_INFO, FROM_PROTOCOL_INFO, &pi, 0,
+                          WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT);
+    return h == INVALID_SOCKET ? -1 : cn_wrap(h);
+}
+
+static int cn_nread(int fd, int *n)
+{
+    u_long v = 0;
+    if (ioctlsocket(fd, FIONREAD, &v)) { /* QEMU's wrapper: a descriptor */
+        return -1;
+    }
+    *n = v;
+    return 0;
+}
+
+/* a set for select() with room for CN_MAX_FD sockets: Winsock's fd_set is
+   a count and an array, and select() takes any count */
+typedef struct CNFdSet {
+    u_int fd_count;
+    SOCKET fd_array[CN_MAX_FD];
+} CNFdSet;
+
+static void fdset_add(CNFdSet *set, SOCKET h)
+{
+    for (u_int i = 0; i < set->fd_count; i++) {
+        if (set->fd_array[i] == h) {
+            return;
+        }
+    }
+    if (set->fd_count < CN_MAX_FD) {
+        set->fd_array[set->fd_count++] = h;
+    }
+}
+
+/*
+ * poll() on Winsock, with select(): unlike WSAPoll it reports a connect that
+ * failed (in the except set: POLLERR for a socket waiting to write), takes
+ * out-of-band data (POLLPRI, which WSAPoll refuses) and a timeout in
+ * microseconds. Out-of-band data on a socket waiting to write also shows as
+ * POLLERR. Returns the number of entries with events, or -1.
+ */
+static int cn_poll(struct pollfd *pf, int n, int64_t timeout_ns)
+{
+    static CNFdSet r, w, x; /* main loop or the CPU thread, with the BQL */
+    r.fd_count = w.fd_count = x.fd_count = 0;
+    for (int i = 0; i < n; i++) {
+        SOCKET h = (SOCKET)_get_osfhandle((int)pf[i].fd);
+        pf[i].revents = 0;
+        if (pf[i].events & POLLIN) {
+            fdset_add(&r, h);
+        }
+        if (pf[i].events & POLLOUT) {
+            fdset_add(&w, h);
+        }
+        if (pf[i].events & (POLLOUT | POLLPRI)) {
+            fdset_add(&x, h);
+        }
+    }
+    if (r.fd_count + w.fd_count + x.fd_count == 0) {
+        return 0; /* select() refuses empty sets */
+    }
+    struct timeval tv = { .tv_sec = timeout_ns / 1000000000, .tv_usec = timeout_ns % 1000000000 / 1000 };
+    if (select(0, (fd_set *)&r, (fd_set *)&w, (fd_set *)&x, &tv) == SOCKET_ERROR) {
+        return -1;
+    }
+    int count = 0;
+    for (int i = 0; i < n; i++) {
+        SOCKET h = (SOCKET)_get_osfhandle((int)pf[i].fd);
+        if ((pf[i].events & POLLIN) && FD_ISSET(h, (fd_set *)&r)) {
+            pf[i].revents |= POLLIN;
+        }
+        if ((pf[i].events & POLLOUT) && FD_ISSET(h, (fd_set *)&w)) {
+            pf[i].revents |= POLLOUT;
+        }
+        if (FD_ISSET(h, (fd_set *)&x)) {
+            pf[i].revents |= (pf[i].events & POLLOUT ? POLLERR : 0) | (pf[i].events & POLLPRI);
+        }
+        count += pf[i].revents != 0;
+    }
+    return count;
+}
+
+/* recvmsg / sendmsg: n bytes, or -1 and the Winsock error */
+static ssize_t cn_xfer(int fd, bool rx, struct iovec *iov, int n, struct sockaddr *name, socklen_t *namelen,
+                       int flags)
+{
+    SOCKET h = (SOCKET)_get_osfhandle(fd);
+    WSABUF b[MAX_IOV];
+    char none;
+    DWORD done = 0, fl = flags, total = 0;
+    int r;
+    for (int i = 0; i < n; i++) {
+        b[i].buf = iov[i].iov_base;
+        b[i].len = iov[i].iov_len;
+        total += b[i].len;
+    }
+    if (n == 0) {
+        b[0].buf = &none;
+        b[0].len = 0;
+        n = 1;
+    }
+    if (rx) {
+        INT nl = name ? *namelen : 0;
+        if (name) {
+            memset(name, 0, *namelen);
+        }
+        r = WSARecvFrom(h, b, n, &done, &fl, name, name ? &nl : NULL, NULL, NULL);
+        if (r == SOCKET_ERROR && WSAGetLastError() == WSAEMSGSIZE) {
+            /* a datagram larger than the buffer: it is filled, as by recvmsg() */
+            done = total;
+            r = 0;
+        }
+        if (name) {
+            *namelen = nl;
+        }
+    } else {
+        r = WSASendTo(h, b, n, &done, fl, name, name ? *namelen : 0, NULL, NULL);
+    }
+    return r == SOCKET_ERROR ? -1 : (ssize_t)done;
+}
+
+#else /* POSIX */
+
+static int cn_socket(int domain, int type, int protocol)
+{
+    return socket(domain, type | SOCK_NONBLOCK | SOCK_CLOEXEC, protocol);
+}
+
+static int cn_accept(int fd, struct sockaddr *sa, socklen_t *sl)
+{
+    return accept4(fd, sa, sl, SOCK_NONBLOCK | SOCK_CLOEXEC);
+}
+
+static int cn_dup(int fd)
+{
+    return dup(fd);
+}
+
+static int cn_nread(int fd, int *n)
+{
+    return ioctl(fd, FIONREAD, n);
+}
+
+static int cn_poll(struct pollfd *pf, int n, int64_t timeout_ns)
+{
+    struct timespec ts = { .tv_sec = timeout_ns / 1000000000, .tv_nsec = timeout_ns % 1000000000 };
+    return ppoll(pf, n, &ts, NULL);
+}
+
+static ssize_t cn_xfer(int fd, bool rx, struct iovec *iov, int n, struct sockaddr *name, socklen_t *namelen,
+                       int flags)
+{
+    struct msghdr mh = { 0 };
+    mh.msg_iov = iov;
+    mh.msg_iovlen = n;
+    if (name) {
+        mh.msg_name = name;
+        mh.msg_namelen = *namelen;
+    }
+    ssize_t r = rx ? recvmsg(fd, &mh, flags) : sendmsg(fd, &mh, flags);
+    if (name) {
+        *namelen = mh.msg_namelen;
+    }
+    return r;
+}
+
+#endif
+
 /* Amiga sockaddr (sin_len, sin_family bytes) <-> host sockaddr */
 static int read_sockaddr(CPUState *cpu, uint32_t va, uint32_t len, struct sockaddr_in *sa)
 {
@@ -373,6 +642,9 @@ static void ctx_disarm(CNCtx *c)
     c->committed = false;
     c->narmed = 0;
     timer_del(c->timer);
+#ifdef _WIN32
+    timer_del(c->wtimer);
+#endif
 }
 
 static void ctx_wake(CNCtx *c)
@@ -409,11 +681,47 @@ static void ctx_arm(CNCtx *c, int hfd, bool rd, bool wr)
     }
 }
 
+#ifdef _WIN32
+#define CN_RECHECK_MS 10
+
+/*
+ * QEMU's Windows main loop (util/aio-win32.c) runs a handler when select()
+ * puts the socket in the read or write set. A connect that fails shows only
+ * in the except set, so while a context waits to write it also looks itself,
+ * every CN_RECHECK_MS.
+ */
+static void ctx_recheck(void *opaque)
+{
+    CNCtx *c = opaque;
+    struct pollfd pf[CN_MAX_FD];
+    int n = 0;
+    for (int i = 0; i < c->narmed; i++) {
+        if (c->armev[i] & POLLOUT) {
+            pf[n].fd = c->armed[i];
+            pf[n++].events = POLLOUT;
+        }
+    }
+    if (n == 0) {
+        return;
+    }
+    if (cn_poll(pf, n, 0) != 0) {
+        ctx_wake(c);
+    } else {
+        timer_mod(c->wtimer, qemu_clock_get_ms(QEMU_CLOCK_REALTIME) + CN_RECHECK_MS);
+    }
+}
+#endif
+
 static void ctx_commit(CNCtx *c)
 {
     for (int i = 0; i < c->narmed; i++) {
         bool rd = c->armev[i] & (POLLIN | POLLPRI), wr = c->armev[i] & POLLOUT;
         qemu_set_fd_handler(c->armed[i], rd ? ctx_ready : NULL, wr ? ctx_ready : NULL, c);
+#ifdef _WIN32
+        if (wr) {
+            timer_mod(c->wtimer, qemu_clock_get_ms(QEMU_CLOCK_REALTIME) + CN_RECHECK_MS);
+        }
+#endif
     }
     c->committed = true;
 }
@@ -522,13 +830,23 @@ static int map_sockopt(uint32_t level, uint32_t name, int *hl, int *hn)
         switch (name) {
         case 0x0001: *hn = SO_DEBUG; return 1;
         case 0x0002: *hn = SO_ACCEPTCONN; return 1;
+#ifdef _WIN32
+        /* on Windows SO_REUSEADDR lets a socket take a port in use; fast
+           reuse is the default there (as QEMU's socket_set_fast_reuse) */
+        case 0x0004: return 3;
+#else
         case 0x0004: *hn = SO_REUSEADDR; return 1;
+#endif
         case 0x0008: *hn = SO_KEEPALIVE; return 1;
         case 0x0010: *hn = SO_DONTROUTE; return 1;
         case 0x0020: *hn = SO_BROADCAST; return 1;
         case 0x0080: *hn = SO_LINGER; return 2;     /* struct linger */
         case 0x0100: *hn = SO_OOBINLINE; return 1;
+#ifdef SO_REUSEPORT
         case 0x0200: *hn = SO_REUSEPORT; return 1;
+#else
+        case 0x0200: return 3;                       /* no SO_REUSEPORT on the host */
+#endif
         case 0x1001: *hn = SO_SNDBUF; return 1;
         case 0x1002: *hn = SO_RCVBUF; return 1;
         case 0x1003: *hn = SO_SNDLOWAT; return 1;
@@ -542,7 +860,7 @@ static int map_sockopt(uint32_t level, uint32_t name, int *hl, int *hn)
     }
     if (level == IPPROTO_TCP) {
         *hl = IPPROTO_TCP;
-        *hn = name; /* TCP_NODELAY 1, TCP_MAXSEG 2: the same */
+        *hn = name == 1 ? TCP_NODELAY : TCP_MAXSEG; /* Amiga: 1, 2 */
         return name == 1 || name == 2 ? 1 : 0;
     }
     if (level == IPPROTO_IP) {
@@ -578,7 +896,7 @@ static void set_nodelay(int h)
 /* ---- the calls ------------------------------------------------------------- */
 
 #define FAIL(e) do { err = (e); goto out; } while (0)
-#define HFAIL() FAIL(amiga_errno(errno))
+#define HFAIL() FAIL(amiga_errno(HOST_ERRNO()))
 
 static void dns_free(CNDns *d)
 {
@@ -719,7 +1037,7 @@ static CNCtx *cn_call1(CNState *s, CPUState *cpu, uint32_t rqva)
               (a[1] == SOCK_DGRAM && (a[2] == IPPROTO_UDP || a[2] == IPPROTO_ICMP)))) {
             FAIL(A_EPROTONOSUPPORT);
         }
-        int h = socket(a[0], a[1] | SOCK_NONBLOCK | SOCK_CLOEXEC, a[2]);
+        int h = cn_socket(a[0], a[1], a[2]);
         if (h < 0) {
             HFAIL();
         }
@@ -739,7 +1057,7 @@ static CNCtx *cn_call1(CNState *s, CPUState *cpu, uint32_t rqva)
         if (op == CN_OP_CONNECT && k->connecting) {
             /* the guest is back after a wait: has the connection come up? */
             struct pollfd p = { .fd = k->hfd, .events = POLLOUT };
-            if (poll(&p, 1, 0) == 0) {
+            if (cn_poll(&p, 1, 0) == 0) {
                 if (k->nonblock) {
                     FAIL(A_EALREADY);
                 }
@@ -794,12 +1112,12 @@ static CNCtx *cn_call1(CNState *s, CPUState *cpu, uint32_t rqva)
     case CN_OP_ACCEPT: {
         struct sockaddr_storage ss;
         socklen_t sl = sizeof ss;
-        int h = accept4(k->hfd, (struct sockaddr *)&ss, &sl, SOCK_NONBLOCK | SOCK_CLOEXEC);
+        int h = cn_accept(k->hfd, (struct sockaddr *)&ss, &sl);
         if (h >= 0) {
             set_nodelay(h);
         }
         if (h < 0) {
-            if (errno == EAGAIN && !k->nonblock) {
+            if (HOST_ERRNO() == HOST_EAGAIN && !k->nonblock) {
                 ctx_arm(c, k->hfd, true, false);
                 pending = true;
                 break;
@@ -823,15 +1141,14 @@ static CNCtx *cn_call1(CNState *s, CPUState *cpu, uint32_t rqva)
         size_t len = MIN(a[2], CN_MAX_IO);
         struct sockaddr_in sa;
         struct sockaddr_storage from;
-        struct msghdr mh = { 0 };
+        struct sockaddr *name = NULL;
+        socklen_t namelen = 0;
         if (len && gmap(cpu, a[1], len, rx, &m)) {
             FAIL(A_EFAULT);
         }
         if (!len) {
             m.n = 0;
         }
-        mh.msg_iov = m.iov;
-        mh.msg_iovlen = m.n;
         if (!rx && a[4]) {
             int r = read_sockaddr(cpu, a[4], a[5], &sa);
             if (r < 0) {
@@ -842,19 +1159,18 @@ static CNCtx *cn_call1(CNState *s, CPUState *cpu, uint32_t rqva)
                 gunmap(&m, 0);
                 FAIL(A_EACCES);
             }
-            mh.msg_name = &sa;
-            mh.msg_namelen = sizeof sa;
+            name = (struct sockaddr *)&sa;
+            namelen = sizeof sa;
         }
         if (rx && a[4]) {
-            mh.msg_name = &from;
-            mh.msg_namelen = sizeof from;
+            name = (struct sockaddr *)&from;
+            namelen = sizeof from;
         }
-        ssize_t n = rx ? recvmsg(k->hfd, &mh, host_msgflags(a[3]))
-                       : sendmsg(k->hfd, &mh, host_msgflags(a[3]));
-        int e = errno;
+        ssize_t n = cn_xfer(k->hfd, rx, m.iov, m.n, name, &namelen, host_msgflags(a[3]));
+        int e = HOST_ERRNO();
         gunmap(&m, n > 0 ? n : 0);
         if (n < 0) {
-            if (e == EAGAIN && !k->nonblock && !(a[3] & A_MSG_DONTWAIT)) {
+            if (e == HOST_EAGAIN && !k->nonblock && !(a[3] & A_MSG_DONTWAIT)) {
                 ctx_arm(c, k->hfd, rx, !rx);
                 pending = true;
                 break;
@@ -862,7 +1178,7 @@ static CNCtx *cn_call1(CNState *s, CPUState *cpu, uint32_t rqva)
             FAIL(amiga_errno(e));
         }
         if (rx && a[4]) {
-            write_sockaddr(cpu, a[4], a[5], (struct sockaddr *)&from, mh.msg_namelen);
+            write_sockaddr(cpu, a[4], a[5], (struct sockaddr *)&from, namelen);
         }
         result = n;
         (void)amiga_msgflags;
@@ -906,7 +1222,16 @@ static CNCtx *cn_call1(CNState *s, CPUState *cpu, uint32_t rqva)
             if (gread32(cpu, a[4], &glen)) {
                 FAIL(A_EFAULT);
             }
-            if (kind != 3 && getsockopt(k->hfd, hl, hn, hv, &hlen) < 0) {
+            if (kind == 2) {
+                /* struct linger: two ints on POSIX hosts, two u_shorts on Windows */
+                struct linger lg = { 0 };
+                socklen_t ll = sizeof lg;
+                if (getsockopt(k->hfd, hl, hn, &lg, &ll) < 0) {
+                    HFAIL();
+                }
+                hv[0] = lg.l_onoff;
+                hv[1] = lg.l_linger;
+            } else if (kind != 3 && getsockopt(k->hfd, hl, hn, hv, &hlen) < 0) {
                 HFAIL();
             }
             if (kind == 1 && hn == SO_ERROR && hv[0]) {
@@ -956,7 +1281,7 @@ static CNCtx *cn_call1(CNState *s, CPUState *cpu, uint32_t rqva)
             break;
         case A_FIONREAD: {
             int n = 0;
-            if (ioctl(k->hfd, FIONREAD, &n) < 0) {
+            if (cn_nread(k->hfd, &n) < 0) {
                 HFAIL();
             }
             if (gwrite32(cpu, a[2], n)) {
@@ -1007,7 +1332,7 @@ static CNCtx *cn_call1(CNState *s, CPUState *cpu, uint32_t rqva)
             pf[np].revents = 0;
             fdof[np++] = f;
         }
-        if (poll(pf, np, 0) < 0) {
+        if (cn_poll(pf, np, 0) < 0) {
             HFAIL();
         }
         for (int i = 0; i < np; i++) {
@@ -1159,7 +1484,7 @@ static CNCtx *cn_call1(CNState *s, CPUState *cpu, uint32_t rqva)
     }
 
     case CN_OP_DUP: {
-        int h = dup(k->hfd);
+        int h = cn_dup(k->hfd);
         if (h < 0) {
             HFAIL();
         }
@@ -1197,7 +1522,7 @@ static CNCtx *cn_call1(CNState *s, CPUState *cpu, uint32_t rqva)
                 }
             }
         }
-        int h = a[2] ? dup(k->hfd) : k->hfd;
+        int h = a[2] ? cn_dup(k->hfd) : k->hfd;
         if (h < 0) {
             HFAIL();
         }
@@ -1279,11 +1604,10 @@ static void cn_call(CNState *s, CPUState *cpu, uint32_t rqva)
             int64_t t = timer_expire_time_ns(c->timer) - qemu_clock_get_ns(QEMU_CLOCK_REALTIME);
             left = MIN(left, MAX(t, 0));
         }
-        struct timespec ts = { .tv_sec = left / 1000000000, .tv_nsec = left % 1000000000 };
         /* nothing of this context is in the main loop yet, so it cannot
            change while the lock is released */
         bql_unlock();
-        int r = ppoll(pf, n, &ts, NULL);
+        int r = cn_poll(pf, n, left);
         bql_lock();
         if (r > 0 && c->used) {
             /* ready: make the call again, this time it finishes */
@@ -1387,6 +1711,9 @@ static void cn_realize(PCIDevice *dev, Error **errp)
             c->fd[f].hfd = -1;
         }
         c->timer = timer_new_ms(QEMU_CLOCK_REALTIME, ctx_timeout, c);
+#ifdef _WIN32
+        c->wtimer = timer_new_ms(QEMU_CLOCK_REALTIME, ctx_recheck, c);
+#endif
     }
 }
 
@@ -1397,6 +1724,9 @@ static void cn_exit(PCIDevice *dev)
     cn_reset_all(s);
     for (int i = 0; i < CN_MAX_CTX; i++) {
         timer_free(s->ctx[i].timer);
+#ifdef _WIN32
+        timer_free(s->ctx[i].wtimer);
+#endif
     }
 }
 
