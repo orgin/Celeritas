@@ -458,7 +458,9 @@ static void fdset_add(CNFdSet *set, SOCKET h)
  */
 static int cn_poll(struct pollfd *pf, int n, int64_t timeout_ns)
 {
-    static CNFdSet r, w, x; /* main loop or the CPU thread, with the BQL */
+    /* on the stack: cn_call runs this with the BQL released while the main
+       loop may run it too (ctx_recheck) */
+    CNFdSet r, w, x;
     r.fd_count = w.fd_count = x.fd_count = 0;
     for (int i = 0; i < n; i++) {
         SOCKET h = (SOCKET)_get_osfhandle((int)pf[i].fd);
