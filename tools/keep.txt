@@ -1715,6 +1715,7 @@ plugins/loader.c
 plugins/meson.build
 plugins/plugin.h
 plugins/system.c
+plugins/win32_linker.c
 python/
 pythondeps.toml
 pyvenv/meson.build

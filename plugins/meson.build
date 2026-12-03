@@ -70,7 +70,7 @@ if host_os == 'windows'
 endif
 
 if host_os == 'windows'
-  plugins_deps = declare_dependency(sources: [files()],
+  plugins_deps = declare_dependency(sources: [files('win32_linker.c')],
                                     include_directories: '../include/plugins',
                                     link_with: win32_qemu_plugin_api_lib,
                                     link_args: win32_qemu_plugin_api_link_flags,
