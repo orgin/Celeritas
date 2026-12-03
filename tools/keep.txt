@@ -1403,6 +1403,7 @@ include/system/nitro-accel.h
 include/system/numa.h
 include/system/nvmm.h
 include/system/os-posix.h
+include/system/os-win32.h
 include/system/physmem.h
 include/system/qtest.h
 include/system/ram_addr.h
