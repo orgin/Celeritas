@@ -103,6 +103,7 @@ endif
 
 if gtk.found()
   if host_os == 'windows'
+    system_ss.add(files('win32-kbd-hook.c'))
   endif
 
   gtk_ss = ss.source_set()

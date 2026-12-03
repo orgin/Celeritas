@@ -48,6 +48,7 @@ if have_vhost_net_user
 endif
 
 if host_os == 'windows'
+  system_ss.add(files('tap-win32.c'))
 elif host_os == 'linux'
   system_ss.add(files('tap.c', 'tap-linux.c'))
 elif host_os in bsd_oses

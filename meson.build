@@ -3801,6 +3801,7 @@ if have_block
   # os-posix.c contains POSIX-specific functions used by qemu-storage-daemon,
   # os-win32.c does not
   if host_os == 'windows'
+    system_ss.add(files('os-win32.c'))
   elif host_os == 'emscripten'
   else
     blockdev_ss.add(files('os-posix.c'))

@@ -155,6 +155,7 @@ block/export/vhost-user-blk-server.h
 block/export/virtio-blk-handler.c
 block/export/virtio-blk-handler.h
 block/file-posix.c
+block/file-win32.c
 block/filter-compress.c
 block/graph-lock.c
 block/io.c
@@ -208,6 +209,7 @@ block/vhdx-log.c
 block/vmdk.c
 block/vpc.c
 block/vvfat.c
+block/win32-aio.c
 block/write-threshold.c
 chardev/char.c
 chardev/char-console.c
@@ -1637,6 +1639,7 @@ net/tap.c
 net/tap_int.h
 net/tap-linux.c
 net/tap-linux.h
+net/tap-win32.c
 net/trace-events
 net/trace.h
 net/util.c
@@ -1644,6 +1647,7 @@ net/util.h
 net/vhost-user-stub.c
 net/vhost-vdpa-stub.c
 os-posix.c
+os-win32.c
 page-vary-common.c
 page-vary-system.c
 pc-bios/dtb/bamboo.dtb
@@ -2120,6 +2124,7 @@ ui/vnc-palette.c
 ui/vnc-palette.h
 ui/vnc-ws.c
 ui/vnc-ws.h
+ui/win32-kbd-hook.c
 ui/x_keymap.c
 ui/x_keymap.h
 util/aiocb.c
