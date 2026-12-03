@@ -158,6 +158,10 @@ files in `tools/keep.txt`:
    files. Every edit is listed in `TRIM.log`, and each edited file says so at
    its top. Kconfig symbols of removed files are declared in
    `Kconfig.trimmed`.
+4. Files found to be needed later were restored unchanged from 11.0.1 and
+   added to `tools/keep.txt`: `disas/capstone.c` (builds with capstone
+   installed) and the Windows host files (building on Windows with MSYS2).
+   They are listed at the end of `TRIM.log`.
 
 The device list itself is in `configs/devices/ppc-softmmu/default.mak`.
 

@@ -2019,3 +2019,69 @@ Makefile: fixup 'include $(SRC_PATH)/tests/docker/Makefile.include' -> '-include
 Makefile: fixup 'include $(SRC_PATH)/tests/vm/Makefile.include' -> '-include $(SRC_PATH)/tests/vm/Makefile.include'
 configs/targets/meson.build: fixup "'arm-softmmu', 'aarch64-softmmu'," -> ''
 Kconfig.trimmed: 207 symbols declared
+
+# Restored later, unchanged from QEMU 11.0.1 (listed in tools/keep.txt, their meson.build entries as in 11.0.1):
+# 2026-12-02, so that builds with capstone installed work:
+restored disas/capstone.c
+# 2026-12-03, the Windows host (MSYS2 MINGW64):
+restored audio/audio_win_int.c
+restored audio/audio_win_int.h
+restored audio/dsound_template.h
+restored audio/dsoundaudio.c
+restored block/file-win32.c
+restored block/win32-aio.c
+restored chardev/char-console.c
+restored chardev/char-win-stdio.c
+restored chardev/char-win.c
+restored hw/display/virtio-gpu-udmabuf-stubs.c
+restored include/chardev/char-win-stdio.h
+restored include/chardev/char-win.h
+restored include/qemu/thread-win32.h
+restored include/system/os-win32.h
+restored net/tap-win32.c
+restored os-win32.c
+restored pc-bios/keymaps/ar
+restored pc-bios/keymaps/bepo
+restored pc-bios/keymaps/cz
+restored pc-bios/keymaps/da
+restored pc-bios/keymaps/de
+restored pc-bios/keymaps/de-ch
+restored pc-bios/keymaps/en-gb
+restored pc-bios/keymaps/en-us
+restored pc-bios/keymaps/es
+restored pc-bios/keymaps/et
+restored pc-bios/keymaps/fi
+restored pc-bios/keymaps/fo
+restored pc-bios/keymaps/fr
+restored pc-bios/keymaps/fr-be
+restored pc-bios/keymaps/fr-ca
+restored pc-bios/keymaps/fr-ch
+restored pc-bios/keymaps/hr
+restored pc-bios/keymaps/hu
+restored pc-bios/keymaps/is
+restored pc-bios/keymaps/it
+restored pc-bios/keymaps/ja
+restored pc-bios/keymaps/lt
+restored pc-bios/keymaps/lv
+restored pc-bios/keymaps/mk
+restored pc-bios/keymaps/nl
+restored pc-bios/keymaps/no
+restored pc-bios/keymaps/pl
+restored pc-bios/keymaps/pt
+restored pc-bios/keymaps/pt-br
+restored pc-bios/keymaps/ru
+restored pc-bios/keymaps/th
+restored pc-bios/keymaps/tr
+restored pc-bios/qemu-nsis.bmp
+restored pc-bios/qemu-nsis.ico
+restored plugins/win32_linker.c
+restored qemu.nsi
+restored scsi/pr-manager-stub.c
+restored ui/win32-kbd-hook.c
+restored util/aio-win32.c
+restored util/coroutine-windows.c
+restored util/event_notifier-win32.c
+restored util/filemonitor-stub.c
+restored util/oslib-win32.c
+restored util/qemu-thread-win32.c
+restored version.rc
