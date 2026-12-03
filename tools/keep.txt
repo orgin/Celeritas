@@ -2124,6 +2124,7 @@ util/aiocb.c
 util/aio-posix.c
 util/aio-posix.h
 util/aio-wait.c
+util/aio-win32.c
 util/async.c
 util/base64.c
 util/bitmap.c
@@ -2153,6 +2154,7 @@ util/error.c
 util/error-report.c
 util/event.c
 util/event_notifier-posix.c
+util/event_notifier-win32.c
 util/fdmon-epoll.c
 util/fdmon-poll.c
 util/fifo8.c
@@ -2180,6 +2182,7 @@ util/notify.c
 util/nvdimm-utils.c
 util/osdep.c
 util/oslib-posix.c
+util/oslib-win32.c
 util/path.c
 util/qdist.c
 util/qemu-config.c
@@ -2195,6 +2198,7 @@ util/qemu-progress.c
 util/qemu-sockets.c
 util/qemu-thread-common.h
 util/qemu-thread-posix.c
+util/qemu-thread-win32.c
 util/qemu-timer.c
 util/qemu-timer-common.c
 util/qht.c
