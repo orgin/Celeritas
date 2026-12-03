@@ -210,6 +210,7 @@ block/vpc.c
 block/vvfat.c
 block/write-threshold.c
 chardev/char.c
+chardev/char-console.c
 chardev/chardev-internal.h
 chardev/char-fd.c
 chardev/char-fe.c
@@ -227,6 +228,8 @@ chardev/char-serial.c
 chardev/char-socket.c
 chardev/char-stdio.c
 chardev/char-udp.c
+chardev/char-win.c
+chardev/char-win-stdio.c
 chardev/meson.build
 chardev/msmouse.c
 chardev/testdev.c
@@ -849,6 +852,8 @@ include/chardev/char-io.h
 include/chardev/char-parallel.h
 include/chardev/char-serial.h
 include/chardev/char-socket.h
+include/chardev/char-win.h
+include/chardev/char-win-stdio.h
 include/crypto/aes.h
 include/crypto/aes-round.h
 include/crypto/afsplit.h
