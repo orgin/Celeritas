@@ -5,6 +5,33 @@ routines in the official AmiSSL 5 and 6 libraries and does them on the host
 (`target/ppc/celeritas_funcs.c`, same results). This patch stays as the
 way for a library to ask the device directly.
 
+## AmiSSL versions checked
+
+A new AmiSSL build can move or change these routines. Check a new release
+before relying on the speed-up:
+
+    python3 -I tests/celeritas-crypto/funcscan.py LIBS/AmiSSL/amissl_v41x.library
+
+It lists where each recognised routine is (or NOT FOUND). Then run
+`cryptotest` (and `cryptotest6` for AmiSSL 6) in the guest: ALL PASSED, and
+MB/s far above the ~18 MB/s of the guest's own code.
+
+| AmiSSL | Library | Routines found | Guest check |
+| --- | --- | --- | --- |
+| 5.25 | amissl_v360 | all 5 | – |
+| 5.27 | amissl_v362 | all 5 | cryptotest, HTTPS (2026-12-01, 2026-12-03) |
+| 6.1 | amissl_v41x | all 5 | cryptotest6 (2026-12-01) |
+| 6.2 (OpenSSL 4.1.1) | amissl_v41x | all 5 | cryptotest6, cryptotest via amisslmaster 6.2, HTTPS, SFTP (2026-12-03) |
+
+AmiSSL 6.2 on the Celeritas test system (G3, 32 MB from local servers),
+recognition off / on, against the native host (OpenSSL 3.5.5, wget):
+
+| | Off | On | Native (host) |
+| --- | --- | --- | --- |
+| AES-256-GCM, v41x 6.2 (cryptotest6) | 17.3 MB/s | 1162-1173 MB/s | 4277 MB/s |
+| AES-256-GCM, v362 via amisslmaster 6.2 (cryptotest) | 18.4 MB/s | 1128-1161 MB/s | 4277 MB/s |
+| wget HTTPS (2 runs after the first) | 2.48-2.51 s | 0.48-0.51 s | 0.09-0.14 s |
+
 `0001-celeritas-host-crypto.patch` adds a Celeritas path to AmiSSL's OpenSSL
 (AmiSSL 5.27, `amissl_v362.library`). With QEMU's `celeritas-accel` device
 (version 3, built with the host's libcrypto) AES-GCM and AES-CTR run on the
