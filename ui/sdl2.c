@@ -162,7 +162,16 @@ void sdl2_window_create(struct sdl2_console *scon)
         SDL_GL_SetSwapInterval(0);
 
 #ifdef CONFIG_OPENGL
-        qemu_egl_display = eglGetCurrentDisplay();
+        /*
+         * Celeritas: a desktop GL context (WGL on Windows) has no EGL
+         * behind it: libepoxy's eglGetCurrentDisplay is then a NULL
+         * pointer. Only ask for the EGL display when EGL is present;
+         * otherwise it stays EGL_NO_DISPLAY and dmabuf is reported
+         * unsupported.
+         */
+        if (epoxy_has_egl()) {
+            qemu_egl_display = eglGetCurrentDisplay();
+        }
 #endif
     } else {
         /* The SDL renderer is only used by sdl2-2D, when OpenGL is disabled */
