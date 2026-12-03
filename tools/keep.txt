@@ -2095,6 +2095,7 @@ util/cacheflush.c
 util/chardev_open.c
 util/compatfd.c
 util/coroutine-ucontext.c
+util/coroutine-windows.c
 util/cpuinfo-aarch64.c
 util/cpuinfo-i386.c
 util/cpuinfo-loongarch.c
