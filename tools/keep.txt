@@ -1295,6 +1295,7 @@ include/qemu/target-info-qapi.h
 include/qemu/thread-context.h
 include/qemu/thread.h
 include/qemu/thread-posix.h
+include/qemu/thread-win32.h
 include/qemu/throttle.h
 include/qemu/throttle-options.h
 include/qemu/timed-average.h
