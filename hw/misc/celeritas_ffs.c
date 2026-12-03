@@ -1818,7 +1818,7 @@ int ffs_check_dircache(FFSVol *v, uint32_t dir, int depth)
         fprintf(stderr, "dircache: directory %u unreadable\n", dir);
         return 1;
     }
-    uint32_t n = dc_chain(v, dir, keys, DC_MAX_BLOCKS), have = 0;
+    uint32_t n = dc_chain(v, dir, keys, DC_MAX_BLOCKS);
     if (!n) {
         fprintf(stderr, "dircache: directory %u has no cache block\n", dir);
         bad++;
@@ -1861,7 +1861,6 @@ int ffs_check_dircache(FFSVol *v, uint32_t dir, int depth)
                         b[off + 23], b + off + 24);
                 bad++;
             }
-            have++;
             off += rl;
         }
     }
