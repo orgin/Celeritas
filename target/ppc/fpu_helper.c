@@ -551,15 +551,21 @@ static uint64_t float_invalid_cvt(CPUPPCState *env, int flags,
     return flags & float_flag_invalid_cvti ? ret : ret_nan;
 }
 
+/* Celeritas: do_<op> takes the return address (also used by hardfloat) */
 #define FPU_FCTI(op, cvt, nanval)                                      \
-uint64_t helper_##op(CPUPPCState *env, float64 arg)                    \
+static inline uint64_t do_##op(CPUPPCState *env, float64 arg,          \
+                               uintptr_t ra)                           \
 {                                                                      \
     uint64_t ret = float64_to_##cvt(arg, &env->fp_status);             \
     int flags = get_float_exception_flags(&env->fp_status);            \
     if (unlikely(flags & float_flag_invalid)) {                        \
-        ret = float_invalid_cvt(env, flags, ret, nanval, 1, GETPC());  \
+        ret = float_invalid_cvt(env, flags, ret, nanval, 1, ra);       \
     }                                                                  \
     return ret;                                                        \
+}                                                                      \
+uint64_t helper_##op(CPUPPCState *env, float64 arg)                    \
+{                                                                      \
+    return do_##op(env, arg, GETPC());                                 \
 }
 
 FPU_FCTI(FCTIW, int32, 0x80000000U)
@@ -767,13 +773,17 @@ float64 helper_##name(CPUPPCState *env, float64 arg)                          \
 }
 
 #define FPU_HELPER(name, op, flags_handler)                                   \
-float64 helper_##name(CPUPPCState *env, float64 arg1, float64 arg2)           \
+static inline float64 do_##name(CPUPPCState *env, float64 arg1,               \
+                                float64 arg2, uintptr_t ra)                   \
 {                                                                             \
     float64 ret = op(arg1, arg2, &env->fp_status);                            \
     int flags = get_float_exception_flags(&env->fp_status);                   \
-    uintptr_t ra = GETPC();                                                   \
     flags_handler(env, flags, ra);                                            \
     return ret;                                                               \
+}                                                                             \
+float64 helper_##name(CPUPPCState *env, float64 arg1, float64 arg2)           \
+{                                                                             \
+    return do_##name(env, arg1, arg2, GETPC());                               \
 }
 
 FPU_FRE(FRE, float64_div)
@@ -871,8 +881,8 @@ uint32_t helper_FTSQRT(uint64_t frb)
     return 0x8 | (fg_flag ? 4 : 0) | (fe_flag ? 2 : 0);
 }
 
-void helper_FCMPU(CPUPPCState *env, uint64_t arg1, uint64_t arg2,
-                  uint32_t crfD)
+static inline void do_fcmpu(CPUPPCState *env, uint64_t arg1, uint64_t arg2,
+                            uint32_t crfD, uintptr_t ra)
 {
     CPU_DoubleU farg1, farg2;
     uint32_t ret = 0;
@@ -898,8 +908,14 @@ void helper_FCMPU(CPUPPCState *env, uint64_t arg1, uint64_t arg2,
                  && (float64_is_signaling_nan(farg1.d, &env->fp_status) ||
                      float64_is_signaling_nan(farg2.d, &env->fp_status)))) {
         /* sNaN comparison */
-        float_invalid_op_vxsnan(env, GETPC());
+        float_invalid_op_vxsnan(env, ra);
     }
+}
+
+void helper_FCMPU(CPUPPCState *env, uint64_t arg1, uint64_t arg2,
+                  uint32_t crfD)
+{
+    do_fcmpu(env, arg1, arg2, crfD, GETPC());
 }
 
 void helper_FCMPO(CPUPPCState *env, uint64_t arg1, uint64_t arg2,
@@ -3657,3 +3673,5 @@ void helper_XVF64GERNN(CPUPPCState *env, ppc_vsr_t *a, ppc_vsr_t *b,
     vsxger(env, a, b, at, mask, true, true, true, vsxger_mul64,
            vsxger_muladd64, vsxger_zero64);
 }
+
+#include "fpu_hardfloat.c.inc"
