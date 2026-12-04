@@ -30,8 +30,8 @@ not use, plus speed changes for AmigaOS 4: faster PowerPC emulation (TLB
 congruence-class flushes, fast system calls, the kernel's MSR helper without
 the `sc` round trip, idle-loop halting, jump caches for indirect jumps and
 cross-page branches with a shared table, recognised AmiSSL routines done by
-the host, AltiVec, MMIO without the global lock for regions marked
-lockless), and three devices that hand work to the host, with their AmigaOS
+the host, AltiVec, floating point on the host FPU when it is exact, MMIO
+without the global lock for regions marked lockless), and three devices that hand work to the host, with their AmigaOS
 4 side in `amigaos/` (see `amigaos/README.md`).
 
 ## What is included

@@ -102,6 +102,7 @@ needed. Each has a switch (below) to turn it off for comparisons.
 | Routine recognition | when code starts at a known routine (OpenSSL's AES and GCM functions as in AmiSSL 5 and 6), recognised by its machine code, the host does that call's work |
 | Lockless MMIO | device registers marked lockless (the Celeritas devices, virtio notifications) are served without QEMU's global lock |
 | AltiVec | faster `vperm` and related instructions (G4 CPUs) |
+| Host FPU floating point | `fadd`, `fsub`, `fmul`, `fdiv`, the fused multiply-adds (each also single precision), `frsp`, `fctiw`, `fctiwz` and `fcmpu` run on the host FPU, each as one helper call instead of four, when the result is exactly softfloat's: no FP exception enabled, round to nearest, operands zero or normal (exponent within ±480), results not infinite or near the denormal range. Inexact (FPSCR FI, XX) is found exactly with error-free transformations, so FPRF, FI, FX and XX are as standard QEMU sets them. Everything else (NaNs, infinities, denormals, enabled exceptions, other rounding modes) is done by softfloat as before |
 
 ## Display
 
@@ -133,6 +134,7 @@ diagnosis.
 | `CELERITAS_FAST_SC=0` | fast system calls |
 | `CELERITAS_MSRSC=0` | fast Disable/Enable (`=check`: run the kernel's path and compare) |
 | `CELERITAS_IDLE=0` | idle detection |
+| `CELERITAS_HARDFLOAT=0` | floating point on the host FPU (`=check`: run softfloat as well, abort with the operands on any difference, and print at exit how many operations were done and how many took the fast path); off by itself on x86 hosts without FMA and on hosts other than x86 and AArch64 |
 | `CELERITAS_TB_SITES=0` | all jump site caches |
 | `CELERITAS_TB_SITES_DIRECT=0` | the caches on direct branches to another page |
 | `CELERITAS_TB_TABLE=0` | the shared jump table |

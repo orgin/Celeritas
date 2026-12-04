@@ -86,6 +86,7 @@ Run from the tree's root.
 | `tests/celeritas-crypto/cctest.c` | `cc -O2 -Iinclude -DCELERITAS_HAVE_LIBCRYPTO -o cctest tests/celeritas-crypto/cctest.c hw/misc/celeritas_crypto.c -lcrypto && ./cctest` | GHASH, AES-GCM and AES-CTR against libcrypto |
 | `tests/celeritas-image/cimtest.c` | `sh tests/celeritas-image/build.sh && tests/celeritas-image/cimtest DUMPDIR PICTURES...` | the picture decoder against dumps of the AmigaOS datatypes' own output (`dtbench ... DUMP` in the guest) |
 | `tests/celeritas-xad/xadtest.c` | `cc -O2 -DCXA_STANDALONE -Iinclude -o xadtest tests/celeritas-xad/xadtest.c hw/misc/celeritas_xad.c -lz && ./xadtest [-t] ARCHIVES...` | the archive decoders (LhA, Zip, gzip, LZX) against the archives' own CRCs |
+| `tests/celeritas-fpu/hftest.c` | `sh tests/celeritas-fpu/build.sh BUILD_DIR && tests/celeritas-fpu/hftest [MILLIONS] [SEED]` | every host-FPU instruction helper against standard QEMU's softfloat helper sequence on random and edge-case operands and FPSCR states, with the build's own objects: target FPR, FPSCR, softfloat status, CR and pending exception must be equal |
 | `tests/celeritas-ffs/ffstest.c` | `cc -O2 -Iinclude -o ffstest tests/celeritas-ffs/ffstest.c hw/misc/celeritas_ffs.c` | the FFS engine on a disk image: `ffstest IMAGE info / ls / tree / cat / put / rm / mv ...` |
 | `tests/celeritas-ffs/stress.py` | `stress.py FFSTEST XDFTOOL IMAGE BLOCKSIZE OPS SEED` | random writes against a shadow copy, then amitools' fsck and xdftool must agree |
 
