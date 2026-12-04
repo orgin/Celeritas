@@ -120,6 +120,31 @@
  *                       CA_REFUSED with nothing written: the guest's own
  *                       z.library then does it (and gives its own result).
  *
+ * Version 8 adds archive decoding (CA_CAP_XAD), for xadmaster.library's
+ * clients (celxad.library):
+ *
+ *   CA_REG_XAD      W   guest virtual address of a struct CAXad (CA_XD_*
+ *                       words), done before the write returns.
+ *
+ * A session holds one packed stream and what it decodes to, on the host:
+ *   CA_XDOP_OPEN    method (CA_XD_METHOD, CA_XD_PARAM) and the exact
+ *                   decoded size (CA_XD_SIZE); CA_XD_OWNER is the guest's
+ *                   archive (its xadArchiveInfo). Gives CA_XD_SESSION.
+ *   CA_XDOP_FEED    CA_XD_LEN packed bytes at CA_XD_BUF, appended.
+ *   CA_XDOP_DECODE  decodes for at most a few milliseconds: CA_XD_MORE
+ *                   (call again), CA_DONE (exactly CA_XD_SIZE bytes, the
+ *                   packed data used up as the method requires), or
+ *                   CA_REFUSED (damaged data, anything unexpected: the
+ *                   session is dead and the guest's own code decodes).
+ *   CA_XDOP_CHECK   CRC (CA_XD_PARAM: 16 = CRC-16/ARC, 32 = CRC-32) of
+ *                   CA_XD_LEN decoded bytes from CA_XD_POS, into CA_XD_CRC.
+ *   CA_XDOP_READ    CA_XD_LEN decoded bytes from CA_XD_POS to CA_XD_BUF.
+ *   CA_XDOP_CLOSE   the session is freed.
+ *   CA_XDOP_DROP    every session of CA_XD_OWNER is freed.
+ * Sessions also end at a device reset. CELERITAS_XAD=0 on the host turns
+ * the feature off; CELERITAS_XAD_MAXMB limits a session's decoded size
+ * (default 1024).
+ *
  * A guest checks CA_REG_VERSION >= the version it needs (newer devices keep
  * every older register).
  */
@@ -130,7 +155,7 @@
 #define CA_DEVICE_ID     0x00cf
 
 #define CA_MAGIC         0x43454c41 /* "CELA" */
-#define CA_VERSION       7
+#define CA_VERSION       8
 
 #define CA_REG_MAGIC     0x00
 #define CA_REG_VERSION   0x04
@@ -143,6 +168,7 @@
 #define CA_REG_INFO      0x20
 #define CA_REG_IMAGE     0x24
 #define CA_REG_ZLIB      0x28
+#define CA_REG_XAD       0x2c
 
 #define CA_CAP_COPY      (1u << 0)
 #define CA_CAP_2D        (1u << 1)
@@ -150,6 +176,7 @@
 #define CA_CAP_FILL      (1u << 3)
 #define CA_CAP_IMAGE     (1u << 4)
 #define CA_CAP_ZLIB      (1u << 5)
+#define CA_CAP_XAD       (1u << 6)
 
 /* struct CARegion */
 #define CA_RG_BASE       0
@@ -279,6 +306,38 @@
 #define CA_Z_WORDS       5
 #define CA_Z_MAXLEN      (64u << 20)
 
+/* struct CAXad */
+#define CA_XD_OP         0  /* CA_XDOP_* */
+#define CA_XD_STATUS     1  /* CA_DONE, CA_REFUSED, CA_XD_MORE */
+#define CA_XD_SESSION    2
+#define CA_XD_OWNER      3
+#define CA_XD_METHOD     4  /* CA_XM_* */
+#define CA_XD_PARAM      5
+#define CA_XD_BUF        6
+#define CA_XD_LEN        7
+#define CA_XD_SIZEHI     8  /* decoded size, 64 bits */
+#define CA_XD_SIZELO     9
+#define CA_XD_POSHI      10 /* position in the decoded data, 64 bits */
+#define CA_XD_POSLO      11
+#define CA_XD_CRC        12
+#define CA_XD_WORDS      16
+
+#define CA_XDOP_OPEN     1
+#define CA_XDOP_FEED     2
+#define CA_XDOP_DECODE   3
+#define CA_XDOP_CHECK    4
+#define CA_XDOP_READ     5
+#define CA_XDOP_CLOSE    6
+#define CA_XDOP_DROP     7
+
+#define CA_XD_MORE       2
+
+#define CA_XM_DEFLATE    1  /* raw deflate (RFC 1951) to its end block; packed bytes after it refused */
+#define CA_XM_LHA        2  /* LhA -lh4- .. -lh7-: CA_XD_PARAM = dictionary bits 12, 13, 15 or 16 */
+#define CA_XM_LZX        3  /* Amiga LZX, one merged group (mode 2) */
+
+#define CA_XD_MAXFEED    (16u << 20)
+
 /* struct CAInfo */
 #define CA_I_STATUS      0
 #define CA_I_HOSTFEAT    1
@@ -293,7 +352,8 @@
 #define CA_I_NAMELEN     32
 #define CA_I_IMAGES      (CA_I_NAME + CA_I_NAMELEN / 4) /* version 6: pictures decoded */
 #define CA_I_ZLIB        (CA_I_IMAGES + 1)              /* version 7: zlib streams inflated */
-#define CA_I_WORDS       (CA_I_ZLIB + 1)
+#define CA_I_XAD         (CA_I_ZLIB + 1)                /* version 8: archive streams decoded */
+#define CA_I_WORDS       (CA_I_XAD + 1)
 
 #define CA_HF_IDLE        (1u << 0) /* idle loops wait on the host (CELERITAS_IDLE) */
 #define CA_HF_FAST_SC     (1u << 1) /* fast system calls (CELERITAS_FAST_SC) */

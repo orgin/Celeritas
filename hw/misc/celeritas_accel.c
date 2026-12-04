@@ -26,6 +26,7 @@
 #include "hw/misc/celeritas_2d.h"
 #include "hw/misc/celeritas_crypto.h"
 #include "hw/misc/celeritas_image.h"
+#include "hw/misc/celeritas_xad.h"
 #include <zlib.h>
 #include "system/physmem.h"
 #include "exec/translation-block.h"
@@ -53,7 +54,7 @@ struct CAState {
     MemoryListener listener;
     uint64_t blits, blit_refused;
     uint64_t cryptos, crypto_refused, crypto_bytes;
-    uint64_t images, zlibs;
+    uint64_t images, zlibs, xads;
     /* CELERITAS_ACCEL_STATS=1: where a blit's time goes, printed every 20000 blits */
     uint64_t st_n, st_slowreq, st_ns_req, st_ns_run, st_ns_dirty, st_inval;
 };
@@ -354,6 +355,7 @@ static void ca_drop(struct CARegion2D *g)
 
 static void ca_drop_all(CAState *s)
 {
+    cxa_reset(); /* archive sessions: host memory of the old boot */
     for (int i = 0; i < CA_REGIONS; i++) {
         ca_drop(&s->reg[i]);
     }
@@ -681,6 +683,7 @@ static void ca_hostinfo(CAState *s, CPUState *cpu, uint32_t va)
     w[CA_I_CRYPTOS] = s->cryptos;
     w[CA_I_IMAGES] = s->images;
     w[CA_I_ZLIB] = s->zlibs;
+    w[CA_I_XAD] = s->xads;
     char name[CA_I_NAMELEN] = { 0 };
     snprintf(name, sizeof name, "Celeritas %s, %s", QEMU_VERSION, __DATE__);
     for (int i = 0; i < CA_I_NAMELEN / 4; i++) {
@@ -761,6 +764,77 @@ static void ca_zlib(CAState *s, CPUState *cpu, uint32_t va)
     req_io(cpu, va, m, CA_Z_WORDS, true);
 }
 
+/* archive streams decoded on the host (CA_REG_XAD), for celxad.library */
+#define CA_XAD_SLICE_NS 5000000 /* one DECODE request holds the guest CPU at most this long */
+
+static void ca_xad(CAState *s, CPUState *cpu, uint32_t va)
+{
+    uint32_t m[CA_XD_WORDS];
+    if (!req_io(cpu, va, m, CA_XD_WORDS, false)) {
+        return;
+    }
+    uint32_t id = m[CA_XD_SESSION], len = m[CA_XD_LEN];
+    uint64_t pos = (uint64_t)m[CA_XD_POSHI] << 32 | m[CA_XD_POSLO];
+    uint32_t st = CA_REFUSED;
+    switch (m[CA_XD_OP]) {
+    case CA_XDOP_OPEN:
+        if (env_on("CELERITAS_XAD")) {
+            id = cxa_open(m[CA_XD_OWNER], m[CA_XD_METHOD], m[CA_XD_PARAM],
+                          (uint64_t)m[CA_XD_SIZEHI] << 32 | m[CA_XD_SIZELO]);
+            if (id) {
+                m[CA_XD_SESSION] = id;
+                st = CA_DONE;
+            }
+        }
+        break;
+    case CA_XDOP_FEED:
+        if (len && len <= CA_XD_MAXFEED) {
+            g_autofree uint8_t *b = g_try_malloc(len);
+            if (b && guest_rw(cpu, m[CA_XD_BUF], b, len, false) && cxa_feed(id, b, len) == 0) {
+                st = CA_DONE;
+            }
+        }
+        break;
+    case CA_XDOP_DECODE: {
+        bool now_done = false;
+        int rc = cxa_decode(id, CA_XAD_SLICE_NS, &now_done);
+        st = rc == 0 ? CA_DONE : rc > 0 ? CA_XD_MORE : CA_REFUSED;
+        if (now_done) {
+            s->xads++;
+        }
+        break;
+    }
+    case CA_XDOP_CHECK: {
+        const uint8_t *p = cxa_output(id, pos, len);
+        if (p && m[CA_XD_PARAM] == 16) {
+            m[CA_XD_CRC] = cxa_crc16(0, p, len);
+            st = CA_DONE;
+        } else if (p && m[CA_XD_PARAM] == 32) {
+            m[CA_XD_CRC] = cxa_crc32(~0u, p, len) ^ ~0u;
+            st = CA_DONE;
+        }
+        break;
+    }
+    case CA_XDOP_READ: {
+        const uint8_t *p = len && len <= CA_XD_MAXFEED ? cxa_output(id, pos, len) : NULL;
+        if (p && guest_rw(cpu, m[CA_XD_BUF], (uint8_t *)p, len, true)) {
+            st = CA_DONE;
+        }
+        break;
+    }
+    case CA_XDOP_CLOSE:
+        cxa_close(id);
+        st = CA_DONE;
+        break;
+    case CA_XDOP_DROP:
+        cxa_drop_owner(m[CA_XD_OWNER]);
+        st = CA_DONE;
+        break;
+    }
+    m[CA_XD_STATUS] = st;
+    req_io(cpu, va, m, CA_XD_WORDS, true);
+}
+
 static void ca_reg_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
 {
     CAState *s = opaque;
@@ -796,7 +870,7 @@ static uint64_t ca_read(void *opaque, hwaddr addr, unsigned size)
     case CA_REG_CAPS:
         return CA_CAP_COPY | CA_CAP_FILL | (tcg_enabled() ? CA_CAP_2D : 0) |
                (tcg_enabled() && ccr_available() ? CA_CAP_CRYPTO : 0) | (cim_available() && env_on("CELERITAS_IMAGE") ? CA_CAP_IMAGE : 0) |
-               (env_on("CELERITAS_ZLIB") ? CA_CAP_ZLIB : 0);
+               (env_on("CELERITAS_ZLIB") ? CA_CAP_ZLIB : 0) | (env_on("CELERITAS_XAD") ? CA_CAP_XAD : 0);
     }
     return 0;
 }
@@ -822,6 +896,10 @@ static void ca_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
     }
     if (addr == CA_REG_IMAGE) {
         ca_image(s, cpu, val);
+        return;
+    }
+    if (addr == CA_REG_XAD) {
+        ca_xad(s, cpu, val);
         return;
     }
     if (addr == CA_REG_INFO) {
