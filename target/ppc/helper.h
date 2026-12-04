@@ -97,6 +97,7 @@ DEF_HELPER_2(fpscr_clrbit, void, env, i32)
 DEF_HELPER_2(fpscr_setbit, void, env, i32)
 DEF_HELPER_FLAGS_1(todouble, TCG_CALL_NO_RWG_SE, i64, i32)
 DEF_HELPER_FLAGS_1(tosingle, TCG_CALL_NO_RWG_SE, i32, i64)
+DEF_HELPER_FLAGS_4(fpconv_check, TCG_CALL_NO_RWG, void, i64, i64, i32, i32)
 
 DEF_HELPER_4(FCMPO, void, env, i64, i64, i32)
 DEF_HELPER_4(FCMPU, void, env, i64, i64, i32)

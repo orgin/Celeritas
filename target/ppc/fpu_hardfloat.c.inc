@@ -549,3 +549,21 @@ void helper_HF_FCMPU(CPUPPCState *env, uint64_t a, uint64_t b, uint32_t bf)
                     env->fpscr, get_float_exception_flags(&env->fp_status));
     }
 }
+
+/* CELERITAS_FPCONV=check: inline lfs/stfs conversion against the helper */
+void helper_fpconv_check(uint64_t got, uint64_t ref, uint32_t store,
+                         uint32_t unused)
+{
+    static uint64_t n;
+
+    if (got != ref) {
+        fprintf(stderr, "celeritas fpconv check: %s differs: inline %016"
+                PRIx64 " helper %016" PRIx64 "\n",
+                store ? "stfs" : "lfs", got, ref);
+        abort();
+    }
+    if (!(++n & ((1u << 28) - 1))) {
+        fprintf(stderr, "celeritas fpconv check: %" PRIu64 " M ok\n",
+                n >> 20);
+    }
+}
