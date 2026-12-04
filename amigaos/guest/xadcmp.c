@@ -23,6 +23,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "xadlayout.h"
 
 struct Library *xadMasterBase;
 struct XadMasterIFace *IXadMaster;
@@ -41,6 +42,10 @@ static void str(const char *s)
 {
     if (!s) {
         printf("NULL");
+        return;
+    }
+    if (!IExec->TypeOfMem((APTR)s)) { /* e.g. Zip 1.12 gives a BZip2 entry xfi_EntryInfo 0x20 */
+        printf("BADPTR:%08lx", (unsigned long)s);
         return;
     }
     putchar('"');
@@ -83,6 +88,27 @@ static void preset(uint32 stop)
 }
 
 /* ---- out hook: collects the data, records the calls ---- */
+
+/* XADCMP_SERIAL: every line also goes to the debug output, and each library
+   call is marked there first, so a hang shows where it stopped */
+#ifdef XADCMP_SERIAL
+#include <stdarg.h>
+static int outf(const char *fmt, ...)
+{
+    char line[1024];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(line, sizeof line, fmt, ap);
+    va_end(ap);
+    fputs(line, stdout);
+    IExec->DebugPrintF("[xadcmp] %s", line);
+    return n;
+}
+#define printf outf
+#define MARK(...) IExec->DebugPrintF("[xadcmp] > " __VA_ARGS__)
+#else
+#define MARK(...) ((void)0)
+#endif
 
 static uint32 hcrc, hbytes, hcalls;
 static char hlog[2048];
@@ -131,9 +157,9 @@ static void dumpfi(const struct xadFileInfo *fi)
     const struct xadDate *d = &fi->xfi_Date;
     printf(" date=%ld-%u-%u/%u %u:%u:%u.%lu gen=%u datapos=%lu unix=%04x dos=%02x type=%u fork=%d special=%d",
            (long)d->xd_Year, d->xd_Month, d->xd_Day, d->xd_WeekDay, d->xd_Hour, d->xd_Minute, d->xd_Second,
-           (unsigned long)d->xd_Micros, fi->xfi_Generation, (unsigned long)fi->xfi_DataPos, fi->xfi_UnixProtect,
-           fi->xfi_DosProtect, fi->xfi_FileType, fi->xfi_MacFork != NULL, fi->xfi_Special != NULL);
-    for (struct xadSpecial *s = fi->xfi_Special; s; s = s->xfis_Next) {
+           (unsigned long)d->xd_Micros, XFI_GENERATION(fi), (unsigned long)XFI_DATAPOS(fi), XFI_UNIXPROTECT(fi),
+           XFI_DOSPROTECT(fi), XFI_FILETYPE(fi), XFI_MACFORK(fi) != NULL, XFI_SPECIAL(fi) != NULL);
+    for (struct xadSpecial *s = XFI_SPECIAL(fi); s; s = s->xfis_Next) {
         printf(" sp%lu", (unsigned long)s->xfis_Type);
     }
 }
@@ -196,6 +222,7 @@ static void archive(const char *outdir, const char *arc)
         struct xadArchiveInfo *ai = IXadMaster->xadAllocObjectA(XADOBJ_ARCHIVEINFO, NULL);
         BPTR fh = 0;
         preset(0);
+        MARK("getinfo %s %s\n", inname[kind], arc);
         int32 err = getinfo(ai, kind, arc, &fh, mem, memlen);
         printf("getinfo in=%s err=%ld progress=%s\n", inname[kind], (long)err, plog);
         if (!err) {
@@ -217,19 +244,28 @@ static void archive(const char *outdir, const char *arc)
                 }
                 uint32 n = fi->xfi_Size, num = fi->xfi_EntryNumber;
                 uint8 *buf = malloc(n ? n : 1);
-                preset(0);
-                int32 e = IXadMaster->xadFileUnArc(ai, XAD_OUTMEMORY, buf, XAD_OUTSIZE, n, XAD_ENTRYNUMBER, num,
-                                                   XAD_PROGRESSHOOK, &ph, TAG_DONE);
-                printf("unarc %lu in=%s out=mem err=%ld size=%lu crc=%08lx progress=%s\n", (unsigned long)num,
-                       inname[kind], (long)e, (unsigned long)ai->xai_OutSize,
-                       (unsigned long)(crc32(~0u, buf, n) ^ ~0u), plog);
-                free(buf);
+                int32 e;
+                if (buf) {
+                    memset(buf, 0, n ? n : 1); /* failed entries: only written bytes may differ */
+                    preset(0);
+                    MARK("unarc %lu\n", (unsigned long)num);
+                    e = IXadMaster->xadFileUnArc(ai, XAD_OUTMEMORY, buf, XAD_OUTSIZE, n, XAD_ENTRYNUMBER, num,
+                                                 XAD_PROGRESSHOOK, &ph, TAG_DONE);
+                    printf("unarc %lu in=%s out=mem err=%ld size=%lu crc=%08lx progress=%s\n", (unsigned long)num,
+                           inname[kind], (long)e, (unsigned long)ai->xai_OutSize,
+                           (unsigned long)(crc32(~0u, buf, n) ^ ~0u), plog);
+                    free(buf);
+                } else { /* a size the archive cannot have (unknown, damaged trailer) */
+                    printf("unarc %lu in=%s out=mem no memory for %lu bytes\n", (unsigned long)num, inname[kind],
+                           (unsigned long)n);
+                }
                 if (kind != IN_NAME) {
                     continue;
                 }
                 uint32 len;
                 preset(0);
                 IDOS->Delete(outname);
+                MARK("unarc %lu\n", (unsigned long)num);
                 e = IXadMaster->xadFileUnArc(ai, XAD_OUTFILENAME, outname, XAD_OVERWRITE, TRUE, XAD_ENTRYNUMBER,
                                              num, XAD_PROGRESSHOOK, &ph, TAG_DONE);
                 uint32 c = filecrc(outname, &len);
@@ -237,6 +273,7 @@ static void archive(const char *outdir, const char *arc)
                        (unsigned long)len, (unsigned long)c, plog);
                 BPTR ofh = IDOS->Open(outname, MODE_NEWFILE);
                 preset(0);
+                MARK("unarc %lu\n", (unsigned long)num);
                 e = IXadMaster->xadFileUnArc(ai, XAD_OUTFILEHANDLE, ofh, XAD_ENTRYNUMBER, num, XAD_PROGRESSHOOK, &ph,
                                              TAG_DONE);
                 IDOS->Close(ofh);
@@ -247,6 +284,7 @@ static void archive(const char *outdir, const char *arc)
                 hbytes = hcalls = hlen = 0;
                 hlog[0] = 0;
                 preset(0);
+                MARK("unarc %lu\n", (unsigned long)num);
                 e = IXadMaster->xadFileUnArc(ai, XAD_OUTHOOK, &oh, XAD_ENTRYNUMBER, num, XAD_PROGRESSHOOK, &ph,
                                              TAG_DONE);
                 printf("unarc %lu out=hook err=%ld size=%lu crc=%08lx calls=%s progress=%s\n", (unsigned long)num,
@@ -255,8 +293,13 @@ static void archive(const char *outdir, const char *arc)
             if (big && kind == IN_NAME) {
                 uint32 n = big->xfi_Size, num = big->xfi_EntryNumber;
                 uint8 *buf = malloc(n ? n : 1);
+                if (!buf) {
+                    printf("break %lu no memory for %lu bytes\n", (unsigned long)num, (unsigned long)n);
+                    goto nobig;
+                }
                 memset(buf, 0, n ? n : 1);
                 preset(2);
+                MARK("unarc %lu\n", (unsigned long)num);
                 int32 e = IXadMaster->xadFileUnArc(ai, XAD_OUTMEMORY, buf, XAD_OUTSIZE, n, XAD_ENTRYNUMBER, num,
                                                    XAD_PROGRESSHOOK, &ph, TAG_DONE);
                 printf("break %lu err=%ld outsize=%lu crc=%08lx progress=%s\n", (unsigned long)num, (long)e,
@@ -264,6 +307,7 @@ static void archive(const char *outdir, const char *arc)
                 if (n > 1) {
                     memset(buf, 0, n);
                     preset(0);
+                    MARK("unarc %lu\n", (unsigned long)num);
                     e = IXadMaster->xadFileUnArc(ai, XAD_OUTMEMORY, buf, XAD_OUTSIZE, n - 1, XAD_ENTRYNUMBER, num,
                                                  XAD_PROGRESSHOOK, &ph, TAG_DONE);
                     printf("short %lu err=%ld outsize=%lu crc=%08lx progress=%s\n", (unsigned long)num, (long)e,
@@ -271,6 +315,8 @@ static void archive(const char *outdir, const char *arc)
                 }
                 free(buf);
             }
+        nobig:
+            MARK("freeinfo\n");
             IXadMaster->xadFreeInfo(ai);
         }
         if (fh) {
@@ -284,6 +330,7 @@ static void archive(const char *outdir, const char *arc)
 
 int main(int argc, char **argv)
 {
+    setvbuf(stdout, NULL, _IOLBF, 0); /* a hang still shows how far it got */
     if (argc < 3) {
         printf("usage: xadcmp OUTDIR ARCHIVE...\n");
         return 20;
@@ -304,6 +351,30 @@ int main(int argc, char **argv)
     printf("xadmaster %u.%u\n", xadMasterBase->lib_Version, xadMasterBase->lib_Revision);
     for (int i = 2; i < argc; i++) {
         archive(argv[1], argv[i]);
+    }
+    /* celxad.library's counters (when it is there): proof of the host's part */
+    struct Library *cx = IExec->OpenLibrary("celxad.library", 1);
+    struct Interface *ICx = cx ? IExec->GetInterface(cx, "main", 1, NULL) : NULL;
+    if (ICx) {
+        uint32 st[3 * 16];
+        typedef uint32 APICALL (*StatsFn)(struct Interface *, uint32 *, uint32);
+        StatsFn stats = ((StatsFn *)((uint8 *)ICx + sizeof(struct Interface)))[1]; /* Install, Stats after the four struct Interface slots */
+        uint32 n = stats(ICx, st, 3 * 16);
+        for (uint32 i = 0; i < n; i++) {
+            if (st[3 * i] == 0x4c495354) {
+                printf("celxad LZX listing: native %lu, 68k %lu\n", (unsigned long)st[3 * i + 1],
+                       (unsigned long)st[3 * i + 2]);
+            } else if (st[3 * i + 1] || st[3 * i + 2]) {
+                printf("celxad client %lu: host %lu, refused %lu\n", (unsigned long)st[3 * i],
+                        (unsigned long)st[3 * i + 1], (unsigned long)st[3 * i + 2]);
+            }
+        }
+        IExec->DropInterface(ICx);
+    } else {
+        printf("celxad not loaded\n");
+    }
+    if (cx) {
+        IExec->CloseLibrary(cx);
     }
     IExec->DropInterface((struct Interface *)IXadMaster);
     IExec->CloseLibrary(xadMasterBase);

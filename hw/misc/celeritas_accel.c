@@ -822,6 +822,14 @@ static void ca_xad(CAState *s, CPUState *cpu, uint32_t va)
         }
         break;
     }
+    case CA_XDOP_NEXT: {
+        uint64_t n = cxa_next(id, pos);
+        if (n) {
+            m[CA_XD_LEN] = n > CA_XD_MAXFEED ? CA_XD_MAXFEED : (uint32_t)n;
+            st = CA_DONE;
+        }
+        break;
+    }
     case CA_XDOP_CLOSE:
         cxa_close(id);
         st = CA_DONE;

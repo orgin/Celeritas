@@ -16,6 +16,10 @@
  *                 back afterwards;
  *   xadFreeInfo   the record and the host's sessions for it are dropped.
  *
+ * The 68k LZX 1.7 client's listing (xc_GetInfo) and xc_Free are replaced
+ * by native copies, so no 68k code runs for LZX archives unless the host
+ * refuses a group (see below).
+ *
  * The xc_UnArchive of the copy reads the entry's packed bytes through the
  * library (xadHookAccess), lets the host decode them, compares the
  * archive's CRC, and only then writes the data through the library
@@ -33,6 +37,7 @@
 #include <exec/exec.h>
 #include <exec/interfaces.h>
 #include <exec/resident.h>
+#include <exec/emulation.h>
 #include <dos/dos.h>
 #include <expansion/pci.h>
 #include <utility/tagitem.h>
@@ -42,6 +47,7 @@
 #include <interfaces/utility.h>
 #include <interfaces/xadmaster.h>
 #include <stddef.h>
+#include "xadlayout.h"
 #include "celeritas_accel.h"
 
 /* no C library here (and gcc calls these for zeroed arrays) */
@@ -83,6 +89,7 @@ static volatile uint32 *regs;
    round trip costs more than decoding them in the guest) */
 #define CELXAD_MIN 4096
 #define CHUNK      (256u << 10)
+#define CELXAD_STATS_LZXLIST 0x4c495354 /* 'LIST': a Stats row that is not a client */
 
 typedef int32 APICALL (*GetInfoAFn)(struct XadMasterIFace *, struct xadArchiveInfo *, const struct TagItem *);
 typedef int32 APICALL (*FileUnArcAFn)(struct XadMasterIFace *, struct xadArchiveInfo *, const struct TagItem *);
@@ -97,10 +104,14 @@ struct Job {
     uint32 method, param;   /* CA_XM_*, its parameter */
     uint32 crckind;         /* 16 or 32 */
     uint32 crc;             /* the archive's CRC of the entry's data */
-    uint32 packed;          /* packed bytes from the current input position */
+    uint32 packed;          /* packed bytes */
     uint32 size;            /* the decoded size of the stream (an LZX group: the whole group) */
     uint32 skip;            /* decoded bytes before the entry's data (LZX group members) */
-    uint32 writechunk;      /* the client's write size (XADAC_WRITE calls) */
+    uint32 writechunk;      /* the client's write size; 0: the host's decoder runs (LZX) */
+    BOOL group;             /* the packed data starts at grouppos (the client seeks there itself),
+                               and its decoded data serves the group's other members */
+    uint32 grouppos;
+    BOOL anysize;           /* also below CELXAD_MIN (every member of an LZX group goes one way) */
 };
 
 struct Handled {
@@ -127,20 +138,28 @@ static struct Handled handled[] = {
     { 5017, 1, 12, job_zip },  /* WinZip MS-EXE */
     { 5018, 1, 12, job_gzip }, /* GZip */
     { 5029, 1, 12, job_gzip }, /* GZip SFX */
-    { 5002, 1, 10, job_lzx },  /* LZX */
+    { 5002, 1, 7, job_lzx },   /* LZX: the 68k client in LIBS:xad/ (it comes before the built-in 1.10) */
 };
 #define NHANDLED (sizeof handled / sizeof handled[0])
 
 /* ---- the archives read by a handled client from a seekable input ---- */
 
-#define NOWNED 64
-static struct { struct xadArchiveInfo *ai; struct Handled *h; } owned[NOWNED];
+struct Owned {
+    struct xadArchiveInfo *ai;
+    struct Handled *h;
+    BOOL clientonly;        /* after a refusal in an LZX group: the client keeps state between members */
+    uint32 session;         /* a decoded LZX group kept for its other members */
+    uint32 sessionpos;      /* its packed data position */
+};
 
-static struct Handled *owner(struct xadArchiveInfo *ai)
+#define NOWNED 64
+static struct Owned owned[NOWNED];
+
+static struct Owned *owner(struct xadArchiveInfo *ai)
 {
     for (int i = 0; i < NOWNED; i++) {
         if (owned[i].ai == ai) {
-            return owned[i].h;
+            return &owned[i];
         }
     }
     return NULL;
@@ -151,6 +170,7 @@ static void record(struct xadArchiveInfo *ai, struct Handled *h)
     IExec->Forbid();
     for (int i = 0; i < NOWNED; i++) {
         if (!owned[i].ai || owned[i].ai == ai) {
+            memset(&owned[i], 0, sizeof owned[i]);
             owned[i].ai = ai;
             owned[i].h = h;
             break;
@@ -189,37 +209,35 @@ static void xad_simple(uint32 op, uint32 session, uint32 ownerai)
     xad_req(m);
 }
 
-/* ---- the replacement xc_UnArchive ---- */
-
-static int32 unarchive(struct xadArchiveInfo *ai, struct XadMasterIFace *Self)
+/* the client's own xc_UnArchive, called as xadmaster.library calls it: native,
+   or a 68k client (LIBS:xad/) emulated with A0 = archive info, A6 = library base */
+static int32 call_orig(const struct xadClient *c, struct xadArchiveInfo *ai, struct XadMasterIFace *Self)
 {
-    struct Handled *h = owner(ai);
-    struct xadFileInfo *fi = ai->xai_CurFile;
-    struct Job j;
-    if (!h) {
-        return XADERR_BADPARAMS; /* cannot happen: only recorded archives get the copy */
+    APTR f = c->xc_UnArchive;
+    if (IExec->IsNative(f)) {
+        return ((UnArchiveFn)f)(ai, Self);
     }
-    UnArchiveFn orig = (UnArchiveFn)h->orig->xc_UnArchive;
-    memset(&j, 0, sizeof j);
-    if (!fi || !h->job(ai, fi, &j) || j.packed < CELXAD_MIN || !j.size) {
-        return orig(ai, Self);
-    }
-    uint8 *buf = IExec->AllocVecTags(CHUNK, AVT_Type, MEMF_PRIVATE, TAG_DONE);
+    return (int32)IExec->EmulateTags(f, ET_RegisterA0, ai, ET_RegisterA6, Self->Data.LibBase, ET_SaveRegs, TRUE,
+                                     TAG_DONE);
+}
+
+/* a session with the packed bytes from the current input position, decoded:
+   its id, or 0 (refused) */
+static uint32 host_decode(struct xadArchiveInfo *ai, struct XadMasterIFace *Self, struct Job *j, uint8 *buf)
+{
     uint32 m[CA_XD_WORDS] = { 0 };
-    uint32 session = 0, consumed = 0;
-    BOOL ok = buf != NULL;
-    if (ok) {
-        m[CA_XD_OP] = CA_XDOP_OPEN;
-        m[CA_XD_OWNER] = (uint32)ai;
-        m[CA_XD_METHOD] = j.method;
-        m[CA_XD_PARAM] = j.param;
-        m[CA_XD_SIZELO] = j.size;
-        ok = xad_req(m) == CA_DONE;
-        session = ok ? m[CA_XD_SESSION] : 0;
+    m[CA_XD_OP] = CA_XDOP_OPEN;
+    m[CA_XD_OWNER] = (uint32)ai;
+    m[CA_XD_METHOD] = j->method;
+    m[CA_XD_PARAM] = j->param;
+    m[CA_XD_SIZELO] = j->size;
+    if (xad_req(m) != CA_DONE) {
+        return 0;
     }
-    /* the packed bytes, through the library's input */
-    while (ok && consumed < j.packed) {
-        uint32 n = j.packed - consumed > CHUNK ? CHUNK : j.packed - consumed;
+    uint32 session = m[CA_XD_SESSION], consumed = 0;
+    BOOL ok = TRUE;
+    while (ok && consumed < j->packed) {
+        uint32 n = j->packed - consumed > CHUNK ? CHUNK : j->packed - consumed;
         if (Self->xadHookAccess(XADAC_READ, n, buf, ai) != 0) {
             ok = FALSE;
             break;
@@ -243,9 +261,49 @@ static int32 unarchive(struct xadArchiveInfo *ai, struct XadMasterIFace *Self)
             break;
         }
     }
-    ok = ok && st == CA_DONE;
+    if (!ok || st != CA_DONE) {
+        xad_simple(CA_XDOP_CLOSE, session, 0);
+        return 0;
+    }
+    return session;
+}
+
+/* ---- the replacement xc_UnArchive ---- */
+
+static int32 unarchive(struct xadArchiveInfo *ai, struct XadMasterIFace *Self)
+{
+    struct Owned *o = owner(ai);
+    struct xadFileInfo *fi = ai->xai_CurFile;
+    struct Job j;
+    if (!o) {
+        return XADERR_BADPARAMS; /* cannot happen: only recorded archives get the copy */
+    }
+    struct Handled *h = o->h;
+    memset(&j, 0, sizeof j);
+    if (o->clientonly || !fi || !fi->xfi_Size || !h->job(ai, fi, &j) || !j.size ||
+        (!j.anysize && j.packed < CELXAD_MIN)) {
+        return call_orig(h->orig, ai, Self);
+    }
+    uint32 inpos = ai->xai_InPos; /* where the client would start */
+    uint8 *buf = IExec->AllocVecTags(CHUNK, AVT_Type, MEMF_PRIVATE, TAG_DONE);
+    uint32 session = 0;
+    BOOL ok = buf != NULL;
+    if (ok && j.group && o->session && o->sessionpos == j.grouppos) {
+        session = o->session; /* the group is decoded already */
+    } else if (ok) {
+        if (o->session) {
+            xad_simple(CA_XDOP_CLOSE, o->session, 0);
+            o->session = 0;
+        }
+        if (j.group && j.grouppos != ai->xai_InPos &&
+            Self->xadHookAccess(XADAC_INPUTSEEK, (int32)(j.grouppos - ai->xai_InPos), NULL, ai) != 0) {
+            ok = FALSE;
+        }
+        session = ok ? host_decode(ai, Self, &j, buf) : 0;
+    }
+    ok = ok && session;
+    uint32 m[CA_XD_WORDS] = { 0 };
     if (ok) {
-        memset(m, 0, sizeof m);
         m[CA_XD_OP] = CA_XDOP_CHECK;
         m[CA_XD_SESSION] = session;
         m[CA_XD_PARAM] = j.crckind;
@@ -257,21 +315,42 @@ static int32 unarchive(struct xadArchiveInfo *ai, struct XadMasterIFace *Self)
         /* nothing written: the input goes back, and the client does it all */
         if (session) {
             xad_simple(CA_XDOP_CLOSE, session, 0);
+            if (session == o->session) {
+                o->session = 0;
+            }
         }
         if (buf) {
             IExec->FreeVec(buf);
         }
         h->refused++;
-        if (consumed && Self->xadHookAccess(XADAC_INPUTSEEK, -(int32)consumed, NULL, ai) != 0) {
+        if (j.group) {
+            o->clientonly = TRUE; /* from now on the client, which keeps its own state in a group */
+        }
+        if (ai->xai_InPos != inpos &&
+            Self->xadHookAccess(XADAC_INPUTSEEK, (int32)(inpos - ai->xai_InPos), NULL, ai) != 0) {
             return XADERR_INPUT; /* only seekable inputs are recorded: does not happen */
         }
-        return orig(ai, Self);
+        return call_orig(h->orig, ai, Self);
     }
     /* the data, through the library's output, in the client's write sizes */
     int32 err = 0;
-    uint32 done = 0, wc = j.writechunk && j.writechunk <= CHUNK ? j.writechunk : CHUNK;
+    uint32 done = 0;
     while (!err && done < fi->xfi_Size) {
-        uint32 n = fi->xfi_Size - done > wc ? wc : fi->xfi_Size - done;
+        uint32 n = fi->xfi_Size - done;
+        if (j.writechunk) {
+            n = n > j.writechunk ? j.writechunk : n;
+        } else {
+            memset(m, 0, sizeof m);
+            m[CA_XD_OP] = CA_XDOP_NEXT;
+            m[CA_XD_SESSION] = session;
+            m[CA_XD_POSLO] = j.skip + done;
+            if (xad_req(m) != CA_DONE) {
+                err = XADERR_DECRUNCH; /* cannot happen after a finished decode */
+                break;
+            }
+            n = n > m[CA_XD_LEN] ? m[CA_XD_LEN] : n;
+        }
+        n = n > CHUNK ? CHUNK : n;
         memset(m, 0, sizeof m);
         m[CA_XD_OP] = CA_XDOP_READ;
         m[CA_XD_SESSION] = session;
@@ -279,38 +358,338 @@ static int32 unarchive(struct xadArchiveInfo *ai, struct XadMasterIFace *Self)
         m[CA_XD_LEN] = n;
         m[CA_XD_POSLO] = j.skip + done;
         if (xad_req(m) != CA_DONE) {
-            err = XADERR_DECRUNCH; /* cannot happen after a finished decode */
+            err = XADERR_DECRUNCH;
             break;
         }
         err = Self->xadHookAccess(XADAC_WRITE, n, buf, ai);
         done += n;
     }
-    xad_simple(CA_XDOP_CLOSE, session, 0);
+    if (j.group) {
+        o->session = session; /* the group's other members */
+        o->sessionpos = j.grouppos;
+    } else {
+        xad_simple(CA_XDOP_CLOSE, session, 0);
+    }
     IExec->FreeVec(buf);
     h->taken++;
     return err;
 }
 
-/* ---- per client: where the entry's method, CRC and data are ---- */
+/* ---- per client: where the entry's method, CRC and data are (from the
+   clients' traces: their private data and their library calls) ---- */
 
+static uint32 be32(const uint8 *p)
+{
+    return (uint32)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3];
+}
+
+/* LhA 1.14: private data = method ID (4), CRC-16 (2, big-endian), method
+   text (6); packed data at xfi_DataPos (xadmaster seeks there); the client
+   writes 10240 bytes at a time */
 static BOOL job_lha(struct xadArchiveInfo *ai, struct xadFileInfo *fi, struct Job *j)
 {
-    return FALSE; /* filled in from the client's traces */
+    const uint8 *p = fi->xfi_PrivateInfo;
+    if (!p || (fi->xfi_Flags & (XADFIF_CRYPTED | XADFIF_PARTIALFILE)) || !(fi->xfi_Flags & XADFIF_SEEKDATAPOS)) {
+        return FALSE;
+    }
+    switch (be32(p)) {
+    case 0x2D6C6834: j->param = 12; break; /* -lh4- */
+    case 0x2D6C6835: j->param = 13; break; /* -lh5- */
+    case 0x2D6C6836: j->param = 15; break; /* -lh6- */
+    case 0x2D6C6837: j->param = 16; break; /* -lh7- */
+    default: return FALSE;
+    }
+    j->method = CA_XM_LHA;
+    j->crckind = 16;
+    j->crc = p[4] << 8 | p[5];
+    j->packed = fi->xfi_CrunchSize;
+    j->size = fi->xfi_Size;
+    j->writechunk = 10240;
+    return TRUE;
 }
 
+/* Zip 1.12: private data = method (2, little-endian), flags (2), the CRC-32
+   inverted (4), DOS time (4), local header offset (4); packed data at
+   xfi_DataPos; 32768-byte writes */
 static BOOL job_zip(struct xadArchiveInfo *ai, struct xadFileInfo *fi, struct Job *j)
 {
-    return FALSE;
+    const uint8 *p = fi->xfi_PrivateInfo;
+    if (!p || (fi->xfi_Flags & (XADFIF_CRYPTED | XADFIF_PARTIALFILE)) || !(fi->xfi_Flags & XADFIF_SEEKDATAPOS) ||
+        (p[0] | p[1] << 8) != 8 || (p[2] & 1)) {
+        return FALSE;
+    }
+    j->method = CA_XM_DEFLATE;
+    j->crckind = 32;
+    j->crc = be32(p + 4); /* the archive's CRC-32 as it is, like CHECK's */
+    j->packed = fi->xfi_CrunchSize;
+    j->size = fi->xfi_Size;
+    j->writechunk = 32768;
+    return TRUE;
 }
 
+/* GZip 1.12: private data = method (1) .. CRC-32 (4 at 4, big-endian); the
+   deflate data at xfi_DataPos, xfi_CrunchSize bytes up to the trailer;
+   32768-byte writes. Headers it reads wrongly (a crunch size past the file)
+   and multi-member files stay with it. */
 static BOOL job_gzip(struct xadArchiveInfo *ai, struct xadFileInfo *fi, struct Job *j)
 {
-    return FALSE;
+    const uint8 *p = fi->xfi_PrivateInfo;
+    if (!p || p[0] != 8 || !(fi->xfi_Flags & XADFIF_SEEKDATAPOS) || fi->xfi_CrunchSize >= ai->xai_InSize ||
+        XFI_DATAPOS(fi) + fi->xfi_CrunchSize + 8 != ai->xai_InSize) {
+        return FALSE;
+    }
+    j->method = CA_XM_DEFLATE;
+    j->crckind = 32;
+    j->crc = be32(p + 4);
+    j->packed = fi->xfi_CrunchSize;
+    j->size = fi->xfi_Size;
+    j->writechunk = 32768;
+    return TRUE;
 }
 
+/* LZX 1.7 (68k): private data = the CRC-32 inverted (4), pack mode (4), the
+   group's packed data position (4), the entry's offset in the decoded group
+   (4); xfi_GroupCrSize packed bytes. The client seeks to the group itself,
+   keeps the decoded group for the next members and writes where its
+   decoder runs end. */
 static BOOL job_lzx(struct xadArchiveInfo *ai, struct xadFileInfo *fi, struct Job *j)
 {
-    return FALSE;
+    const uint8 *p = fi->xfi_PrivateInfo;
+    if (!p || be32(p + 4) != 2 || (fi->xfi_Flags & (XADFIF_CRYPTED | XADFIF_PARTIALFILE))) {
+        return FALSE;
+    }
+    uint32 gpos = be32(p + 8), total = 0;
+    for (struct xadFileInfo *f = ai->xai_FileInfo; f; f = f->xfi_Next) {
+        const uint8 *q = f->xfi_PrivateInfo;
+        if (q && be32(q + 4) == 2 && be32(q + 8) == gpos && be32(q + 12) + f->xfi_Size > total) {
+            total = be32(q + 12) + f->xfi_Size;
+        }
+    }
+    if (be32(p + 12) + fi->xfi_Size > total || gpos + fi->xfi_GroupCrSize > ai->xai_InSize) {
+        return FALSE;
+    }
+    j->method = CA_XM_LZX;
+    j->crckind = 32;
+    j->crc = be32(p); /* the archive's CRC-32 as it is */
+    j->packed = fi->xfi_GroupCrSize;
+    j->size = total;
+    j->skip = be32(p + 12);
+    j->writechunk = 0;
+    j->group = TRUE;
+    j->grouppos = gpos;
+    j->anysize = TRUE;
+    return TRUE;
+}
+
+/* ---- the LZX 1.7 client's listing and free, natively ----
+ *
+ * The 68k LZX 1.7 client (LIBS:xad/LZX, 02.10.2000) is ahead of the
+ * library's built-in LZX client, so every LZX archive is listed by 68k code.
+ * Its xc_GetInfo and xc_Free are replaced by these PPC copies (the library
+ * calls native client functions directly). Install checks the 68k code byte
+ * for byte first (it has no relocations); with any other code nothing
+ * changes. The copies do exactly what the 68k code does, call for call:
+ * the same reads and seeks, objects of the same sizes, the same CRC check,
+ * protection and date conversion, private bytes, group fields, errors and
+ * the same list. The one case they leave to the 68k code is an entry with
+ * an empty name (the 68k code reads the byte before the name buffer
+ * there): the list made so far is freed, the input goes back to where it
+ * was, and the 68k function runs. */
+
+#define LZX_ID 5002
+#define LZX_GETINFO_LEN 0x40e    /* 68k xc_GetInfo .. its rts */
+#define LZX_GETINFO_CRC 0x5671c010
+#define LZX_FREE_LEN 0x1a
+#define LZX_FREE_CRC 0x3bf7b67c
+
+static struct xadClient *lzx_client;
+static APTR lzx_getinfo68k, lzx_free68k;
+static uint32 lzx_listed, lzx_listed68k;
+
+static uint32 le32(const uint8 *p)
+{
+    return p[0] | p[1] << 8 | p[2] << 16 | (uint32)p[3] << 24;
+}
+
+static int32 lzx_call68k(APTR f, struct xadArchiveInfo *ai, struct XadMasterIFace *Self)
+{
+    return (int32)IExec->EmulateTags(f, ET_RegisterA0, ai, ET_RegisterA6, Self->Data.LibBase, ET_SaveRegs, TRUE,
+                                     TAG_DONE);
+}
+
+static int32 lzx_getinfo(struct xadArchiveInfo *ai, struct XadMasterIFace *Self)
+{
+    uint8 hdr[31];
+    struct xadFileInfo *last = NULL, *group = NULL, *fi;
+    uint32 number = 1, groupoffset = 0;
+    xadSize start = ai->xai_InPos;
+    int32 err = Self->xadHookAccess(XADAC_INPUTSEEK, 10, NULL, ai);
+    while (!err && ai->xai_InPos < ai->xai_InSize) {
+        if ((err = Self->xadHookAccess(XADAC_READ, 31, hdr, ai)) != 0) {
+            break;
+        }
+        uint32 cl = hdr[14], nl = hdr[30];
+        if (nl == 0) {
+            /* the 68k code's own case: undo, and let it run */
+            for (struct xadFileInfo *f = ai->xai_FileInfo, *n; f; f = n) {
+                n = f->xfi_Next;
+                Self->xadFreeObjectA(f, NULL);
+            }
+            ai->xai_FileInfo = NULL;
+            if (ai->xai_InPos != start &&
+                Self->xadHookAccess(XADAC_INPUTSEEK, (xadSignSize)start - (xadSignSize)ai->xai_InPos, NULL, ai)) {
+                return XADERR_INPUT;
+            }
+            lzx_listed68k++;
+            return lzx_call68k(lzx_getinfo68k, ai, Self);
+        }
+        uint32 hcrc = le32(hdr + 26);
+        hdr[26] = hdr[27] = hdr[28] = hdr[29] = 0;
+        struct TagItem at[] = { { XAD_OBJNAMESIZE, nl + 1 },
+                                { cl ? XAD_OBJCOMMENTSIZE : TAG_IGNORE, cl + 1 },
+                                { XAD_OBJPRIVINFOSIZE, 16 },
+                                { TAG_DONE, 0 } };
+        fi = Self->xadAllocObjectA(XADOBJ_FILEINFO, at);
+        if (!fi) {
+            err = XADERR_NOMEMORY;
+            break;
+        }
+        /* as in the 68k code, an entry whose name or comment cannot be read is not freed */
+        if ((err = Self->xadHookAccess(XADAC_READ, nl, fi->xfi_FileName, ai)) != 0) {
+            break;
+        }
+        if (cl && (err = Self->xadHookAccess(XADAC_READ, cl, fi->xfi_Comment, ai)) != 0) {
+            break;
+        }
+        uint32 packed = le32(hdr + 6);
+        if (packed && (err = Self->xadHookAccess(XADAC_INPUTSEEK, packed, NULL, ai)) != 0) {
+            Self->xadFreeObjectA(fi, NULL);
+            break;
+        }
+        uint32 crc = Self->xadCalcCRC32(XADCRC32_ID1, ~0u, 31, hdr);
+        crc = Self->xadCalcCRC32(XADCRC32_ID1, crc, nl, (uint8 *)fi->xfi_FileName);
+        if (cl) {
+            crc = Self->xadCalcCRC32(XADCRC32_ID1, crc, cl, (uint8 *)fi->xfi_Comment);
+        }
+        if (~crc != hcrc) {
+            err = XADERR_CHECKSUM;
+            Self->xadFreeObjectA(fi, NULL);
+            break;
+        }
+        if (!group) {
+            group = fi;
+            groupoffset = 0;
+        }
+        fi->xfi_Size = le32(hdr + 2);
+        fi->xfi_EntryNumber = number++;
+        if (!packed && !fi->xfi_Size && fi->xfi_FileName[nl - 1] == '/') {
+            fi->xfi_FileName[nl - 1] = 0;
+            fi->xfi_Flags |= XADFIF_DIRECTORY;
+        }
+        uint32 a = hdr[0], prot = 0;
+        if (!(a & 1)) {
+            prot = 8;
+        }
+        if (!(a & 2)) {
+            prot |= 4;
+        }
+        if (!(a & 4)) {
+            prot |= 1;
+        }
+        if (!(a & 8)) {
+            prot |= 2;
+        }
+        prot |= a & 0x50;
+        if (a & 0x80) {
+            prot |= 0x20;
+        }
+        if (a & 0x20) {
+            prot |= 0x80;
+        }
+        fi->xfi_Protection = prot;
+        uint32 d = be32(hdr + 18); /* the date is the one big-endian field */
+        struct xadDate xd;
+        memset(&xd, 0, sizeof xd); /* the 68k code leaves the week day as it finds it; the library sets it */
+        xd.xd_Second = d & 63;
+        xd.xd_Minute = (d >> 6) & 63;
+        xd.xd_Hour = (d >> 12) & 31;
+        xd.xd_Year = ((d >> 17) & 63) + 1970;
+        xd.xd_Month = ((d >> 23) & 15) + 1;
+        xd.xd_Day = d >> 27;
+        struct TagItem dt[] = { { XAD_DATEXADDATE, (Tag)&xd }, { XAD_GETDATEXADDATE, (Tag)&fi->xfi_Date }, { TAG_DONE, 0 } };
+        Self->xadConvertDatesA(dt);
+        uint32 *priv = (uint32 *)fi->xfi_PrivateInfo;
+        priv[0] = le32(hdr + 22);
+        priv[3] = groupoffset;
+        groupoffset += fi->xfi_Size;
+        if (hdr[12] & 1) {
+            fi->xfi_Flags |= XADFIF_GROUPED;
+            if (packed) {
+                fi->xfi_Flags |= XADFIF_ENDOFGROUP;
+                fi->xfi_GroupCrSize = packed;
+            }
+        } else {
+            fi->xfi_CrunchSize = packed;
+        }
+        if (packed) {
+            priv[2] = ai->xai_InPos - packed;
+            priv[1] = hdr[11];
+            for (struct xadFileInfo *g = group; g; g = g->xfi_Next) {
+                uint32 *q = (uint32 *)g->xfi_PrivateInfo;
+                g->xfi_GroupCrSize = packed;
+                q[2] = ai->xai_InPos - packed;
+                q[1] = hdr[11];
+            }
+            group = NULL;
+        }
+        if (!last) {
+            ai->xai_FileInfo = fi;
+        } else {
+            last->xfi_Next = fi;
+        }
+        last = fi;
+    }
+    lzx_listed++;
+    if (err && ai->xai_FileInfo) {
+        ai->xai_Flags |= XADAIF_FILECORRUPT;
+        ai->xai_LastError = err;
+        err = 0;
+    }
+    return err;
+}
+
+static int32 lzx_free(struct xadArchiveInfo *ai, struct XadMasterIFace *Self)
+{
+    if (ai->xai_PrivateClient) {
+        Self->xadFreeObjectA(ai->xai_PrivateClient, NULL);
+        ai->xai_PrivateClient = NULL;
+    }
+    return 0;
+}
+
+/* the 68k client's functions replaced, when they are the checked code */
+static void lzx_install(void)
+{
+    for (struct xadClient *c = IXad->xadGetClientInfo(); c; c = c->xc_Next) {
+        if (c->xc_Identifier != LZX_ID || c->xc_ClientVersion != 1 || c->xc_ClientRevision != 7) {
+            continue;
+        }
+        APTR g = c->xc_GetInfo, f = c->xc_Free;
+        if (!g || !f || IExec->IsNative(g) || IExec->IsNative(f) ||
+            IXad->xadCalcCRC32(XADCRC32_ID1, ~0u, LZX_GETINFO_LEN, g) != LZX_GETINFO_CRC ||
+            IXad->xadCalcCRC32(XADCRC32_ID1, ~0u, LZX_FREE_LEN, f) != LZX_FREE_CRC) {
+            IExec->DebugPrintF("[celxad] LZX 1.7 client: not the checked code, its listing stays\n");
+            return;
+        }
+        lzx_getinfo68k = g;
+        lzx_free68k = f;
+        lzx_client = c;
+        IExec->Forbid();
+        c->xc_GetInfo = (APTR)lzx_getinfo;
+        c->xc_Free = (APTR)lzx_free;
+        IExec->Permit();
+        return;
+    }
 }
 
 /* ---- the patched library functions ---- */
@@ -340,7 +719,10 @@ static BOOL seekable_input(const struct TagItem *tags)
 
 static int32 APICALL nGetInfoA(struct XadMasterIFace *Self, struct xadArchiveInfo *ai, const struct TagItem *tags)
 {
-    forget(ai);
+    if (owner(ai)) {
+        forget(ai);
+        xad_simple(CA_XDOP_DROP, 0, (uint32)ai);
+    }
     int32 err = oGetInfoA(Self, ai, tags);
     if (!err && ai->xai_Client && seekable_input(tags)) {
         const struct xadClient *c = ai->xai_Client;
@@ -367,7 +749,8 @@ static int32 APICALL nGetInfoA(struct XadMasterIFace *Self, struct xadArchiveInf
 
 static int32 APICALL nFileUnArcA(struct XadMasterIFace *Self, struct xadArchiveInfo *ai, const struct TagItem *tags)
 {
-    struct Handled *h = owner(ai);
+    struct Owned *o = owner(ai);
+    struct Handled *h = o ? o->h : NULL;
     if (!h || ai->xai_Client != h->orig) {
         return oFileUnArcA(Self, ai, tags);
     }
@@ -422,8 +805,9 @@ static uint32 APICALL m_Install(struct Interface *Self)
     oFreeInfo = (FreeInfoFn)IExec->SetMethod((struct Interface *)IXad, offsetof(struct XadMasterIFace, xadFreeInfo),
                                              (APTR)nFreeInfo);
     IExec->Permit();
-    IExec->DebugPrintF("[celxad] xadmaster.library %ld.%ld: entries of LhA, LZX, Zip and gzip archives decoded by the host\n",
-                       (int32)xb->lib_Version, (int32)xb->lib_Revision);
+    lzx_install();
+    IExec->DebugPrintF("[celxad] xadmaster.library %ld.%ld: entries of LhA, LZX, Zip and gzip archives decoded by the host%s\n",
+                       (int32)xb->lib_Version, (int32)xb->lib_Revision, lzx_client ? ", LZX 1.7 listed natively" : "");
     install_state = 1;
     return 1;
 }
@@ -436,6 +820,11 @@ static uint32 APICALL m_Stats(struct Interface *Self, uint32 *out, uint32 n)
         out[k++] = handled[i].id;
         out[k++] = handled[i].taken;
         out[k++] = handled[i].refused;
+    }
+    if (lzx_client && k + 3 <= n) {
+        out[k++] = CELXAD_STATS_LZXLIST; /* LZX 1.7 listings: native, left to the 68k code */
+        out[k++] = lzx_listed;
+        out[k++] = lzx_listed68k;
     }
     return k / 3;
 }

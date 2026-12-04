@@ -26,6 +26,9 @@ int cxa_feed(uint32_t id, const uint8_t *p, size_t n);
 int cxa_decode(uint32_t id, int64_t budget_ns, bool *now_done);
 /* the decoded bytes of a finished session [pos, pos + len): a pointer, or NULL */
 const uint8_t *cxa_output(uint32_t id, uint64_t pos, uint64_t len);
+/* bytes from pos to the end of the decoder run that holds it (LZX: where
+   the client's write stops; other methods: the rest) */
+uint64_t cxa_next(uint32_t id, uint64_t pos);
 void cxa_close(uint32_t id);
 void cxa_drop_owner(uint32_t owner);
 void cxa_reset(void);
@@ -37,5 +40,6 @@ uint32_t cxa_crc32(uint32_t crc, const uint8_t *p, size_t n); /* CRC-32 without 
 int cxa_inflate(const uint8_t *in, size_t inlen, uint8_t *out, size_t outlen, size_t *used);
 int cxa_unlha(const uint8_t *in, size_t inlen, uint8_t *out, size_t outlen, unsigned dicbit);
 int cxa_unlzx(const uint8_t *in, size_t inlen, uint8_t *out, size_t outlen);
+int cxa_unlzx_runs(const uint8_t *in, size_t inlen, uint8_t *out, size_t outlen, uint64_t **runs, size_t *nruns);
 
 #endif

@@ -139,6 +139,9 @@
  *   CA_XDOP_CHECK   CRC (CA_XD_PARAM: 16 = CRC-16/ARC, 32 = CRC-32) of
  *                   CA_XD_LEN decoded bytes from CA_XD_POS, into CA_XD_CRC.
  *   CA_XDOP_READ    CA_XD_LEN decoded bytes from CA_XD_POS to CA_XD_BUF.
+ *   CA_XDOP_NEXT    into CA_XD_LEN: the decoded bytes from CA_XD_POS to the
+ *                   end of the decoder run that holds it (LZX: where the
+ *                   guest's client writes; other methods: the rest).
  *   CA_XDOP_CLOSE   the session is freed.
  *   CA_XDOP_DROP    every session of CA_XD_OWNER is freed.
  * Sessions also end at a device reset. CELERITAS_XAD=0 on the host turns
@@ -329,6 +332,7 @@
 #define CA_XDOP_READ     5
 #define CA_XDOP_CLOSE    6
 #define CA_XDOP_DROP     7
+#define CA_XDOP_NEXT     8
 
 #define CA_XD_MORE       2
 

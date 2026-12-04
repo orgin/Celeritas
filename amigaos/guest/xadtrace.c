@@ -21,6 +21,7 @@
 #include <string.h>
 #include <stdarg.h>
 #include <stddef.h>
+#include "xadlayout.h"
 
 struct Library *xadMasterBase;
 struct XadMasterIFace *IXadMaster;
@@ -171,9 +172,11 @@ static void dumpfi(const struct xadFileInfo *fi)
     str(fi->xfi_LinkName);
     out(" date=");
     hex(&fi->xfi_Date, sizeof fi->xfi_Date);
-    out(" gen=%u datapos=%lu macfork=%s unix=%04x dos=%02x type=%u special=%s", fi->xfi_Generation,
-        (unsigned long)fi->xfi_DataPos, fi->xfi_MacFork ? "yes" : "no", fi->xfi_UnixProtect, fi->xfi_DosProtect,
-        fi->xfi_FileType, fi->xfi_Special ? "yes" : "no");
+    out(" gen=%u datapos=%lu macfork=%s unix=%04x dos=%02x type=%u special=%s", XFI_GENERATION(fi),
+        (unsigned long)XFI_DATAPOS(fi), XFI_MACFORK(fi) ? "yes" : "no", XFI_UNIXPROTECT(fi), XFI_DOSPROTECT(fi),
+        XFI_FILETYPE(fi), XFI_SPECIAL(fi) ? "yes" : "no");
+    out(" raw=");
+    hex(&fi->xfi_Date, 28); /* the fields after the date, as they are in memory */
     uint32 pn = objpriv((APTR)fi);
     if (fi->xfi_PrivateInfo) {
         out(" priv(%lu)=", (unsigned long)pn);

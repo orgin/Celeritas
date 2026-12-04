@@ -192,17 +192,17 @@ build/xadtime: xadtime.c eclock.h
 	$(CC) -mcrt=newlib -O2 -Wall -o $@ xadtime.c
 	ppc-amigaos-strip $@
 
-build/xadtrace: xadtrace.c
+build/xadtrace: xadtrace.c xadlayout.h
 	@mkdir -p build
 	$(CC) -mcrt=newlib -O2 -Wall -o $@ xadtrace.c
 	ppc-amigaos-strip $@
 
-build/xadcmp: xadcmp.c
+build/xadcmp: xadcmp.c xadlayout.h
 	@mkdir -p build
 	$(CC) -mcrt=newlib -O2 -Wall -o $@ xadcmp.c
 	ppc-amigaos-strip $@
 
-build/celxad.library: celxad.c ../../include/hw/misc/celeritas_accel.h
+build/celxad.library: celxad.c xadlayout.h ../../include/hw/misc/celeritas_accel.h
 	@mkdir -p build
 	$(CC) $(LIBFLAGS) -o $@.debug celxad.c -lgcc
 	ppc-amigaos-strip --strip-all -R .comment -o $@ $@.debug

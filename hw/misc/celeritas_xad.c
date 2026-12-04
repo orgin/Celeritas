@@ -535,8 +535,8 @@ int cxa_unlha(const uint8_t *in, size_t inlen, uint8_t *out, size_t outlen, unsi
  * One merged group (pack mode 2): the format as Amiga LZX 1.21 writes it and
  * unlzx reads it. Blocks of verbatim (1: the previous tables), normal (2) or
  * aligned-offset (3) data, each with its decoded length; a 64 KB window.
- * Decoded straight into the output, so a reference before the start of the
- * group (never in a valid stream) refuses.
+ * Decoded straight into the output; the window before the group's start is
+ * zeros, as in the client's freshly cleared buffer.
  */
 typedef struct LzxDec {
     const uint8_t *in;
@@ -776,7 +776,20 @@ static int lzx_tables(LzxDec *d)
     return 0;
 }
 
-int cxa_unlzx(const uint8_t *in, size_t inlen, uint8_t *out, size_t outlen)
+/*
+ * The decoding loop of unlzx's extract_normal, which the LZX clients follow:
+ * a 64 KB window (decrunch_buffer + 258 + 65536), a 16 KB read buffer whose
+ * last 1 KB starts a refill, and decrunch() runs that stop at the end of a
+ * block, the end of the window or the refill point (a match may run on).
+ * The output is the same whatever the runs; where each run stops is where
+ * the client writes (its progress calls), so the runs' ends are recorded.
+ */
+#define LZX_WINDOW  65536
+#define LZX_MARGIN  258
+#define LZX_RBUF    16384
+#define LZX_REFILL  (LZX_RBUF - 1024)
+
+int cxa_unlzx_runs(const uint8_t *in, size_t inlen, uint8_t *out, size_t outlen, uint64_t **runs, size_t *nruns)
 {
     LzxDec *d = g_new0(LzxDec, 1);
     if (!d) {
@@ -786,11 +799,21 @@ int cxa_unlzx(const uint8_t *in, size_t inlen, uint8_t *out, size_t outlen)
     d->inlen = inlen;
     d->shift = -16;
     uint32_t last_offset = 1;
-    size_t pos = 0, nextslice = SLICE_BYTES;
+    size_t pos = 0, nextslice = SLICE_BYTES, cap = 0, n = 0;
+    uint64_t *r = NULL;
+    int64_t rb = -(int64_t)LZX_RBUF; /* the input position of read_buffer[0] */
+    size_t win = LZX_MARGIN + LZX_WINDOW; /* destination - decrunch_buffer */
     int err = 0;
     while (pos < outlen && !err) {
+        /* time to fill the read buffer? */
+        if ((int64_t)d->inpos - rb >= LZX_REFILL) {
+            rb = d->inpos;
+            if (d->inpos >= d->inlen) {
+                err = -1; /* no more data */
+                break;
+            }
+        }
         if (d->length <= 0) {
-            /* unlzx refills before the tables: the first two bytes */
             if (d->shift < 0) {
                 d->shift += 16;
                 d->control += lzx_byte(d) << (8 + d->shift);
@@ -800,13 +823,17 @@ int cxa_unlzx(const uint8_t *in, size_t inlen, uint8_t *out, size_t outlen)
                 err = -1;
                 break;
             }
-            if (d->length <= 0) {
-                err = -1;
-                break;
-            }
         }
-        size_t start = pos, end = pos + (size_t)d->length;
-        while (pos < end && pos < outlen) {
+        if (win >= LZX_MARGIN + LZX_WINDOW) {
+            win -= LZX_WINDOW;
+        }
+        size_t end = win + (d->length > 0 ? (size_t)d->length : 0);
+        if (end > LZX_MARGIN + LZX_WINDOW) {
+            end = LZX_MARGIN + LZX_WINDOW;
+        }
+        size_t start = pos;
+        /* one decrunch() run */
+        do {
             uint32_t sym = d->literal_table[d->control & 4095];
             if (sym >= 768) {
                 lzx_drop(d, 12);
@@ -827,44 +854,70 @@ int cxa_unlzx(const uint8_t *in, size_t inlen, uint8_t *out, size_t outlen)
                 lzx_drop(d, d->literal_len[sym]);
             }
             if (sym < 256) {
-                out[pos++] = sym;
+                if (pos < outlen) {
+                    out[pos] = sym;
+                }
+                pos++;
+                win++;
             } else {
                 sym -= 256;
-                uint32_t t = sym & 31, count = lzx_two[t], n = lzx_one[t];
-                if (n >= 3 && d->method == 3) {
-                    n -= 3;
-                    count += (d->control & lzx_three[n]) << 3;
-                    lzx_drop(d, n);
+                uint32_t t = sym & 31, count = lzx_two[t], nb = lzx_one[t];
+                if (nb >= 3 && d->method == 3) {
+                    nb -= 3;
+                    count += (d->control & lzx_three[nb]) << 3;
+                    lzx_drop(d, nb);
                     uint32_t o = d->offset_table[d->control & 127];
                     count += o;
-                    n = d->offset_len[o];
+                    nb = d->offset_len[o];
                 } else {
-                    count += d->control & lzx_three[n];
+                    count += d->control & lzx_three[nb];
                     if (!count) {
                         count = last_offset;
                     }
                 }
-                lzx_drop(d, n);
+                lzx_drop(d, nb);
                 last_offset = count;
                 t = (sym >> 5) & 15;
                 uint32_t mlen = lzx_two[t] + 3;
-                n = lzx_one[t];
-                mlen += d->control & lzx_three[n];
-                lzx_drop(d, n);
-                if (last_offset > pos || last_offset == 0) {
-                    err = -1; /* before the start of the group */
+                nb = lzx_one[t];
+                mlen += d->control & lzx_three[nb];
+                lzx_drop(d, nb);
+                if (last_offset == 0 || last_offset > LZX_MARGIN + LZX_WINDOW) {
+                    err = -1;
                     break;
                 }
-                const uint8_t *src = out + pos - last_offset;
-                while (mlen-- && pos < outlen) {
-                    out[pos++] = *src++;
+                win += mlen;
+                /* the window starts cleared (the client allocates it with
+                   MEMF_CLEAR for every group): before the group's start
+                   there are zeros, which real archives do refer to */
+                while (mlen--) {
+                    if (pos < outlen) {
+                        out[pos] = pos >= last_offset ? out[pos - last_offset] : 0;
+                    }
+                    pos++;
                 }
             }
             if (d->overrun > 64) {
                 err = -1;
             }
-        }
+        } while (!err && win < end && (int64_t)d->inpos - rb < LZX_REFILL);
         d->length -= (int32_t)(pos - start);
+        if (runs) {
+            if (n == cap) {
+                cap = cap ? cap * 2 : 256;
+                uint64_t *nr = g_try_malloc(cap * sizeof *nr);
+                if (!nr) {
+                    err = -1;
+                    break;
+                }
+                if (n) {
+                    memcpy(nr, r, n * sizeof *nr);
+                }
+                g_free(r);
+                r = nr;
+            }
+            r[n++] = pos;
+        }
         if (pos >= nextslice) {
             nextslice = pos + SLICE_BYTES;
             if (cxa_slice() < 0) {
@@ -873,7 +926,20 @@ int cxa_unlzx(const uint8_t *in, size_t inlen, uint8_t *out, size_t outlen)
         }
     }
     g_free(d);
-    return err == 0 && pos == outlen ? 0 : -1;
+    if (err || pos < outlen) {
+        g_free(r);
+        return -1;
+    }
+    if (runs) {
+        *runs = r;
+        *nruns = n;
+    }
+    return 0;
+}
+
+int cxa_unlzx(const uint8_t *in, size_t inlen, uint8_t *out, size_t outlen)
+{
+    return cxa_unlzx_runs(in, inlen, out, outlen, NULL, NULL);
 }
 
 /* ---- sessions ---- */
@@ -884,6 +950,8 @@ typedef struct CXSession {
     uint64_t size;
     uint8_t *in, *out;
     size_t inlen, incap;
+    uint64_t *runs; /* LZX: where the client's decrunch runs end */
+    size_t nruns;
 #ifndef CXA_STANDALONE
     Coroutine *co;
 #endif
@@ -964,12 +1032,15 @@ int cxa_feed(uint32_t id, const uint8_t *p, size_t n)
 static int run_decoder(CXSession *s)
 {
     switch (s->method) {
-    case CA_XM_DEFLATE:
-        return cxa_inflate(s->in, s->inlen, s->out, s->size, NULL);
+    case CA_XM_DEFLATE: {
+        /* the stream must use exactly the packed bytes the archive gives */
+        size_t used = 0;
+        return cxa_inflate(s->in, s->inlen, s->out, s->size, &used) || used != s->inlen ? -1 : 0;
+    }
     case CA_XM_LHA:
         return cxa_unlha(s->in, s->inlen, s->out, s->size, s->param);
     case CA_XM_LZX:
-        return cxa_unlzx(s->in, s->inlen, s->out, s->size);
+        return cxa_unlzx_runs(s->in, s->inlen, s->out, s->size, &s->runs, &s->nruns);
     }
     return -1;
 }
@@ -1026,6 +1097,28 @@ const uint8_t *cxa_output(uint32_t id, uint64_t pos, uint64_t len)
     return s->out + pos;
 }
 
+uint64_t cxa_next(uint32_t id, uint64_t pos)
+{
+    CXSession *s = get(id);
+    if (!s || !s->finished || !s->ok || pos >= s->size) {
+        return 0;
+    }
+    if (!s->runs) {
+        return s->size - pos;
+    }
+    size_t lo = 0, hi = s->nruns; /* the first run end after pos */
+    while (lo < hi) {
+        size_t mid = (lo + hi) / 2;
+        if (s->runs[mid] <= pos) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    uint64_t e = lo < s->nruns ? s->runs[lo] : s->size;
+    return (e > s->size ? s->size : e) - pos;
+}
+
 void cxa_close(uint32_t id)
 {
     CXSession *s = get(id);
@@ -1046,6 +1139,7 @@ void cxa_close(uint32_t id)
 #endif
     g_free(s->in);
     g_free(s->out);
+    g_free(s->runs);
     memset(s, 0, sizeof *s);
 }
 

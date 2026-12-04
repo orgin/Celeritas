@@ -3,9 +3,10 @@
  * Celeritas socket device. Return code 0: loaded, the system uses it;
  * 5 (WARN): no device, start Roadshow as usual. Then, either way, the
  * optional parts:
- * celaccel.library (host memory copies and fills) and celdt.library (host
- * datatypes: JPEG and PNG decoded by the host; z.library's Uncompress),
- * each only with its device.
+ * celaccel.library (host memory copies and fills), celdt.library (host
+ * datatypes: JPEG and PNG decoded by the host; z.library's Uncompress) and
+ * celxad.library (archive entries of xadmaster.library decoded by the
+ * host), each only with its device.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
@@ -13,7 +14,7 @@
 #include <string.h>
 #include <proto/exec.h>
 
-#define VSTRING "CelProbe 1.3 (2.12.2026)"
+#define VSTRING "CelProbe 1.4 (4.12.2026)"
 static const char __attribute__((used)) verstag[] = "$VER: " VSTRING;
 
 /* celdt.library's "main" interface */
@@ -68,6 +69,21 @@ int main(void)
         IExec->DropInterface((struct Interface *)IDt);
     } else {
         printf("CelProbe: no host datatypes\n");
+    }
+    if (lib) {
+        IExec->CloseLibrary(lib);
+    }
+    /* host archive decoding: the same interface layout (Install after Clone);
+       it stays in memory and keeps xadmaster.library open */
+    lib = IExec->OpenLibrary("SYS:Celeritas/celxad.library", 1);
+    IDt = lib ? (struct CelDTIFace *)IExec->GetInterface(lib, "main", 1, NULL) : NULL;
+    if (IDt) {
+        uint32 n = IDt->Install();
+        printf("CelProbe: %s, %s\n", (char *)lib->lib_IdString,
+               n ? "xadmaster.library helped by the host" : "xadmaster.library not helped (version)");
+        IExec->DropInterface((struct Interface *)IDt);
+    } else {
+        printf("CelProbe: no host archive decoding\n");
     }
     if (lib) {
         IExec->CloseLibrary(lib);

@@ -68,7 +68,7 @@ Celeritas has three layers. You can stop after any of them.
 | Layer | What it gives | Needs |
 | --- | --- | --- |
 | **The Celeritas QEMU binary** | Faster PowerPC emulation for AmigaOS 4: system calls, Disable/Enable, TLB handling, idle loops, calls and returns between functions; AmiSSL's AES-GCM encryption done by the host (HTTPS, SFTP; when built with libssl) | nothing else: just use this `qemu-system-ppc` instead of your current one |
-| **Celeritas devices** (`-device ...`) | `celeritas-accel`: memory copies, fills, 2D drawing, encryption, JPEG/PNG decoding and zlib done by the host. `celeritas-net`: the guest's sockets are the PC's sockets. `celeritas-fs`: the system disk's (and other disks') file system done by the host | the matching AmigaOS parts (section 5); `celeritas-fs` also the Kickstart module (section 4) |
+| **Celeritas devices** (`-device ...`) | `celeritas-accel`: memory copies, fills, 2D drawing, encryption, JPEG/PNG decoding, zlib and archive unpacking done by the host. `celeritas-net`: the guest's sockets are the PC's sockets. `celeritas-fs`: the system disk's (and other disks') file system done by the host | the matching AmigaOS parts (section 5); `celeritas-fs` also the Kickstart module (section 4) |
 | **AmigaOS parts** (`Celeritas.lha`, `celfs.kmod`) | use the devices from inside AmigaOS | the devices; without them every part stays inactive |
 
 What happens when a part is missing:
@@ -77,6 +77,7 @@ What happens when a part is missing:
 | --- | --- |
 | `celeritas-accel` or `celaccel.library` | memory copies and fills are done by the emulated CPU, as before |
 | `celdt.library` | jpeg.datatype, png.datatype and z.library decode as before |
+| `celxad.library` | xadmaster.library unpacks archives as before |
 | `celeritas-net` or the Celeritas `bsdsocket.library` | Roadshow starts as before, on the emulated network card |
 | `celeritas-fs` or `celfs.kmod` | AmigaOS's own FastFileSystem serves the disks, as before |
 | libssl / libjpeg / libpng on the build host | the device reports that feature as absent; the guest does the work |
@@ -135,6 +136,7 @@ and drives without a device, stay with FastFileSystem.
 | `Libs/bsdsocket.library` | the socket library for `celeritas-net`; replaces Roadshow while that device is there |
 | `Libs/celaccel.library` | host memory copies and fills |
 | `Libs/celdt.library` | host JPEG/PNG decoding for jpeg.datatype and png.datatype, host z.library decompression |
+| `Libs/celxad.library` | host unpacking of LhA, LZX, Zip and gzip archives for xadmaster.library |
 | `C/CelProbe` | loads the parts above at boot, each only when its device is present |
 | `C/celeritasprobe` | shows what is active; `celeritasprobe BENCHMARK` measures it |
 | `Kickstart/celfs.kmod` | the Celeritas file system (section 4) |

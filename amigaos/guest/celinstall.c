@@ -39,7 +39,7 @@
 #include <proto/exec.h>
 #include <proto/dos.h>
 
-#define VSTRING "CelInstall 1.3 (2.12.2026)"
+#define VSTRING "CelInstall 1.4 (4.12.2026)"
 static const char __attribute__((used)) verstag[] = "$VER: " VSTRING;
 
 #define NS "S:Network-Startup"
@@ -52,7 +52,7 @@ static const char __attribute__((used)) verstag[] = "$VER: " VSTRING;
 #define SS_BACKUP "S:Startup-Sequence.pre-celeritas"
 #define MARK "; Celeritas: CelProbe"
 
-static const char *libs[] = { "bsdsocket.library", "celaccel.library", "celdt.library" };
+static const char *libs[] = { "bsdsocket.library", "celaccel.library", "celdt.library", "celxad.library" };
 static const char *cmds[] = { "CelProbe", "celeritasprobe" };
 
 static int exists(const char *path)

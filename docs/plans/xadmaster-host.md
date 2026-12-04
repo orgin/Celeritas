@@ -1,6 +1,8 @@
 # Plan: unpacking archives on the host (xadmaster.library)
 
-Status: plan only, nothing built.
+Status: built on branch `xadmaster-host` (celxad.library 1, device
+version 8). What was built differs from the plan below in one point, see
+"Outcome". The rest of this document is the plan as written.
 
 Decided (2026-12-03):
 - **Way (a):** the host reads the archives (makes the file lists) and
@@ -9,6 +11,67 @@ Decided (2026-12-03):
 - The guest part is a new `celxad.library`.
 - A direct celfs path (section 9) gets its own plan if step 0 shows the
   write path dominates.
+
+Changed after step 0 (2026-12-04): **only the decoding moves, plus the
+LZX listing.** Step 0 measured `xadGetInfo` at 8-15 ms for every format on
+archives of 600-750 entries, against seconds of unpacking, so making the
+file lists on the host would not save anything noticeable while costing
+most of the risk (section 13, "imitating closed clients"). The clients'
+own listings stay, except LZX's: the active LZX client is the 68k LZX 1.7
+in `LIBS:xad/` (not the internal 1.10), and its listing is replaced by a
+native PPC copy in celxad.library, so no 68k code runs for LZX archives.
+The listing is simple (31-byte headers) and is done in the guest; a host
+round trip would cost more than it saves.
+
+## Outcome (2026-12-04)
+
+How it works now: celxad.library patches `xadGetInfoA`, `xadFileUnArcA`
+and `xadFreeInfo` (SetMethod). An archive read by a checked client
+version (LhA 1.14, LZX 1.7, Zip 1.12, GZip 1.12) from a file name, a file
+handle or memory is recorded; `xadFileUnArcA` for a recorded archive runs
+the library's own function with a copy of the client structure whose
+`xc_UnArchive` sends the entry's packed bytes to the host
+(`CA_REG_XAD`), checks the archive's CRC and only then writes through the
+library. A refusal (damaged data, encryption, a method or case the host
+does not do) puts the input back and runs the client's own `xc_UnArchive`.
+The 68k LZX 1.7 client's `xc_GetInfo` and `xc_Free` are replaced by
+native copies, used only when the 68k code's bytes match the checked
+version (CRC of both functions). Tar is not touched: it does no decoding
+(0.27 s for 74 MB).
+
+Exactness: `xadcmp` prints every field of the file list (private data
+included), and unpacks every entry to memory, a file, a file handle and a
+hook, with progress calls, breaks and short buffers. Off (stock) and on
+(celxad) outputs are identical for the 53-archive corpus (damaged,
+truncated, encrypted, multi-member, streamed and unusual archives
+included) and for 47 LZX archives: 5 made here, 6 damaged copies and 36
+real ones from OS4Depot (1866 entries), with the native listing used for
+every one of them (68k listing: 0). `tests/celeritas-xad/xadtest` checks
+the host decoders alone against the archives' CRCs: 11737 entries of real
+archives, the 10 failures are the damaged files.
+Stock behaviour met on the way, kept as it is: Zip 1.12 gives a BZip2
+entry an invalid `xfi_EntryInfo` (0x20); a streamed Zip entry has the size
+4294967295 and a damaged gzip trailer a size of 2.9 GB, so a program
+unpacking those to memory needs that much memory first.
+
+Timings (`xadtime`, the 74 MB tree of 595 files; seconds for unpacking
+every entry to memory / RAM: / the system disk; `xadGetInfo` unchanged at
+5-15 ms):
+
+| Archive | Stock | celxad | Faster |
+| --- | --- | --- | --- |
+| LZX (68k LZX 1.7) | 30.6 / 31.3 / 30.8 | 0.83 / 1.08 / 0.94 | 33-37x |
+| LhA lh5 | 7.76 / 7.23 / 7.04 | 1.10 / 1.29 / 1.09 | 5.6-7.1x |
+| LhA lh7 | 6.56 / 6.84 / 6.72 | 1.06 / 1.30 / 1.13 | 5.3-6.2x |
+| Zip (deflate) | 2.80 / 3.06 / 2.82 | 0.69 / 0.90 / 0.69 | 3.4-4.1x |
+| tar.gz (one 75 MB gzip entry) | 2.63 / 2.61 / 2.48 | 0.50 / 0.42 / 0.37 | 5.3-6.7x |
+| 684 small files, LhA (3.9 MB) | 0.59 / 0.72 / 0.56 | 0.48 / 0.65 / 0.48 | 1.1-1.2x |
+| 684 small files, Zip (3.9 MB) | 0.24 / 0.53 / 0.37 | 0.23 / 0.51 / 0.36 | about 1x |
+
+As expected in section 13, archives of many small files gain little: the
+time goes to creating the files. The celfs path (section 9) is not needed
+for the large archives either (RAM: and disk are within 0.3 s of memory),
+so it was not planned.
 
 Goal: LhA, LZX, Zip, gzip and tar.gz archives opened and unpacked through
 AmigaOS 4's xadmaster.library run faster on Celeritas, with exactly the

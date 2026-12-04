@@ -4,7 +4,7 @@
  * gzip and Amiga LZX files itself, decodes every entry with a method the host does,
  * and compares size and CRC with the archive's.
  *
- *   xadtest [-t] FILE...      -t: timings
+ *   xadtest [-t] [-r] FILE...   -t: timings, -r: LZX decoder runs
  *
  * Build: cc -O2 -DCXA_STANDALONE -I include tests/celeritas-xad/xadtest.c
  *        hw/misc/celeritas_xad.c -lz
@@ -20,7 +20,7 @@
 #include "hw/misc/celeritas_accel.h"
 #include "hw/misc/celeritas_xad.h"
 
-static int timings;
+static int timings, showruns;
 static unsigned ok, bad, skipped;
 static double total_s;
 static uint64_t total_bytes;
@@ -150,7 +150,8 @@ static void zip(const char *file, const uint8_t *d, size_t n)
         }
         uint8_t *out = malloc(usize);
         double t0 = secs();
-        int rc = cxa_inflate(d + data, csize, out, usize, NULL);
+        size_t used = 0;
+        int rc = cxa_inflate(d + data, csize, out, usize, &used) || used != csize ? -1 : 0; /* as the device */
         double t1 = secs();
         entry(file, name, "deflate", rc, rc ? 0 : cxa_crc32(~0u, out, usize) ^ ~0u, crc, t1 - t0, usize);
         free(out);
@@ -189,8 +190,18 @@ static void lzx(const char *file, const uint8_t *d, size_t n)
         if (mode == 2 && total) {
             uint8_t *out = malloc(total);
             double t0 = secs();
-            int rc = cxa_unlzx(d + pos, psize, out, total);
+            uint64_t *runs = NULL;
+            size_t nruns = 0;
+            int rc = cxa_unlzx_runs(d + pos, psize, out, total, &runs, &nruns);
             double t1 = secs();
+            if (showruns && !rc) {
+                printf("runs %s group of %u:", file, nm);
+                for (size_t k = 0; k < nruns && k < 12; k++) {
+                    printf(" %llu", (unsigned long long)(runs[k] - (k ? runs[k - 1] : 0)));
+                }
+                printf("\n");
+            }
+            free(runs);
             uint64_t off = 0;
             for (unsigned i = 0; i < nm; i++) {
                 entry(file, m[i].name, "lzx", rc, rc ? 0 : cxa_crc32(~0u, out + off, m[i].size) ^ ~0u, m[i].crc,
@@ -229,7 +240,7 @@ static void gz(const char *file, const uint8_t *d, size_t n)
     uint8_t *out = malloc(isize ? isize : 1);
     size_t used;
     double t0 = secs();
-    int rc = cxa_inflate(d + p, n - p - 8, out, isize, &used);
+    int rc = cxa_inflate(d + p, n - p - 8, out, isize, &used) || used != n - p - 8 ? -1 : 0; /* as the device */
     double t1 = secs();
     entry(file, "(gzip)", "deflate", rc, rc ? 0 : cxa_crc32(~0u, out, isize) ^ ~0u, crc, t1 - t0, isize);
     free(out);
@@ -238,9 +249,9 @@ static void gz(const char *file, const uint8_t *d, size_t n)
 int main(int argc, char **argv)
 {
     int i = 1;
-    if (i < argc && !strcmp(argv[i], "-t")) {
-        timings = 1;
-        i++;
+    for (; i < argc && argv[i][0] == '-'; i++) {
+        timings |= !strcmp(argv[i], "-t");
+        showruns |= !strcmp(argv[i], "-r");
     }
     for (; i < argc; i++) {
         FILE *f = fopen(argv[i], "rb");

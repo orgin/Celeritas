@@ -47,7 +47,8 @@ Celeritas works in three layers. You can stop after any of them.
 
 @{b}2. The Celeritas devices@{ub} (options on the QEMU command line)
    celeritas-accel  memory copies and fills, 2D drawing, encryption,
-                    JPEG/PNG decoding and zlib done by the PC
+                    JPEG/PNG decoding, zlib and archive unpacking
+                    done by the PC
    celeritas-net    the Amiga's sockets are the PC's sockets
    celeritas-fs     the file system of your disks done by the PC
 
@@ -60,6 +61,7 @@ What happens when something is missing:
    done by the emulated CPU, as before.
    No celdt.library: jpeg.datatype, png.datatype and z.library work as
    before.
+   No celxad.library: xadmaster.library unpacks archives as before.
    No celeritas-net or Celeritas bsdsocket.library: Roadshow starts as
    before, on the emulated network card.
    No celeritas-fs or celfs.kmod: FastFileSystem serves your disks, as
@@ -87,8 +89,8 @@ optional.
 
 Double-click @{b}Install@{ub} in this drawer. The Installer:
 
-  - copies bsdsocket.library, celaccel.library and celdt.library to
-    SYS:Celeritas, and CelProbe and celeritasprobe to C:;
+  - copies bsdsocket.library, celaccel.library, celdt.library and
+    celxad.library to SYS:Celeritas, and CelProbe and celeritasprobe to C:;
   - changes two startup files once (recommended), keeping the originals
     as S:Startup-Sequence.pre-celeritas and S:Network-Startup.pre-celeritas:
       S:Startup-Sequence runs C:CelProbe before the DOS drivers are
@@ -320,6 +322,8 @@ C:celeritasprobe, SYS:Kickstart/celfs.kmod and this guide.
   Libs/celdt.library       JPEG/PNG decoding for jpeg.datatype and
                            png.datatype, and z.library's Uncompress, by
                            the PC
+  Libs/celxad.library      unpacking of LhA, LZX, Zip and gzip archives
+                           for xadmaster.library, by the PC
   C/CelProbe               loads the libraries at boot, each only when its
                            device is there
   C/celeritasprobe         status and benchmarks

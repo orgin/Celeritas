@@ -45,7 +45,7 @@
 #include "celeritas_net.h"
 #include "eclock.h"
 
-#define VSTRING "celeritasprobe 1.3 (2.12.2026)"
+#define VSTRING "celeritasprobe 1.4 (4.12.2026)"
 static const char USED verstag[] = "$VER: " VSTRING;
 
 /* opened only when present (AmiSSL stubs and bsdsocket use these) */
@@ -136,6 +136,9 @@ static BOOL accel_info(void)
     if (ca_version < 7) {
         info[CA_I_ZLIB] = 0;
     }
+    if (ca_version < 8) {
+        info[CA_I_XAD] = 0;
+    }
     return TRUE;
 }
 
@@ -212,10 +215,11 @@ static void status_host(void)
     row("Host crypto", "%s", onoff(ca_version >= 3 && (ca_caps & CA_CAP_CRYPTO)));
     row("Host picture decoding", "%s", onoff(ca_version >= 6 && (ca_caps & CA_CAP_IMAGE)));
     row("Host zlib (Uncompress)", "%s", onoff(ca_version >= 7 && (ca_caps & CA_CAP_ZLIB)));
+    row("Host archive decoding", "%s", onoff(ca_version >= 8 && (ca_caps & CA_CAP_XAD)));
     if (have_info) {
-        row("Used since boot", "%lu copies, %lu fills, %lu 2D ops, %lu crypto, %lu pictures, %lu zlib",
+        row("Used since boot", "%lu copies, %lu fills, %lu 2D ops, %lu crypto, %lu pictures, %lu zlib, %lu archive streams",
             info[CA_I_COPIES], info[CA_I_FILLS], info[CA_I_BLITS], info[CA_I_CRYPTOS], info[CA_I_IMAGES],
-            info[CA_I_ZLIB]);
+            info[CA_I_ZLIB], info[CA_I_XAD]);
     }
 
     printf("\nCPU emulation (host side)\n");
@@ -300,6 +304,7 @@ static void status_guest(void)
     printf("\nGuest libraries\n");
     row("celaccel.library", "%s", lib_loaded("celaccel.library", &v, &r, id, sizeof id) ? id : "not loaded");
     row("celdt.library", "%s", lib_loaded("celdt.library", &v, &r, id, sizeof id) ? id : "not loaded");
+    row("celxad.library", "%s", lib_loaded("celxad.library", &v, &r, id, sizeof id) ? id : "not loaded");
     if (lib_loaded("amisslmaster.library", &v, &r, NULL, 0)) {
         uint16 v2 = 0, r2 = 0;
         BOOL ssl = lib_loaded("amissl.library", &v2, &r2, NULL, 0);
@@ -752,9 +757,9 @@ int main(void)
         bench_net();
         if (have_info && accel_info()) {
             printf("\n");
-            row("Device use since boot", "%lu copies, %lu fills, %lu 2D ops, %lu crypto, %lu pictures, %lu zlib",
+            row("Device use since boot", "%lu copies, %lu fills, %lu 2D ops, %lu crypto, %lu pictures, %lu zlib, %lu archive streams",
                 info[CA_I_COPIES], info[CA_I_FILLS], info[CA_I_BLITS], info[CA_I_CRYPTOS], info[CA_I_IMAGES],
-                info[CA_I_ZLIB]);
+                info[CA_I_ZLIB], info[CA_I_XAD]);
             if (info[CA_I_HOSTFEAT] & CA_HF_FUNCS) {
                 char list[200] = "";
                 for (int i = 0; i < (int)(sizeof fn_names / sizeof fn_names[0]); i++) {

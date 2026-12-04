@@ -85,6 +85,7 @@ Run from the tree's root.
 | `tests/celeritas-2d/c2dtest.c` | `cc -O2 -Iinclude -o c2dtest tests/celeritas-2d/c2dtest.c hw/misc/celeritas_2d.c && ./c2dtest` | every 2D operation against the board driver's own C code on byte-swapped images; refusals write nothing |
 | `tests/celeritas-crypto/cctest.c` | `cc -O2 -Iinclude -DCELERITAS_HAVE_LIBCRYPTO -o cctest tests/celeritas-crypto/cctest.c hw/misc/celeritas_crypto.c -lcrypto && ./cctest` | GHASH, AES-GCM and AES-CTR against libcrypto |
 | `tests/celeritas-image/cimtest.c` | `sh tests/celeritas-image/build.sh && tests/celeritas-image/cimtest DUMPDIR PICTURES...` | the picture decoder against dumps of the AmigaOS datatypes' own output (`dtbench ... DUMP` in the guest) |
+| `tests/celeritas-xad/xadtest.c` | `cc -O2 -DCXA_STANDALONE -Iinclude -o xadtest tests/celeritas-xad/xadtest.c hw/misc/celeritas_xad.c -lz && ./xadtest [-t] ARCHIVES...` | the archive decoders (LhA, Zip, gzip, LZX) against the archives' own CRCs |
 | `tests/celeritas-ffs/ffstest.c` | `cc -O2 -Iinclude -o ffstest tests/celeritas-ffs/ffstest.c hw/misc/celeritas_ffs.c` | the FFS engine on a disk image: `ffstest IMAGE info / ls / tree / cat / put / rm / mv ...` |
 | `tests/celeritas-ffs/stress.py` | `stress.py FFSTEST XDFTOOL IMAGE BLOCKSIZE OPS SEED` | random writes against a shadow copy, then amitools' fsck and xdftool must agree |
 
@@ -98,6 +99,10 @@ dumps meant for exactly that. For example:
 - `dtbench FILE COUNT DUMP` + `dtattrs FILE [MEM]`: pictures, pixel by pixel
   and attribute by attribute (`CELERITAS_IMAGE=0` gives the originals);
 - `zcheck`, `zshare`: z.library results and icon loading;
+- `xadcmp OUTDIR ARCHIVE`: an archive's file list (every field, private
+  data included) and every entry unpacked to memory, a file, a file handle
+  and a hook, with progress calls, breaks and short buffers
+  (`CELERITAS_XAD=0` gives the originals); `xadtime` for timings;
 - `bytetest`, `readbench`, `memtest`, `nametest`, `matchtrace`, `modtest`,
   `notifytest`, `treecrc`: DOS, memory and file system behaviour;
 - `celeritasprobe BENCHMARK`: broad timing.

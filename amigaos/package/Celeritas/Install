@@ -65,7 +65,7 @@
   (askoptions
     (prompt "Which parts should be installed?")
     (help (cat "Libraries and commands: the Celeritas bsdsocket.library, "
-               "celaccel.library and celdt.library (in SYS:Celeritas), "
+               "celaccel.library, celdt.library and celxad.library (in SYS:Celeritas), "
                "C:CelProbe and C:celeritasprobe. Always installed.\n\n"
                "Startup changes: S:Startup-Sequence runs CelProbe before the "
                "DOS drivers are mounted, and S:Network-Startup starts Roadshow "
@@ -105,6 +105,13 @@
   (prompt "Copying celdt.library (host JPEG/PNG decoding and z.library)")
   (help @copylib-help)
   (source "Libs/celdt.library")
+  (dest #libdir)
+  (confirm "expert"))
+
+(copylib
+  (prompt "Copying celxad.library (host unpacking for xadmaster.library)")
+  (help @copylib-help)
+  (source "Libs/celxad.library")
   (dest #libdir)
   (confirm "expert"))
 
