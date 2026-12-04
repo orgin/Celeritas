@@ -318,7 +318,7 @@ static int install(void)
         IDOS->UnLock(l);
     }
     int ok = 1;
-    for (int i = 0; i < 3; i++) {
+    for (size_t i = 0; i < sizeof libs / sizeof libs[0]; i++) {
         snprintf(from, sizeof from, "PROGDIR:Libs/%s", libs[i]);
         snprintf(to, sizeof to, "SYS:Celeritas/%s", libs[i]);
         ok &= copy_file(from, to);
@@ -361,7 +361,7 @@ static int uninstall(void)
             printf("%s restored.\n", SS);
         }
     }
-    for (int i = 0; i < 3; i++) {
+    for (size_t i = 0; i < sizeof libs / sizeof libs[0]; i++) {
         snprintf(path, sizeof path, "SYS:Celeritas/%s", libs[i]);
         IDOS->Delete(path);
     }
