@@ -327,6 +327,8 @@ static inline int ger_pack_masks(int pmsk, int ymsk, int xmsk)
 }
 
 TCGTBCPUState ppc_get_tb_cpu_state(CPUState *cs);
+/* Celeritas: XER[SO] in the TB's cs_base (CELERITAS_SO_FLAG, translate.c) */
+extern bool ppc_cel_so_flag;
 
 /* Celeritas: FP on the host FPU (fpu_hardfloat.c.inc): 0 off, 1 on, 2 check */
 int celeritas_hardfloat_mode(void);

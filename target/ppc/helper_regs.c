@@ -275,7 +275,13 @@ TCGTBCPUState ppc_get_tb_cpu_state(CPUState *cs)
     }
 #endif
 
-    return (TCGTBCPUState){ .pc = env->nip, .flags = hflags_current };
+    /*
+     * Celeritas: XER[SO] in cs_base, so the translator knows it for the
+     * whole block (compares need not read it); instructions that change
+     * SO end their block (translate.c, DisasContext.so_known)
+     */
+    return (TCGTBCPUState){ .pc = env->nip, .flags = hflags_current,
+                            .cs_base = ppc_cel_so_flag ? (env->so & 1) : 0 };
 }
 
 #ifndef CONFIG_USER_ONLY

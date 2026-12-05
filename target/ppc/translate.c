@@ -83,11 +83,23 @@ static TCGv cpu_reserve_val2;
 static TCGv cpu_fpscr;
 static TCGv_i32 cpu_access_type;
 
+/* Celeritas: CELERITAS_CR_FUSE=0 / CELERITAS_SO_FLAG=0 turn these off */
+static bool cel_cr_fuse = true;
+bool ppc_cel_so_flag = true;
+/* the block being translated (gen_op_cmp and gen_set_xer have no ctx) */
+static __thread DisasContext *cel_ctx;
+
 void ppc_translate_init(void)
 {
     int i;
     char *p;
     size_t cpu_reg_names_size;
+    const char *e;
+
+    e = getenv("CELERITAS_CR_FUSE");
+    cel_cr_fuse = !(e && *e == '0');
+    e = getenv("CELERITAS_SO_FLAG");
+    ppc_cel_so_flag = !(e && *e == '0');
 
     p = cpu_reg_names;
     cpu_reg_names_size = sizeof(cpu_reg_names);
@@ -205,6 +217,29 @@ struct DisasContext {
     uint32_t flags;
     uint64_t insns_flags;
     uint64_t insns_flags2;
+    /*
+     * Celeritas: XER[SO] as known at translation time (CELERITAS_SO_FLAG):
+     * the block's cs_base carries SO's value at block entry; instructions
+     * that may change SO end the block (so_changed) and make it unknown
+     * for the rest of their own code.
+     */
+    bool so_known, so_val, so_changed;
+    /*
+     * Celeritas: a compare (or a record form) directly followed by a
+     * conditional branch on its CR field (CELERITAS_CR_FUSE): the compare
+     * leaves its operands here, the branch tests them directly and writes
+     * the CR field on each of its two paths (from what the branch outcome
+     * already says). Anything else sees the field computed as usual.
+     */
+    struct {
+        bool pending;
+        bool sgn;
+        int crf;
+        target_ulong next_pc;
+        uint32_t next_insn;
+        TCGv a, b;
+    } fuse;
+    CPUPPCState *env;
 };
 
 #define DISAS_EXIT         DISAS_TARGET_0  /* exit to main loop, pc updated */
@@ -565,6 +600,13 @@ void spr_access_nop(DisasContext *ctx, int sprn, int gprn)
 
 #endif
 
+/* Celeritas: this instruction may change XER[SO] (see DisasContext.so_known) */
+static void gen_so_written(DisasContext *ctx)
+{
+    ctx->so_known = false;
+    ctx->so_changed = true;
+}
+
 static void gen_get_xer(DisasContext *ctx, TCGv dst)
 {
     TCGv t0 = tcg_temp_new();
@@ -602,6 +644,7 @@ static void gen_set_xer(DisasContext *ctx, TCGv src)
                       (1u << XER_CA) | (1u << XER_CA32)));
     tcg_gen_extract_tl(cpu_ov32, src, XER_OV32, 1);
     tcg_gen_extract_tl(cpu_ca32, src, XER_CA32, 1);
+    gen_so_written(ctx);
     tcg_gen_extract_tl(cpu_so, src, XER_SO, 1);
     tcg_gen_extract_tl(cpu_ov, src, XER_OV, 1);
     tcg_gen_extract_tl(cpu_ca, src, XER_CA, 1);
@@ -1633,20 +1676,85 @@ static opc_handler_t invalid_handler = {
 
 /***                           Integer comparison                          ***/
 
-static inline void gen_op_cmp(TCGv arg0, TCGv arg1, int s, int crf)
+/* crf = bits | XER[SO] (a constant when SO is known for this block) */
+static void gen_crf_with_so(DisasContext *ctx, int crf, TCGv bits)
+{
+    TCGv_i32 t = tcg_temp_new_i32();
+
+    tcg_gen_trunc_tl_i32(t, bits);
+    if (ctx && ctx->so_known) {
+        if (ctx->so_val) {
+            tcg_gen_ori_i32(cpu_crf[crf], t, CRF_SO);
+        } else {
+            tcg_gen_mov_i32(cpu_crf[crf], t);
+        }
+    } else {
+        tcg_gen_trunc_tl_i32(cpu_crf[crf], cpu_so);
+        tcg_gen_or_i32(cpu_crf[crf], cpu_crf[crf], t);
+    }
+}
+
+static void gen_op_cmp_compute(DisasContext *ctx, TCGv arg0, TCGv arg1,
+                               int s, int crf)
 {
     TCGv t0 = tcg_temp_new();
-    TCGv_i32 t = tcg_temp_new_i32();
 
     tcg_gen_movcond_tl((s ? TCG_COND_LT : TCG_COND_LTU),
                        t0, arg0, arg1,
                        tcg_constant_tl(CRF_LT), tcg_constant_tl(CRF_EQ));
     tcg_gen_movcond_tl((s ? TCG_COND_GT : TCG_COND_GTU),
                        t0, arg0, arg1, tcg_constant_tl(CRF_GT), t0);
+    gen_crf_with_so(ctx, crf, t0);
+}
 
-    tcg_gen_trunc_tl_i32(t, t0);
-    tcg_gen_trunc_tl_i32(cpu_crf[crf], cpu_so);
-    tcg_gen_or_i32(cpu_crf[crf], cpu_crf[crf], t);
+/* a pending fused compare that will not meet its branch: computed now */
+static void gen_fuse_flush(DisasContext *ctx)
+{
+    if (ctx->fuse.pending) {
+        ctx->fuse.pending = false;
+        gen_op_cmp_compute(ctx, ctx->fuse.a, ctx->fuse.b, ctx->fuse.sgn,
+                           ctx->fuse.crf);
+    }
+}
+
+/* bc/bclr/bcctr testing a bit (not SO) of CR field crf, CTR untouched */
+static bool fuse_branch_ok(uint32_t insn, int crf)
+{
+    uint32_t op = insn >> 26, xo = (insn >> 1) & 0x3ff;
+    uint32_t bo = (insn >> 21) & 0x1f, bi = (insn >> 16) & 0x1f;
+
+    if (!(op == 16 || (op == 19 && (xo == 16 || xo == 528)))) {
+        return false;
+    }
+    return (bo & 0x14) == 0x04 && (bi >> 2) == crf && (bi & 3) != 3;
+}
+
+static inline void gen_op_cmp(TCGv arg0, TCGv arg1, int s, int crf)
+{
+    DisasContext *ctx = cel_ctx;
+
+    if (cel_cr_fuse && ctx && !ctx->fuse.pending &&
+        ctx->base.num_insns < ctx->base.max_insns &&
+        !ctx->singlestep_enabled &&
+        (ctx->base.pc_next & ~TARGET_PAGE_MASK) != 0 &&
+        ((ctx->base.pc_next ^ ctx->base.pc_first) & TARGET_PAGE_MASK) == 0) {
+        uint32_t next = translator_ldl_end(ctx->env, &ctx->base,
+                                           ctx->base.pc_next,
+                                           ppc_code_endian_dc(ctx));
+        if (fuse_branch_ok(next, crf)) {
+            ctx->fuse.pending = true;
+            ctx->fuse.sgn = s;
+            ctx->fuse.crf = crf;
+            ctx->fuse.next_pc = ctx->base.pc_next;
+            ctx->fuse.next_insn = next;
+            ctx->fuse.a = tcg_temp_new();
+            ctx->fuse.b = tcg_temp_new();
+            tcg_gen_mov_tl(ctx->fuse.a, arg0);
+            tcg_gen_mov_tl(ctx->fuse.b, arg1);
+            return;
+        }
+    }
+    gen_op_cmp_compute(ctx, arg0, arg1, s, crf);
 }
 
 static inline void gen_op_cmpi(TCGv arg0, target_ulong arg1, int s, int crf)
@@ -1710,6 +1818,7 @@ static inline void gen_op_arith_compute_ov(DisasContext *ctx, TCGv arg0,
         }
         tcg_gen_extract_tl(cpu_ov, cpu_ov, TARGET_LONG_BITS - 1, 1);
     }
+    gen_so_written(cel_ctx);
     tcg_gen_or_tl(cpu_so, cpu_so, cpu_ov);
 }
 
@@ -1824,7 +1933,8 @@ static inline void gen_op_arith_divw(DisasContext *ctx, TCGv ret,
         if (is_isa300(ctx)) {
             tcg_gen_extu_i32_tl(cpu_ov32, t2);
         }
-        tcg_gen_or_tl(cpu_so, cpu_so, cpu_ov);
+        gen_so_written(cel_ctx);
+    tcg_gen_or_tl(cpu_so, cpu_so, cpu_ov);
     }
 
     if (unlikely(compute_rc0)) {
@@ -1864,7 +1974,8 @@ static inline void gen_op_arith_divd(DisasContext *ctx, TCGv ret,
         if (is_isa300(ctx)) {
             tcg_gen_mov_tl(cpu_ov32, t2);
         }
-        tcg_gen_or_tl(cpu_so, cpu_so, cpu_ov);
+        gen_so_written(cel_ctx);
+    tcg_gen_or_tl(cpu_so, cpu_so, cpu_ov);
     }
 
     if (unlikely(compute_rc0)) {
@@ -3807,6 +3918,12 @@ static void gen_bcond(DisasContext *ctx, int type)
     TCGLabel *l1;
     TCGv target;
     target_long bhrb_type = BHRB_TYPE_OTHER;
+    /* a fused compare (ctx->fuse): what the not-taken path writes */
+    bool fuse_l1 = false;
+    target_ulong fuse_set = 0, fuse_oc_true = 0, fuse_oc_false = 0;
+    TCGCond fuse_oc = TCG_COND_EQ;
+    TCGv fuse_a = NULL, fuse_b = NULL;
+    int fuse_f = 0;
 
     if (type == BCOND_LR || type == BCOND_CTR || type == BCOND_TAR) {
         target = tcg_temp_new();
@@ -3879,7 +3996,51 @@ static void gen_bcond(DisasContext *ctx, int type)
         }
         bhrb_type |= BHRB_TYPE_COND;
     }
-    if ((bo & 0x10) == 0) {
+    if (ctx->fuse.pending) {
+        /*
+         * Fused with the compare before (fuse_branch_ok held for this very
+         * instruction): branch on the operands; the CR field is written on
+         * each path from what the outcome says (one bit known; the other
+         * two told apart by one more comparison), so it is exactly what
+         * the compare would have written.
+         */
+        uint32_t bi = BI(ctx->opcode);
+        int sgn = ctx->fuse.sgn, f = ctx->fuse.crf;
+        TCGv a = ctx->fuse.a, b = ctx->fuse.b;
+        TCGCond lt = sgn ? TCG_COND_LT : TCG_COND_LTU;
+        TCGCond gt = sgn ? TCG_COND_GT : TCG_COND_GTU;
+        TCGCond c;
+        target_ulong set, oc_true, oc_false;   /* CR bits */
+        TCGCond oc;                            /* tells the other two apart */
+        TCGv v = tcg_temp_new();
+
+        g_assert(fuse_branch_ok(ctx->opcode, f) && (bo & 0x14) == 0x04);
+        ctx->fuse.pending = false;
+        switch (bi & 3) {
+        case 0:  /* LT */
+            c = lt; set = CRF_LT; oc = gt; oc_true = CRF_GT; oc_false = CRF_EQ;
+            break;
+        case 1:  /* GT */
+            c = gt; set = CRF_GT; oc = lt; oc_true = CRF_LT; oc_false = CRF_EQ;
+            break;
+        default: /* EQ */
+            c = TCG_COND_EQ; set = CRF_EQ; oc = lt; oc_true = CRF_LT; oc_false = CRF_GT;
+            break;
+        }
+        /* to l1 (not taken) when the bit is not what the branch wants */
+        tcg_gen_brcond_tl((bo & 0x8) ? tcg_invert_cond(c) : c, a, b, l1);
+        if (bo & 0x8) {
+            tcg_gen_movi_tl(v, set);
+        } else {
+            tcg_gen_movcond_tl(oc, v, a, b, tcg_constant_tl(oc_true),
+                               tcg_constant_tl(oc_false));
+        }
+        gen_crf_with_so(ctx, f, v);
+        fuse_l1 = true;
+        fuse_set = set; fuse_oc = oc; fuse_oc_true = oc_true;
+        fuse_oc_false = oc_false; fuse_a = a; fuse_b = b; fuse_f = f;
+        bhrb_type |= BHRB_TYPE_COND;
+    } else if ((bo & 0x10) == 0) {
         /* Test CR */
         uint32_t bi = BI(ctx->opcode);
         uint32_t mask = 0x08 >> (bi & 0x03);
@@ -3915,6 +4076,18 @@ static void gen_bcond(DisasContext *ctx, int type)
     if ((bo & 0x14) != 0x14) {
         /* fallthrough case */
         gen_set_label(l1);
+        if (fuse_l1) {
+            /* not taken: the bit is the opposite of what the branch wanted */
+            TCGv v = tcg_temp_new();
+            if (bo & 0x8) {
+                tcg_gen_movcond_tl(fuse_oc, v, fuse_a, fuse_b,
+                                   tcg_constant_tl(fuse_oc_true),
+                                   tcg_constant_tl(fuse_oc_false));
+            } else {
+                tcg_gen_movi_tl(v, fuse_set);
+            }
+            gen_crf_with_so(ctx, fuse_f, v);
+        }
         gen_goto_tb(ctx, 1, ctx->base.pc_next);
     }
     ctx->base.is_jmp = DISAS_NORETURN;
@@ -4216,6 +4389,7 @@ static void gen_mcrxr(DisasContext *ctx)
     tcg_gen_or_i32(dst, dst, t0);
     tcg_gen_or_i32(dst, dst, t1);
 
+    gen_so_written(ctx);
     tcg_gen_movi_tl(cpu_so, 0);
     tcg_gen_movi_tl(cpu_ov, 0);
     tcg_gen_movi_tl(cpu_ca, 0);
@@ -5090,6 +5264,7 @@ static inline void gen_405_mulladd_insn(DisasContext *ctx, int opc2, int opc3,
             if (opc3 & 0x10) {
                 /* Check overflow */
                 tcg_gen_movi_tl(cpu_ov, 1);
+                gen_so_written(ctx);
                 tcg_gen_movi_tl(cpu_so, 1);
             }
             gen_set_label(l1);
@@ -6688,6 +6863,12 @@ static void ppc_tr_init_disas_context(DisasContextBase *dcbase, CPUState *cs)
     uint32_t hflags = ctx->base.tb->flags;
 
     ctx->spr_cb = env->spr_cb;
+    ctx->env = env;
+    ctx->so_known = ppc_cel_so_flag;
+    ctx->so_val = ctx->base.tb->cs_base & 1;
+    ctx->so_changed = false;
+    ctx->fuse.pending = false;
+    cel_ctx = ctx;
     ctx->pr = (hflags >> HFLAGS_PR) & 1;
     ctx->mem_idx = (hflags >> HFLAGS_DMMU_IDX) & 7;
     ctx->dr = (hflags >> HFLAGS_DR) & 1;
@@ -6766,6 +6947,10 @@ static void ppc_tr_translate_insn(DisasContextBase *dcbase, CPUState *cs)
     ctx->cia = pc = ctx->base.pc_next;
     insn = translator_ldl_end(env, dcbase, pc, mo_endian);
     ctx->base.pc_next = pc += 4;
+    if (ctx->fuse.pending &&
+        (ctx->cia != ctx->fuse.next_pc || insn != ctx->fuse.next_insn)) {
+        gen_fuse_flush(ctx);
+    }
 
 #if !defined(CONFIG_USER_ONLY)
     /* Celeritas: a well-known routine done by the host (celeritas_funcs.c) */
@@ -6804,10 +6989,22 @@ static void ppc_tr_translate_insn(DisasContextBase *dcbase, CPUState *cs)
     if (!ok) {
         gen_invalid(ctx);
     }
+    /* the branch consumes a pending compare; nothing else may follow it */
+    g_assert(!ctx->fuse.pending || ctx->base.is_jmp == DISAS_NEXT);
 
     /* End the TB when crossing a page boundary. */
     if (ctx->base.is_jmp == DISAS_NEXT && !(pc & ~TARGET_PAGE_MASK)) {
         ctx->base.is_jmp = DISAS_TOO_MANY;
+    }
+    /*
+     * XER[SO] may have changed: the next block must be looked up with the
+     * new value (ppc_get_tb_cpu_state puts it into cs_base), not chained.
+     */
+    if (ctx->so_changed) {
+        ctx->so_changed = false;
+        if (ctx->base.is_jmp == DISAS_NEXT || ctx->base.is_jmp == DISAS_TOO_MANY) {
+            ctx->base.is_jmp = DISAS_CHAIN_UPDATE;
+        }
     }
 }
 
@@ -6816,6 +7013,10 @@ static void ppc_tr_tb_stop(DisasContextBase *dcbase, CPUState *cs)
     DisasContext *ctx = container_of(dcbase, DisasContext, base);
     DisasJumpType is_jmp = ctx->base.is_jmp;
     target_ulong nip = ctx->base.pc_next;
+
+    /* a compare whose branch did not make it into this block */
+    gen_fuse_flush(ctx);
+    cel_ctx = NULL;
 
     if (is_jmp == DISAS_NORETURN) {
         /* We have already exited the TB. */

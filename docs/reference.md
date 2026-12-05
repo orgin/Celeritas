@@ -103,6 +103,8 @@ needed. Each has a switch (below) to turn it off for comparisons.
 | Lockless MMIO | device registers marked lockless (the Celeritas devices, virtio notifications) are served without QEMU's global lock |
 | AltiVec | faster `vperm` and related instructions (G4 CPUs) |
 | Host FPU floating point | `fadd`, `fsub`, `fmul`, `fdiv`, the fused multiply-adds (each also single precision), `frsp`, `fctiw`, `fctiwz` and `fcmpu` run on the host FPU, each as one helper call instead of four, when the result is exactly softfloat's: no FP exception enabled, round to nearest, operands zero or normal (exponent within ±480), results not infinite or near the denormal range. Inexact (FPSCR FI, XX) is found exactly with error-free transformations, so FPRF, FI, FX and XX are as standard QEMU sets them. Everything else (NaNs, infinities, denormals, enabled exceptions, other rounding modes) is done by softfloat as before |
+| Compare and branch fused | a compare (`cmpw`, `cmplw`, their immediate forms) or a record form (Rc=1, CR0) directly followed by a conditional branch on a bit of the same CR field (`bc`, `bclr`, `bcctr` without CTR decrement, not the SO bit) is translated as one comparison and branch on the operands; the branch writes the CR field on each of its paths from what the outcome already says (one more comparison on one path), so the field is exactly what the compare writes. A compare whose branch ends up in another block is computed as before |
+| XER[SO] known per block | XER[SO] is part of the translation block's key, so compares and record forms put the SO bit into the CR field as a constant instead of reading XER; instructions that can change SO (the OE=1 forms, `mtxer`, `mcrxr`) end their block |
 | Inline single-precision loads and stores | the single/double conversion of `lfs`, `lfsx`, `lfsu`, `stfs` and their forms is generated code instead of a helper call; denormals (and stores of doubles below the single normal range) still use the helper |
 
 ### Floppy controller (isa-fdc)
@@ -148,6 +150,8 @@ diagnosis.
 | `CELERITAS_FAST_SC=0` | fast system calls |
 | `CELERITAS_MSRSC=0` | fast Disable/Enable (`=check`: run the kernel's path and compare) |
 | `CELERITAS_IDLE=0` | idle detection |
+| `CELERITAS_CR_FUSE=0` | compare and branch fused |
+| `CELERITAS_SO_FLAG=0` | XER[SO] known per block |
 | `CELERITAS_FPCONV=0` | inline single-precision load/store conversion (`=check`: run the helper as well and abort on a difference) |
 | `CELERITAS_HARDFLOAT=0` | floating point on the host FPU (`=check`: run softfloat as well, abort with the operands on any difference, and print at exit how many operations were done and how many took the fast path); off by itself on x86 hosts without FMA and on hosts other than x86 and AArch64 |
 | `CELERITAS_FDC_EDGE=0` | the floppy controller's fresh interrupt edge (see Devices: floppy controller) |
