@@ -52,16 +52,19 @@
  */
 
 #include <math.h>
+#if defined(__x86_64__) || defined(__i386__)
+#include <immintrin.h>
+#endif
 
 #if defined(__x86_64__) || defined(__i386__)
 #define VFP_FMA_TARGET __attribute__((target("fma")))
-#define VFP_OPAQUE(v) __asm__("" : "+x"(v))
+#define VFP_OPAQUE4(v) __asm__("" : "+x"(v))
 #elif defined(__aarch64__)
 #define VFP_FMA_TARGET
-#define VFP_OPAQUE(v) __asm__("" : "+w"(v))
+#define VFP_OPAQUE4(v) __asm__("" : "+w"(v))
 #else
 #define VFP_FMA_TARGET
-#define VFP_OPAQUE(v) do { volatile float vfp_v_ = (v); (v) = vfp_v_; } while (0)
+#define VFP_OPAQUE4(v) do { volatile vfp_u4 vfp_v_ = (v); (v) = vfp_v_; } while (0)
 #endif
 
 int celeritas_vfp_mode = -1; /* 0 off, 1 on, 2 check */
@@ -93,9 +96,9 @@ static void vfp_print_stats(void)
     }
 }
 
-int celeritas_vfloat_mode(void)
+static int vfp_init_mode(void)
 {
-    if (unlikely(celeritas_vfp_mode < 0)) {
+    {
         const char *e = getenv("CELERITAS_VFLOAT");
         int m = 1;
 
@@ -116,6 +119,16 @@ int celeritas_vfloat_mode(void)
         celeritas_vfp_mode = m;
     }
     return celeritas_vfp_mode;
+}
+
+int celeritas_vfloat_mode(void)
+{
+    return likely(celeritas_vfp_mode >= 0) ? celeritas_vfp_mode : vfp_init_mode();
+}
+
+static inline int vfp_mode(void)
+{
+    return likely(celeritas_vfp_mode >= 0) ? celeritas_vfp_mode : vfp_init_mode();
 }
 
 /*
@@ -184,172 +197,217 @@ static inline bool vfp_nj(CPUPPCState *env)
     return get_flush_to_zero(&env->vec_status);
 }
 
-/* ---- the host versions: false = leave it to softfloat (t is then garbage) */
+/*
+ * ---- the host versions: false = leave it to softfloat (t is then garbage)
+ *
+ * Written with 128-bit generic vectors (SSE on x86-64, NEON on AArch64):
+ * one load per operand, the checks for all four elements at once, one
+ * 16-byte store. (Element by element, the moves between integer and float
+ * registers and four 4-byte stores read back as one 16-byte value cost more
+ * than the arithmetic.) The operations are element-wise, so the host's
+ * element order does not matter.
+ */
+typedef float vfp_f4 __attribute__((vector_size(16)));
+typedef uint32_t vfp_u4 __attribute__((vector_size(16)));
+typedef int32_t vfp_i4 __attribute__((vector_size(16)));
 
-static bool vfp_arith2(CPUPPCState *env, int op, ppc_avr_t *t,
-                       const ppc_avr_t *a, const ppc_avr_t *b)
+#define VFP_LD(p) ({ vfp_u4 v_; memcpy(&v_, (p), 16); v_; })
+#define VFP_ST(p, v) do { vfp_u4 s_ = (v); memcpy((p), &s_, 16); } while (0)
+
+static inline bool vfp_any(vfp_i4 m)
+{
+    uint64_t w[2];
+    memcpy(w, &m, 16);
+    return (w[0] | w[1]) != 0;
+}
+
+/* NaN lanes (all ones) */
+static inline vfp_i4 vfp_nan4(vfp_u4 x)
+{
+    return (vfp_i4)(x & 0x7fffffff) > 0x7f800000;
+}
+
+/* denormals flushed to a signed zero when nj */
+static inline vfp_u4 vfp_in4(vfp_u4 x, bool nj)
+{
+    if (nj) {
+        vfp_i4 den = (vfp_i4)((x & 0x7f800000) == 0);
+        x &= ~(vfp_u4)den | 0x80000000;
+    }
+    return x;
+}
+
+/* lanes softfloat would give differently: NaN, and with nj tiny non-zero */
+static inline vfp_i4 vfp_bad4(vfp_u4 r, bool nj)
+{
+    vfp_i4 m = (vfp_i4)(r & 0x7fffffff);
+    vfp_i4 bad = m > 0x7f800000;
+    if (nj) {
+        bad |= (m != 0) & (m < 0x01000000);
+    }
+    return bad;
+}
+
+static inline vfp_u4 vfp_sqrt4(vfp_u4 x)
+{
+#if defined(__x86_64__) || defined(__i386__)
+    return (vfp_u4)_mm_sqrt_ps((__m128)x);
+#else
+    vfp_f4 f = (vfp_f4)x;
+    for (int i = 0; i < 4; i++) {
+        f[i] = sqrtf(f[i]);
+    }
+    return (vfp_u4)f;
+#endif
+}
+
+static inline bool vfp_arith2(CPUPPCState *env, int op, ppc_avr_t *t,
+                              const ppc_avr_t *a, const ppc_avr_t *b)
 {
     bool nj = vfp_nj(env);
+    vfp_u4 x = VFP_LD(a), y = VFP_LD(b), r;
 
-    if (!vfp_env_ok(env)) {
+    if (!vfp_env_ok(env) || vfp_any(vfp_nan4(x) | vfp_nan4(y))) {
         return false;
     }
-    for (int i = 0; i < 4; i++) {
-        uint32_t x = a->u32[i], y = b->u32[i], r;
-
-        if (vfp_is_nan(x) || vfp_is_nan(y)) {
-            return false;
-        }
-        x = vfp_in(x, nj);
-        y = vfp_in(y, nj);
-        switch (op) {
-        case VFP_ADD:
-            r = vfp_u(vfp_f(x) + vfp_f(y));
-            break;
-        case VFP_SUB:
-            r = vfp_u(vfp_f(x) - vfp_f(y));
-            break;
-        case VFP_MIN:
-            /* the result is an input: never NaN, never a new denormal */
-            if (x == y || vfp_f(x) == vfp_f(y)) {
-                r = x | y;
-            } else {
-                r = vfp_f(x) < vfp_f(y) ? x : y;
-            }
-            t->u32[i] = r;
-            continue;
-        default: /* VFP_MAX */
-            if (x == y || vfp_f(x) == vfp_f(y)) {
-                r = x & y;
-            } else {
-                r = vfp_f(x) > vfp_f(y) ? x : y;
-            }
-            t->u32[i] = r;
-            continue;
-        }
-        if (!vfp_out_ok(r, nj)) {
-            return false;
-        }
-        t->u32[i] = r;
+    x = vfp_in4(x, nj);
+    y = vfp_in4(y, nj);
+    switch (op) {
+    case VFP_ADD:
+        r = (vfp_u4)((vfp_f4)x + (vfp_f4)y);
+        break;
+    case VFP_SUB:
+        r = (vfp_u4)((vfp_f4)x - (vfp_f4)y);
+        break;
+    case VFP_MIN: {
+        /* the result is an input: never NaN, never a new denormal */
+        vfp_i4 eq = (vfp_f4)x == (vfp_f4)y, lt = (vfp_f4)x < (vfp_f4)y;
+        r = ((x | y) & (vfp_u4)eq) | (x & (vfp_u4)(lt & ~eq)) | (y & (vfp_u4)~(lt | eq));
+        VFP_ST(t, r);
+        return true;
     }
+    default: { /* VFP_MAX */
+        vfp_i4 eq = (vfp_f4)x == (vfp_f4)y, gt = (vfp_f4)x > (vfp_f4)y;
+        r = ((x & y) & (vfp_u4)eq) | (x & (vfp_u4)(gt & ~eq)) | (y & (vfp_u4)~(gt | eq));
+        VFP_ST(t, r);
+        return true;
+    }
+    }
+    if (vfp_any(vfp_bad4(r, nj))) {
+        return false;
+    }
+    VFP_ST(t, r);
     return true;
 }
 
 /* r = a * c + b, or -(a * c - b) */
-static VFP_FMA_TARGET bool vfp_fma(CPUPPCState *env, bool nmsub, ppc_avr_t *t,
-                                   const ppc_avr_t *a, const ppc_avr_t *b,
-                                   const ppc_avr_t *c)
+#if defined(__x86_64__) || defined(__i386__)
+static VFP_FMA_TARGET vfp_u4 vfp_fma4(vfp_u4 x, vfp_u4 z, vfp_u4 y)
+{
+    return (vfp_u4)_mm_fmadd_ps((__m128)x, (__m128)z, (__m128)y);
+}
+#else
+static vfp_u4 vfp_fma4(vfp_u4 x, vfp_u4 z, vfp_u4 y)
+{
+    vfp_f4 r;
+    for (int i = 0; i < 4; i++) {
+        r[i] = fmaf(((vfp_f4)x)[i], ((vfp_f4)z)[i], ((vfp_f4)y)[i]);
+    }
+    return (vfp_u4)r;
+}
+#endif
+
+static inline bool vfp_fma(CPUPPCState *env, bool nmsub, ppc_avr_t *t,
+                           const ppc_avr_t *a, const ppc_avr_t *b,
+                           const ppc_avr_t *c)
 {
     bool nj = vfp_nj(env);
+    vfp_u4 x = VFP_LD(a), y = VFP_LD(b), z = VFP_LD(c), r;
 
-    if (!vfp_have_fma || !vfp_env_ok(env)) {
+    if (!vfp_have_fma || !vfp_env_ok(env) ||
+        vfp_any(vfp_nan4(x) | vfp_nan4(y) | vfp_nan4(z))) {
         return false;
     }
-    for (int i = 0; i < 4; i++) {
-        uint32_t x = a->u32[i], y = b->u32[i], z = c->u32[i], r;
-
-        if (vfp_is_nan(x) || vfp_is_nan(y) || vfp_is_nan(z)) {
-            return false;
-        }
-        x = vfp_in(x, nj);
-        y = vfp_in(y, nj);
-        z = vfp_in(z, nj);
-        if (nmsub) {
-            /*
-             * -(a * c - b), negated after rounding: the compiler would turn
-             * -fma(a, c, -b) into fnmadd (-(a * c) + b), which differs in
-             * the sign of an exact zero, so the fused result goes through
-             * an opaque register and its sign bit is flipped as an integer.
-             */
-            float f = fmaf(vfp_f(x), vfp_f(z), -vfp_f(y));
-            VFP_OPAQUE(f);
-            r = vfp_u(f) ^ 0x80000000;
-        } else {
-            r = vfp_u(fmaf(vfp_f(x), vfp_f(z), vfp_f(y)));
-        }
-        if (!vfp_out_ok(r, nj)) {
-            return false;
-        }
-        t->u32[i] = r;
+    x = vfp_in4(x, nj);
+    y = vfp_in4(y, nj);
+    z = vfp_in4(z, nj);
+    if (nmsub) {
+        /*
+         * -(a * c - b), negated after rounding: the compiler may turn
+         * -fma(a, c, -b) into fnmadd (-(a * c) + b), which differs in the
+         * sign of an exact zero, so the fused result goes through an opaque
+         * register and its sign bits are flipped as integers.
+         */
+        r = vfp_fma4(x, z, y ^ 0x80000000);
+        VFP_OPAQUE4(r);
+        r ^= 0x80000000;
+    } else {
+        r = vfp_fma4(x, z, y);
     }
+    if (vfp_any(vfp_bad4(r, nj))) {
+        return false;
+    }
+    VFP_ST(t, r);
     return true;
 }
 
-static bool vfp_recip(CPUPPCState *env, bool rsqrt, ppc_avr_t *t,
-                      const ppc_avr_t *b)
+static inline bool vfp_recip(CPUPPCState *env, bool rsqrt, ppc_avr_t *t,
+                             const ppc_avr_t *b)
 {
     bool nj = vfp_nj(env);
+    vfp_u4 y = VFP_LD(b), r;
+    vfp_f4 one = { 1.0f, 1.0f, 1.0f, 1.0f };
 
-    if (!vfp_env_ok(env)) {
+    if (!vfp_env_ok(env) || vfp_any(vfp_nan4(y))) {
         return false;
     }
-    for (int i = 0; i < 4; i++) {
-        uint32_t y = b->u32[i], r;
-
-        if (vfp_is_nan(y)) {
+    y = vfp_in4(y, nj);
+    if (rsqrt) {
+        /* sqrt of a negative number: NaN; sqrt(-0) = -0, then 1/-0 = -inf */
+        if (vfp_any(((vfp_i4)y < 0) & ((vfp_i4)(y & 0x7fffffff) != 0))) {
             return false;
         }
-        y = vfp_in(y, nj);
-        if (rsqrt) {
-            if ((y & 0x80000000) && (y & 0x7fffffff)) {
-                return false; /* sqrt of a negative number: NaN */
-            }
-            /* sqrt(-0) = -0, then 1/-0 = -inf, as in softfloat */
-            r = vfp_u(1.0f / sqrtf(vfp_f(y)));
-        } else {
-            r = vfp_u(1.0f / vfp_f(y));
-        }
-        if (!vfp_out_ok(r, nj)) {
-            return false;
-        }
-        t->u32[i] = r;
+        y = vfp_sqrt4(y);
     }
+    r = (vfp_u4)(one / (vfp_f4)y);
+    if (vfp_any(vfp_bad4(r, nj))) {
+        return false;
+    }
+    VFP_ST(t, r);
     return true;
 }
 
 /* compares: never fall back; returns the CR6 value of the record form */
-static uint32_t vfp_cmp(CPUPPCState *env, int op, ppc_avr_t *t,
-                        const ppc_avr_t *a, const ppc_avr_t *b)
+static inline uint32_t vfp_cmp(CPUPPCState *env, int op, ppc_avr_t *t,
+                               const ppc_avr_t *a, const ppc_avr_t *b)
 {
     bool nj = vfp_nj(env);
-    uint32_t all = 0xffffffff, none = 0;
-    int all_in = 0;
+    vfp_u4 x = VFP_LD(a), y = VFP_LD(b), r;
+    vfp_i4 unord = vfp_nan4(x) | vfp_nan4(y);
+    vfp_f4 fx = (vfp_f4)vfp_in4(x, nj), fy = (vfp_f4)vfp_in4(y, nj);
+    uint64_t w[2];
 
-    for (int i = 0; i < 4; i++) {
-        uint32_t x = a->u32[i], y = b->u32[i], r;
-        float fx, fy;
-
-        if (vfp_is_nan(x) || vfp_is_nan(y)) {
-            /* unordered */
-            r = op == VFP_CMPB ? 0xc0000000 : 0;
-            all_in = 1;
-        } else {
-            fx = vfp_f(vfp_in(x, nj));
-            fy = vfp_f(vfp_in(y, nj));
-            switch (op) {
-            case VFP_CMPEQ:
-                r = fx == fy ? 0xffffffff : 0;
-                break;
-            case VFP_CMPGE:
-                r = fx >= fy ? 0xffffffff : 0;
-                break;
-            case VFP_CMPGT:
-                r = fx > fy ? 0xffffffff : 0;
-                break;
-            default: /* VFP_CMPB: out of [-b, b] */
-                r = (fx <= fy ? 0 : 0x80000000) | (fx >= -fy ? 0 : 0x40000000);
-                all_in |= r != 0;
-                break;
-            }
-        }
-        t->u32[i] = r;
-        all &= r;
-        none |= r;
+    /* NaN compares false on the host too */
+    switch (op) {
+    case VFP_CMPEQ:
+        r = (vfp_u4)(fx == fy);
+        break;
+    case VFP_CMPGE:
+        r = (vfp_u4)(fx >= fy);
+        break;
+    case VFP_CMPGT:
+        r = (vfp_u4)(fx > fy);
+        break;
+    default: /* VFP_CMPB: out of [-b, b]; unordered: both bits */
+        r = ((vfp_u4)(fx <= fy) ^ 0xffffffff) & 0x80000000;
+        r |= ((vfp_u4)(fx >= -fy) ^ 0xffffffff) & 0x40000000;
+        r = (r & ~(vfp_u4)unord) | ((vfp_u4)unord & 0xc0000000);
+        VFP_ST(t, r);
+        return !vfp_any((vfp_i4)r) << 1;
     }
-    if (op == VFP_CMPB) {
-        return (all_in == 0) << 1;
-    }
-    return ((all != 0) << 3) | ((none == 0) << 1);
+    VFP_ST(t, r);
+    memcpy(w, &r, 16);
+    return ((w[0] == ~0ull && w[1] == ~0ull) << 3) | (((w[0] | w[1]) == 0) << 1);
 }
 
 /* vctsxs/vctuxs: never fall back; returns whether an element saturated */
@@ -492,7 +550,7 @@ static inline bool vfp_sat_end(CPUPPCState *env, const ppc_avr_t *save)
 #define VFP_HELPER2(name, op)                                                 \
 void helper_##name(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b) \
 {                                                                             \
-    int m = celeritas_vfloat_mode();                                          \
+    int m = vfp_mode();                                          \
     if (likely(m)) {                                                          \
         ppc_avr_t t, a0, b0;                                                  \
         bool ok = vfp_arith2(env, op, &t, a, b);                              \
@@ -518,7 +576,7 @@ VFP_HELPER2(vmaxfp, VFP_MAX)
 void helper_##name(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, \
                    ppc_avr_t *c)                                              \
 {                                                                             \
-    int m = celeritas_vfloat_mode();                                          \
+    int m = vfp_mode();                                          \
     if (likely(m)) {                                                          \
         ppc_avr_t t, a0, b0, c0;                                              \
         bool ok = vfp_fma(env, nmsub, &t, a, b, c);                           \
@@ -541,7 +599,7 @@ VFP_HELPER_FMA(vnmsubfp, VFP_NMSUB, true)
 #define VFP_HELPER1(name, op, call)                                           \
 void helper_##name(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *b)              \
 {                                                                             \
-    int m = celeritas_vfloat_mode();                                          \
+    int m = vfp_mode();                                          \
     if (likely(m)) {                                                          \
         ppc_avr_t t, b0;                                                      \
         bool ok = call;                                                       \
@@ -568,7 +626,7 @@ VFP_HELPER1(vrfim, VFP_RFIM, vfp_rfi(env, VFP_RFIM, &t, b))
 #define VFP_HELPER_CMP(name, op, record)                                      \
 void helper_##name(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b) \
 {                                                                             \
-    int m = celeritas_vfloat_mode();                                          \
+    int m = vfp_mode();                                          \
     if (likely(m)) {                                                          \
         ppc_avr_t t, a0, b0;                                                  \
         uint32_t cr6 = vfp_cmp(env, op, &t, a, b);                            \
@@ -603,7 +661,7 @@ VFP_HELPER_CMP(vcmpbfp_dot, VFP_CMPB, 1)
 #define VFP_HELPER_CT(name, op, sign)                                         \
 void helper_##name(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *b, uint32_t uim) \
 {                                                                             \
-    int m = celeritas_vfloat_mode();                                          \
+    int m = vfp_mode();                                          \
     if (likely(m)) {                                                          \
         ppc_avr_t t, b0, save;                                                \
         bool sat = vfp_ct(sign, &t, b, uim);                                  \
@@ -632,7 +690,7 @@ VFP_HELPER_CT(vctuxs, VFP_CTUXS, false)
 #define VFP_HELPER_CF(name, op, sign)                                         \
 void helper_##name(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *b, uint32_t uim) \
 {                                                                             \
-    int m = celeritas_vfloat_mode();                                          \
+    int m = vfp_mode();                                          \
     if (likely(m)) {                                                          \
         ppc_avr_t t, b0;                                                      \
         vfp_cf(sign, &t, b, uim);                                             \

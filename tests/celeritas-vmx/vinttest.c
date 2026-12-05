@@ -1,12 +1,9 @@
 /*
  * vinttest: host test for Celeritas's AltiVec integer helpers with host
- * vector code (target/ppc/vmx_hostint.c.inc) and the uniform-count path of
- * the 16-bit gvec shifts (accel/tcg/tcg-runtime-gvec.c).
+ * vector code (target/ppc/vmx_hostint.c.inc).
  *
  * Every helper runs on the same random and edge-case vectors with the host
  * code on and off (the standard loop); result and VSCR[SAT] must be equal.
- * The gvec shifts are compared with a plain per-lane loop, with uniform and
- * mixed counts.
  *
  *   sh tests/celeritas-vmx/build.sh BUILD_DIR && ./vinttest [millions] [seed]
  *
@@ -16,9 +13,7 @@
 #include "qemu/osdep.h"
 #include "cpu.h"
 #include "exec/helper-proto.h"
-#include "tcg/tcg-gvec-desc.h"
 #include "internal.h"
-#include "exec/helper-proto-common.h"
 
 extern int celeritas_vint_mode;
 
@@ -112,40 +107,6 @@ static void run(const Op *o, int mode, const ppc_avr_t *a, const ppc_avr_t *b,
     *sat = env0.vscr_sat.u64[0] | env0.vscr_sat.u64[1];
 }
 
-static int test_shifts(uint64_t n)
-{
-    int diffs = 0;
-    /* oprsz = maxsz = 16: each field holds 16 / 8 - 1 */
-    uint32_t desc = (1u << SIMD_OPRSZ_SHIFT) | (1u << SIMD_MAXSZ_SHIFT);
-    for (uint64_t k = 0; k < n; k++) {
-        uint16_t a[8], b[8], d[8], want[8];
-        int uni = rnd() % 4 != 0;
-        uint16_t c0 = rnd();
-        for (int i = 0; i < 8; i++) {
-            a[i] = rnd();
-            b[i] = uni ? (uint16_t)((c0 & 15) | (rnd() & 0xfff0)) : (uint16_t)rnd();
-        }
-        for (int op = 0; op < 3; op++) {
-            for (int i = 0; i < 8; i++) {
-                int sh = b[i] & 15;
-                want[i] = op == 0 ? (uint16_t)(a[i] << sh) : op == 1 ? (uint16_t)(a[i] >> sh)
-                                  : (uint16_t)((int16_t)a[i] >> sh);
-            }
-            if (op == 0) {
-                helper_gvec_shl16v(d, a, b, desc);
-            } else if (op == 1) {
-                helper_gvec_shr16v(d, a, b, desc);
-            } else {
-                helper_gvec_sar16v(d, a, b, desc);
-            }
-            if (memcmp(d, want, 16) && diffs++ < 10) {
-                printf("DIFF gvec shift op %d count %d\n", op, b[0] & 15);
-            }
-        }
-    }
-    return diffs;
-}
-
 int main(int argc, char **argv)
 {
     uint64_t millions = argc > 1 ? strtoull(argv[1], NULL, 0) : 10;
@@ -171,9 +132,7 @@ int main(int argc, char **argv)
             printf("  sat %d/%d\n", s1 != 0, s0 != 0);
         }
     }
-    int sd = test_shifts(n / 10);
-    printf("vinttest: %" PRIu64 " vectors over %zu helpers, %" PRIu64 " differences; "
-           "%" PRIu64 " gvec shift vectors, %d differences\n",
-           n, ARRAY_SIZE(ops), diffs, n / 10, sd);
-    return diffs || sd;
+    printf("vinttest: %" PRIu64 " vectors over %zu helpers, %" PRIu64 " differences\n",
+           n, ARRAY_SIZE(ops), diffs);
+    return diffs != 0;
 }

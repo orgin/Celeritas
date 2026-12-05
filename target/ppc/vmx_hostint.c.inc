@@ -16,10 +16,9 @@
  * byte of a big-endian halfword is its host high byte, the high half of a
  * big-endian vector (merge-high) is the host's upper half, and a pack puts
  * the second operand into the host's lower half. Big-endian hosts use the
- * standard helpers. On x86 the code needs SSE4.1 (pmulld, packusdw,
- * pminuw/pmaxsd), checked at run time; without it, and with
- * CELERITAS_VMX_INLINE=0, the standard helpers run. CELERITAS_VMX_INLINE=check
- * runs both and aborts on a difference.
+ * standard helpers. The code uses baseline instructions only (SSE2 on
+ * x86-64). CELERITAS_VMX_INLINE=0 runs the standard helpers;
+ * CELERITAS_VMX_INLINE=check runs both and aborts on a difference.
  *
  * tests/celeritas-vmx/vinttest.c compares every helper with the standard
  * one on many millions of vectors.
@@ -28,18 +27,18 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
-#if !HOST_BIG_ENDIAN && (defined(__x86_64__) || defined(__aarch64__)) && \
+#if !HOST_BIG_ENDIAN && (defined(__x86_64__) || defined(__aarch64__)) && !defined(CELERITAS_NO_VINT_HOST) && \
     (defined(__clang__) || __GNUC__ >= 12)
 #define VINT_HOST 1
 #endif
 
 #ifdef VINT_HOST
 
-#if defined(__x86_64__)
-#define VINT_TARGET __attribute__((target("sse4.1")))
-#else
-#define VINT_TARGET
-#endif
+/*
+ * Baseline instructions only (SSE2 on x86-64): the functions inline into
+ * the helpers, and no run-time check is needed.
+ */
+#define VINT_TARGET inline __attribute__((always_inline))
 
 typedef int8_t vi_s8 __attribute__((vector_size(16)));
 typedef uint8_t vi_u8 __attribute__((vector_size(16)));
@@ -47,8 +46,6 @@ typedef int16_t vi_s16 __attribute__((vector_size(16)));
 typedef uint16_t vi_u16 __attribute__((vector_size(16)));
 typedef int32_t vi_s32 __attribute__((vector_size(16)));
 typedef uint32_t vi_u32 __attribute__((vector_size(16)));
-typedef int16_t vi_s16x16 __attribute__((vector_size(32)));
-typedef int32_t vi_s32x8 __attribute__((vector_size(32)));
 typedef uint8_t vi_u8x8 __attribute__((vector_size(8)));
 typedef int8_t vi_s8x8 __attribute__((vector_size(8)));
 typedef uint16_t vi_u16x4 __attribute__((vector_size(8)));
@@ -61,9 +58,9 @@ typedef int16_t vi_s16x4 __attribute__((vector_size(8)));
 int celeritas_vint_mode = -1;
 #define vint_mode celeritas_vint_mode
 
-static int vint_get_mode(void)
+static int vint_init_mode(void)
 {
-    if (unlikely(vint_mode < 0)) {
+    {
         const char *e = getenv("CELERITAS_VMX_INLINE");
         int m = 1;
 
@@ -72,32 +69,44 @@ static int vint_get_mode(void)
         } else if (e && !strcmp(e, "check")) {
             m = 2;
         }
-#if defined(__x86_64__)
-        __builtin_cpu_init();
-        if (!__builtin_cpu_supports("sse4.1")) {
-            m = 0;
-        }
-#endif
         vint_mode = m;
     }
     return vint_mode;
 }
 
-static inline bool vint_any32(vi_s32x8 m)
+static inline int vint_get_mode(void)
 {
-    uint64_t w[4];
-    memcpy(w, &m, 32);
-    return (w[0] | w[1] | w[2] | w[3]) != 0;
+    return likely(vint_mode >= 0) ? vint_mode : vint_init_mode();
 }
 
-/* saturate 8 int32 lanes to int16, reporting saturation */
-static inline VINT_TARGET vi_s16 vint_sat16(vi_s32x8 t, bool *sat)
+/*
+ * Only 128-bit vectors: wider generic vectors are split by the compiler,
+ * and their compares end up as scalar code without AVX2.
+ */
+static inline bool vint_any(vi_s32 m)
 {
-    vi_s32x8 hi = t > 32767, lo = t < -32768;
-    *sat = vint_any32(hi | lo);
-    t = (t & ~hi) | (32767 & hi);
-    t = (t & ~lo) | (-32768 & lo);
-    return __builtin_convertvector(t, vi_s16);
+    uint64_t w[2];
+    memcpy(w, &m, 16);
+    return (w[0] | w[1]) != 0;
+}
+
+/* the low (n = 0) or high (n = 1) four int16 lanes as int32 */
+#define VI_WIDEN16(v, n) __builtin_convertvector(__builtin_shufflevector((v), (v), \
+                             4 * (n), 4 * (n) + 1, 4 * (n) + 2, 4 * (n) + 3), vi_s32)
+
+/* saturate two vectors of int32 to eight int16 (lo first), reporting saturation */
+static VINT_TARGET vi_s16 vint_sat16(vi_s32 lo, vi_s32 hi, bool *sat)
+{
+    vi_s32 max = { 32767, 32767, 32767, 32767 }, min = { -32768, -32768, -32768, -32768 };
+    vi_s32 lh = lo > max, ll = lo < min, hh = hi > max, hl = hi < min;
+    *sat = vint_any(lh | ll | hh | hl);
+    lo = (lo & ~lh) | (max & lh);
+    lo = (lo & ~ll) | (min & ll);
+    hi = (hi & ~hh) | (max & hh);
+    hi = (hi & ~hl) | (min & hl);
+    vi_s16x4 nl = __builtin_convertvector(lo, vi_s16x4);
+    vi_s16x4 nh = __builtin_convertvector(hi, vi_s16x4);
+    return __builtin_shufflevector(nl, nh, 0, 1, 2, 3, 4, 5, 6, 7);
 }
 
 /* ---- the host versions */
@@ -106,15 +115,16 @@ static VINT_TARGET bool vint_mhadd(ppc_avr_t *r, const ppc_avr_t *a,
                                    const ppc_avr_t *b, const ppc_avr_t *c,
                                    bool round)
 {
-    vi_s32x8 p = __builtin_convertvector(VI_LD(vi_s16, a), vi_s32x8) *
-                 __builtin_convertvector(VI_LD(vi_s16, b), vi_s32x8);
+    vi_s16 x = VI_LD(vi_s16, a), y = VI_LD(vi_s16, b), z = VI_LD(vi_s16, c);
+    vi_s32 pl = VI_WIDEN16(x, 0) * VI_WIDEN16(y, 0);
+    vi_s32 ph = VI_WIDEN16(x, 1) * VI_WIDEN16(y, 1);
     bool sat;
 
     if (round) {
-        p += 0x4000;
+        pl += 0x4000;
+        ph += 0x4000;
     }
-    vi_s16 v = vint_sat16(__builtin_convertvector(VI_LD(vi_s16, c), vi_s32x8) +
-                          (p >> 15), &sat);
+    vi_s16 v = vint_sat16(VI_WIDEN16(z, 0) + (pl >> 15), VI_WIDEN16(z, 1) + (ph >> 15), &sat);
     VI_ST(r, v);
     return sat;
 }
@@ -129,10 +139,11 @@ static VINT_TARGET void vint_mladduhm(ppc_avr_t *r, const ppc_avr_t *a,
 static VINT_TARGET void vint_msumshm(ppc_avr_t *r, const ppc_avr_t *a,
                                      const ppc_avr_t *b, const ppc_avr_t *c)
 {
-    vi_s32x8 p = __builtin_convertvector(VI_LD(vi_s16, a), vi_s32x8) *
-                 __builtin_convertvector(VI_LD(vi_s16, b), vi_s32x8);
-    vi_s32 v = __builtin_shufflevector(p, p, 0, 2, 4, 6) +
-               __builtin_shufflevector(p, p, 1, 3, 5, 7) + VI_LD(vi_s32, c);
+    vi_s16 x = VI_LD(vi_s16, a), y = VI_LD(vi_s16, b);
+    vi_s32 pl = VI_WIDEN16(x, 0) * VI_WIDEN16(y, 0);
+    vi_s32 ph = VI_WIDEN16(x, 1) * VI_WIDEN16(y, 1);
+    vi_s32 v = __builtin_shufflevector(pl, ph, 0, 2, 4, 6) +
+               __builtin_shufflevector(pl, ph, 1, 3, 5, 7) + VI_LD(vi_s32, c);
     VI_ST(r, v);
 }
 
@@ -261,13 +272,13 @@ static VINT_TARGET bool vint_pk(int op, ppc_avr_t *r, const ppc_avr_t *a,
         if (op == VPK_UHUS) {
             vi_u16 ux = (vi_u16)x, uy = (vi_u16)y;
             vi_s16 cx = (vi_s16)(ux > 255), cy = (vi_s16)(uy > 255);
-            sat = vint_any32(__builtin_convertvector(cx | cy, vi_s32x8));
+            sat = vint_any((vi_s32)(cx | cy));
             x = (x & ~cx) | (255 & cx);
             y = (y & ~cy) | (255 & cy);
         } else if (op != VPK_UHUM) {
             mx = (x < lo) | (x > hi);
             my = (y < lo) | (y > hi);
-            sat = vint_any32(__builtin_convertvector(mx | my, vi_s32x8));
+            sat = vint_any((vi_s32)(mx | my));
             x = (vi_s16)((x & ~(x < lo)) | (lo & (x < lo)));
             x = (vi_s16)((x & ~(x > hi)) | (hi & (x > hi)));
             y = (vi_s16)((y & ~(y < lo)) | (lo & (y < lo)));
@@ -387,48 +398,57 @@ static G_NORETURN void vint_mismatch(const char *name, const ppc_avr_t *a,
 #define vint_pk(op, r, a, b) false
 #define vint_pkpx(r, a, b) do { } while (0)
 #define vint_avg(op, r, a, b) do { } while (0)
-#define vint_mismatch(...) abort()
+static G_NORETURN void vint_mismatch(const char *name, const ppc_avr_t *a,
+                                     const ppc_avr_t *b, const ppc_avr_t *c,
+                                     const ppc_avr_t *fast, const ppc_avr_t *soft,
+                                     int sat_fast, int sat_soft)
+{
+    abort(); /* not reached: VINT_MODE() is 0 */
+}
 
 #endif /* VINT_HOST */
 
 /* ---- the helpers */
 
 /* no-SAT helpers with two inputs: CALL computes t from a and b */
-#define VINT_HELPER2(name, soft, call)                                         \
+/*
+ * The host versions load all inputs before they store, so they may write
+ * r directly even when it is a or b; check mode writes a temporary.
+ */
+#define VINT_HELPER2(name, soft, fn, ...)                                      \
 void helper_##name(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)                   \
 {                                                                              \
     int m = VINT_MODE();                                                       \
-    if (likely(m)) {                                                           \
-        ppc_avr_t t, a0, b0;                                                   \
-        call;                                                                  \
-        if (m == 2) {                                                          \
-            a0 = *a; b0 = *b;                                                  \
-            soft(r, a, b);                                                     \
-            if (memcmp(&t, r, 16)) {                                           \
-                vint_mismatch(#name, &a0, &b0, NULL, &t, r, 0, 0);             \
-            }                                                                  \
-            return;                                                            \
+    if (likely(m == 1)) {                                                      \
+        fn(__VA_ARGS__ r, a, b);                                               \
+        return;                                                                \
+    }                                                                          \
+    if (m == 2) {                                                              \
+        ppc_avr_t t, a0 = *a, b0 = *b;                                         \
+        fn(__VA_ARGS__ &t, a, b);                                              \
+        soft(r, a, b);                                                         \
+        if (memcmp(&t, r, 16)) {                                               \
+            vint_mismatch(#name, &a0, &b0, NULL, &t, r, 0, 0);                 \
         }                                                                      \
-        *r = t;                                                                \
         return;                                                                \
     }                                                                          \
     soft(r, a, b);                                                             \
 }
-VINT_HELPER2(VMULEUB, vsoft_VMULEUB, vint_mul(VMUL_EUB, &t, a, b))
-VINT_HELPER2(VMULOUB, vsoft_VMULOUB, vint_mul(VMUL_OUB, &t, a, b))
-VINT_HELPER2(VMULESB, vsoft_VMULESB, vint_mul(VMUL_ESB, &t, a, b))
-VINT_HELPER2(VMULOSB, vsoft_VMULOSB, vint_mul(VMUL_OSB, &t, a, b))
-VINT_HELPER2(VMULEUH, vsoft_VMULEUH, vint_mul(VMUL_EUH, &t, a, b))
-VINT_HELPER2(VMULOUH, vsoft_VMULOUH, vint_mul(VMUL_OUH, &t, a, b))
-VINT_HELPER2(VMULESH, vsoft_VMULESH, vint_mul(VMUL_ESH, &t, a, b))
-VINT_HELPER2(VMULOSH, vsoft_VMULOSH, vint_mul(VMUL_OSH, &t, a, b))
-VINT_HELPER2(vmrghb, vsoft_vmrghb, vint_mrg(VMRG_HB, &t, a, b))
-VINT_HELPER2(vmrglb, vsoft_vmrglb, vint_mrg(VMRG_LB, &t, a, b))
-VINT_HELPER2(vmrghh, vsoft_vmrghh, vint_mrg(VMRG_HH, &t, a, b))
-VINT_HELPER2(vmrglh, vsoft_vmrglh, vint_mrg(VMRG_LH, &t, a, b))
-VINT_HELPER2(vmrghw, vsoft_vmrghw, vint_mrg(VMRG_HW, &t, a, b))
-VINT_HELPER2(vmrglw, vsoft_vmrglw, vint_mrg(VMRG_LW, &t, a, b))
-VINT_HELPER2(vpkpx, vsoft_vpkpx, vint_pkpx(&t, a, b))
+VINT_HELPER2(VMULEUB, vsoft_VMULEUB, vint_mul, VMUL_EUB,)
+VINT_HELPER2(VMULOUB, vsoft_VMULOUB, vint_mul, VMUL_OUB,)
+VINT_HELPER2(VMULESB, vsoft_VMULESB, vint_mul, VMUL_ESB,)
+VINT_HELPER2(VMULOSB, vsoft_VMULOSB, vint_mul, VMUL_OSB,)
+VINT_HELPER2(VMULEUH, vsoft_VMULEUH, vint_mul, VMUL_EUH,)
+VINT_HELPER2(VMULOUH, vsoft_VMULOUH, vint_mul, VMUL_OUH,)
+VINT_HELPER2(VMULESH, vsoft_VMULESH, vint_mul, VMUL_ESH,)
+VINT_HELPER2(VMULOSH, vsoft_VMULOSH, vint_mul, VMUL_OSH,)
+VINT_HELPER2(vmrghb, vsoft_vmrghb, vint_mrg, VMRG_HB,)
+VINT_HELPER2(vmrglb, vsoft_vmrglb, vint_mrg, VMRG_LB,)
+VINT_HELPER2(vmrghh, vsoft_vmrghh, vint_mrg, VMRG_HH,)
+VINT_HELPER2(vmrglh, vsoft_vmrglh, vint_mrg, VMRG_LH,)
+VINT_HELPER2(vmrghw, vsoft_vmrghw, vint_mrg, VMRG_HW,)
+VINT_HELPER2(vmrglw, vsoft_vmrglw, vint_mrg, VMRG_LW,)
+VINT_HELPER2(vpkpx, vsoft_vpkpx, vint_pkpx)
 
 /* not changed: the doubleword multiplies of later ISAs */
 void helper_VMULESW(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b) { vsoft_VMULESW(r, a, b); }
@@ -441,18 +461,17 @@ void helper_VMULOUW(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b) { vsoft_VMULOUW(r,
 void helper_##name(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, uint32_t v)       \
 {                                                                              \
     int m = VINT_MODE();                                                       \
-    if (likely(m)) {                                                           \
-        ppc_avr_t t, a0, b0;                                                   \
+    if (likely(m == 1)) {                                                      \
+        vint_avg(op, r, a, b);                                                 \
+        return;                                                                \
+    }                                                                          \
+    if (m == 2) {                                                              \
+        ppc_avr_t t, a0 = *a, b0 = *b;                                         \
         vint_avg(op, &t, a, b);                                                \
-        if (m == 2) {                                                          \
-            a0 = *a; b0 = *b;                                                  \
-            vsoft_##name(r, a, b, v);                                          \
-            if (memcmp(&t, r, 16)) {                                           \
-                vint_mismatch(#name, &a0, &b0, NULL, &t, r, 0, 0);             \
-            }                                                                  \
-            return;                                                            \
+        vsoft_##name(r, a, b, v);                                              \
+        if (memcmp(&t, r, 16)) {                                               \
+            vint_mismatch(#name, &a0, &b0, NULL, &t, r, 0, 0);                 \
         }                                                                      \
-        *r = t;                                                                \
         return;                                                                \
     }                                                                          \
     vsoft_##name(r, a, b, v);                                                  \
@@ -469,22 +488,20 @@ void helper_VAVGSW(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, uint32_t v) { vsoft
 void helper_##name(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b) \
 {                                                                              \
     int m = VINT_MODE();                                                       \
-    if (likely(m)) {                                                           \
-        ppc_avr_t t, a0, b0, save;                                             \
-        bool sat = vint_pk(op, &t, a, b);                                      \
-        if (m == 2) {                                                          \
-            a0 = *a; b0 = *b;                                                  \
-            vfp_sat_begin(env, &save);                                         \
-            vsoft_##name(env, r, a, b);                                        \
-            bool want = vfp_sat_end(env, &save);                               \
-            if (memcmp(&t, r, 16) || sat != want) {                            \
-                vint_mismatch(#name, &a0, &b0, NULL, &t, r, sat, want);        \
-            }                                                                  \
-            return;                                                            \
-        }                                                                      \
-        *r = t;                                                                \
-        if (sat) {                                                             \
+    if (likely(m == 1)) {                                                      \
+        if (vint_pk(op, r, a, b)) {                                            \
             set_vscr_sat(env);                                                 \
+        }                                                                      \
+        return;                                                                \
+    }                                                                          \
+    if (m == 2) {                                                              \
+        ppc_avr_t t, a0 = *a, b0 = *b, save;                                   \
+        bool sat = vint_pk(op, &t, a, b);                                      \
+        vfp_sat_begin(env, &save);                                             \
+        vsoft_##name(env, r, a, b);                                            \
+        bool want = vfp_sat_end(env, &save);                                   \
+        if (memcmp(&t, r, 16) || sat != want) {                                \
+            vint_mismatch(#name, &a0, &b0, NULL, &t, r, sat, want);            \
         }                                                                      \
         return;                                                                \
     }                                                                          \
@@ -508,22 +525,20 @@ void helper_##name(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, \
                    ppc_avr_t *c)                                               \
 {                                                                              \
     int m = VINT_MODE();                                                       \
-    if (likely(m)) {                                                           \
-        ppc_avr_t t, a0, b0, c0, save;                                         \
-        bool sat = vint_mhadd(&t, a, b, c, round);                             \
-        if (m == 2) {                                                          \
-            a0 = *a; b0 = *b; c0 = *c;                                         \
-            vfp_sat_begin(env, &save);                                         \
-            vsoft_##name(env, r, a, b, c);                                     \
-            bool want = vfp_sat_end(env, &save);                               \
-            if (memcmp(&t, r, 16) || sat != want) {                            \
-                vint_mismatch(#name, &a0, &b0, &c0, &t, r, sat, want);         \
-            }                                                                  \
-            return;                                                            \
-        }                                                                      \
-        *r = t;                                                                \
-        if (sat) {                                                             \
+    if (likely(m == 1)) {                                                      \
+        if (vint_mhadd(r, a, b, c, round)) {                                   \
             set_vscr_sat(env);                                                 \
+        }                                                                      \
+        return;                                                                \
+    }                                                                          \
+    if (m == 2) {                                                              \
+        ppc_avr_t t, a0 = *a, b0 = *b, c0 = *c, save;                          \
+        bool sat = vint_mhadd(&t, a, b, c, round);                             \
+        vfp_sat_begin(env, &save);                                             \
+        vsoft_##name(env, r, a, b, c);                                         \
+        bool want = vfp_sat_end(env, &save);                                   \
+        if (memcmp(&t, r, 16) || sat != want) {                                \
+            vint_mismatch(#name, &a0, &b0, &c0, &t, r, sat, want);             \
         }                                                                      \
         return;                                                                \
     }                                                                          \
@@ -536,18 +551,17 @@ void helper_VMLADDUHM(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, ppc_avr_t *c,
                       uint32_t v)
 {
     int m = VINT_MODE();
-    if (likely(m)) {
-        ppc_avr_t t, a0, b0, c0;
+    if (likely(m == 1)) {
+        vint_mladduhm(r, a, b, c);
+        return;
+    }
+    if (m == 2) {
+        ppc_avr_t t, a0 = *a, b0 = *b, c0 = *c;
         vint_mladduhm(&t, a, b, c);
-        if (m == 2) {
-            a0 = *a; b0 = *b; c0 = *c;
-            vsoft_VMLADDUHM(r, a, b, c, v);
-            if (memcmp(&t, r, 16)) {
-                vint_mismatch("VMLADDUHM", &a0, &b0, &c0, &t, r, 0, 0);
-            }
-            return;
+        vsoft_VMLADDUHM(r, a, b, c, v);
+        if (memcmp(&t, r, 16)) {
+            vint_mismatch("VMLADDUHM", &a0, &b0, &c0, &t, r, 0, 0);
         }
-        *r = t;
         return;
     }
     vsoft_VMLADDUHM(r, a, b, c, v);
@@ -556,18 +570,17 @@ void helper_VMLADDUHM(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, ppc_avr_t *c,
 void helper_VMSUMSHM(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, ppc_avr_t *c)
 {
     int m = VINT_MODE();
-    if (likely(m)) {
-        ppc_avr_t t, a0, b0, c0;
+    if (likely(m == 1)) {
+        vint_msumshm(r, a, b, c);
+        return;
+    }
+    if (m == 2) {
+        ppc_avr_t t, a0 = *a, b0 = *b, c0 = *c;
         vint_msumshm(&t, a, b, c);
-        if (m == 2) {
-            a0 = *a; b0 = *b; c0 = *c;
-            vsoft_VMSUMSHM(r, a, b, c);
-            if (memcmp(&t, r, 16)) {
-                vint_mismatch("VMSUMSHM", &a0, &b0, &c0, &t, r, 0, 0);
-            }
-            return;
+        vsoft_VMSUMSHM(r, a, b, c);
+        if (memcmp(&t, r, 16)) {
+            vint_mismatch("VMSUMSHM", &a0, &b0, &c0, &t, r, 0, 0);
         }
-        *r = t;
         return;
     }
     vsoft_VMSUMSHM(r, a, b, c);

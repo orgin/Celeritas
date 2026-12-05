@@ -2,7 +2,7 @@
  * avbench: AltiVec benchmark and exactness suite for AmigaOS 4 (G4).
  *
  *   avbench [bench|exact|all] [ROUNDS=n] [SCALE=x] [ONLY=name] [LOG=file]
- *           [VEC|SCALAR] [VERBOSE]
+ *           [VEC|SCALAR] [NJ=0|1] [VERBOSE]
  *
  * bench: every kernel exists twice, in scalar C and with AltiVec
  * intrinsics, and both run on the same input. For each kernel and version
@@ -15,7 +15,8 @@
  * "CPUBENCH altivec secs=S rc=0" and "CPUBENCH altivec-scalar secs=S rc=0"
  * go to the console and are appended to LOG (default none).
  * SCALE multiplies the repetitions (default 1). VEC runs only the AltiVec
- * versions, SCALAR only the scalar ones.
+ * versions, SCALAR only the scalar ones. The benchmark runs with VSCR[NJ]
+ * set (non-Java mode, as speed-minded AltiVec code sets it); NJ=0 clears it.
  *
  * exact: every AltiVec instruction of the G4 runs over edge-case inputs
  * (denormals, NaNs, infinities, saturation limits, all shift counts and
@@ -1187,6 +1188,7 @@ static double time_kernel(size_t (*fn)(uint8_t *), uint8_t *out, int reps, int r
 }
 
 int bench_which = 3; /* 1 scalar, 2 AltiVec */
+static int bench_nj = 1; /* VSCR[NJ] for the benchmark */
 int run_bench(int rounds, double scale, const char *only, const char *logname)
 {
     uint8_t *outS = av_alloc(256 * 1024), *outV = av_alloc(256 * 1024);
@@ -1195,7 +1197,9 @@ int run_bench(int rounds, double scale, const char *only, const char *logname)
     char line[200];
     SYNV_s = av_alloc(1088 * 4);
     SYNV_v = av_alloc(1088 * 4);
-    /* NJ as AmigaOS leaves it for a new task (normally on); printed for the record */
+    /* a fixed VSCR: non-Java mode (NJ=1, denormals flushed) as AltiVec code
+     * that cares about speed sets it, or NJ=0 (AmigaOS starts tasks so) */
+    vscr_set(bench_nj ? VSCR_NJ : 0);
     printf("bench: VSCR %08lx, %d rounds, scale %.2f\n", (unsigned long)vscr_get(), rounds, scale);
     printf("%-9s %10s %10s %7s  %-16s %-16s\n", "kernel", "scalar ms", "altivec ms", "speedup", "scalar hash", "altivec hash");
     for (unsigned k = 0; k < NKERNELS; k++) {
@@ -1254,6 +1258,8 @@ int main(int argc, char **argv)
             only = argv[a] + 5;
         } else if (!strncasecmp(argv[a], "LOG=", 4)) {
             logname = argv[a] + 4;
+        } else if (!strncasecmp(argv[a], "NJ=", 3)) {
+            bench_nj = atoi(argv[a] + 3) != 0;
         } else if (!strcasecmp(argv[a], "VEC")) {
             bench_which = 2;
         } else if (!strcasecmp(argv[a], "SCALAR")) {
@@ -1263,7 +1269,7 @@ int main(int argc, char **argv)
         } else if (!strcasecmp(argv[a], "bench") || !strcasecmp(argv[a], "exact") || !strcasecmp(argv[a], "all")) {
             mode = argv[a];
         } else {
-            printf("usage: avbench [bench|exact|all] [ROUNDS=n] [SCALE=x] [ONLY=name] [LOG=file] [VEC|SCALAR] [VERBOSE]\n");
+            printf("usage: avbench [bench|exact|all] [ROUNDS=n] [SCALE=x] [ONLY=name] [LOG=file] [VEC|SCALAR] [NJ=0|1] [VERBOSE]\n");
             return 10;
         }
     }
