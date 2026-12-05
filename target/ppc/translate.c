@@ -188,6 +188,7 @@ struct DisasContext {
 #endif
     bool fpu_enabled;
     bool altivec_enabled;
+    bool vr_runtime; /* Celeritas: MSR[VR] checked at run time, not in the TB flags */
     bool vsx_enabled;
     bool spe_enabled;
     bool tm_enabled;
@@ -348,6 +349,34 @@ static inline void gen_exception(DisasContext *ctx, uint32_t excp)
      * faulting instruction
      */
     gen_exception_nip(ctx, excp, ctx->cia);
+}
+
+/*
+ * Celeritas: may this vector instruction be translated? Standard QEMU
+ * keeps MSR[VR] in the TB flags and raises the vector unavailable
+ * exception at translation time; AmigaOS switches MSR[VR] per task, so
+ * every block was translated (and looked up) once per value. With
+ * vr_runtime (CELERITAS_VR_RUNTIME, see helper_regs.c) MSR[VR] is not in the
+ * flags: the check is emitted at the same place instead, and raises the
+ * same exception at the same address when MSR[VR] is 0 at run time.
+ */
+static bool altivec_ok(DisasContext *ctx)
+{
+    TCGLabel *ok;
+    TCGv t;
+
+    if (!ctx->vr_runtime) {
+        return ctx->altivec_enabled;
+    }
+    ok = gen_new_label();
+    t = tcg_temp_new();
+    tcg_gen_ld_tl(t, tcg_env, offsetof(CPUPPCState, msr));
+    tcg_gen_andi_tl(t, t, 1ull << MSR_VR);
+    tcg_gen_brcondi_tl(TCG_COND_NE, t, 0, ok);
+    gen_update_nip(ctx, ctx->cia);
+    gen_helper_raise_exception(tcg_env, tcg_constant_i32(POWERPC_EXCP_VPU));
+    gen_set_label(ok);
+    return true;
 }
 
 #if !defined(CONFIG_USER_ONLY)
@@ -5813,7 +5842,7 @@ static int64_t dw_compose_ea(DisasContext *ctx, int x)
 
 #define REQUIRE_VECTOR(CTX)                             \
     do {                                                \
-        if (unlikely(!(CTX)->altivec_enabled)) {        \
+        if (unlikely(!altivec_ok(CTX))) {               \
             gen_exception((CTX), POWERPC_EXCP_VPU);     \
             return true;                                \
         }                                               \
@@ -6713,6 +6742,7 @@ static void ppc_tr_init_disas_context(DisasContextBase *dcbase, CPUState *cs)
     ctx->fpu_enabled = (hflags >> HFLAGS_FP) & 1;
     ctx->spe_enabled = (hflags >> HFLAGS_SPE) & 1;
     ctx->altivec_enabled = (hflags >> HFLAGS_VR) & 1;
+    ctx->vr_runtime = celeritas_vr_runtime(env);
     ctx->vsx_enabled = (hflags >> HFLAGS_VSX) & 1;
     ctx->tm_enabled = (hflags >> HFLAGS_TM) & 1;
     ctx->gtse = (hflags >> HFLAGS_GTSE) & 1;

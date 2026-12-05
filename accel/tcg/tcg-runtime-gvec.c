@@ -786,10 +786,45 @@ void HELPER(gvec_shl8v)(void *d, void *a, void *b, uint32_t desc)
     clear_high(d, oprsz, desc);
 }
 
+
+/*
+ * Celeritas: 16-bit shifts by a vector of counts where every count is the
+ * same (a splatted count, as in AltiVec code: vsrah/vsrh/vslh by
+ * vspltish), 4 lanes per 64-bit word. x86 has no 16-bit variable shift
+ * before AVX-512, so TCG calls these helpers. Returns the count, or -1.
+ */
+static int uniform_count16(void *b, intptr_t oprsz)
+{
+    uint64_t c, same;
+    intptr_t i;
+
+    if (oprsz & 7) {
+        return -1;
+    }
+    c = *(uint16_t *)b & 15;
+    same = c * 0x0001000100010001ull;
+    for (i = 0; i < oprsz; i += 8) {
+        if (((*(uint64_t *)(b + i)) & 0x000f000f000f000full) != same) {
+            return -1;
+        }
+    }
+    return c;
+}
+
 void HELPER(gvec_shl16v)(void *d, void *a, void *b, uint32_t desc)
 {
     intptr_t oprsz = simd_oprsz(desc);
     intptr_t i;
+    int us = uniform_count16(b, oprsz);
+
+    if (us >= 0) {
+        uint64_t mask = ((0xffffull << us) & 0xffff) * 0x0001000100010001ull;
+        for (i = 0; i < oprsz; i += 8) {
+            *(uint64_t *)(d + i) = (*(uint64_t *)(a + i) << us) & mask;
+        }
+        clear_high(d, oprsz, desc);
+        return;
+    }
 
     for (i = 0; i < oprsz; i += sizeof(uint16_t)) {
         uint8_t sh = *(uint16_t *)(b + i) & 15;
@@ -861,6 +896,16 @@ void HELPER(gvec_shr16v)(void *d, void *a, void *b, uint32_t desc)
 {
     intptr_t oprsz = simd_oprsz(desc);
     intptr_t i;
+    int us = uniform_count16(b, oprsz);
+
+    if (us >= 0) {
+        uint64_t mask = (0xffffull >> us) * 0x0001000100010001ull;
+        for (i = 0; i < oprsz; i += 8) {
+            *(uint64_t *)(d + i) = (*(uint64_t *)(a + i) >> us) & mask;
+        }
+        clear_high(d, oprsz, desc);
+        return;
+    }
 
     for (i = 0; i < oprsz; i += sizeof(uint16_t)) {
         uint8_t sh = *(uint16_t *)(b + i) & 15;
@@ -909,6 +954,20 @@ void HELPER(gvec_sar16v)(void *d, void *a, void *b, uint32_t desc)
 {
     intptr_t oprsz = simd_oprsz(desc);
     intptr_t i;
+    int us = uniform_count16(b, oprsz);
+
+    if (us >= 0) {
+        /* logical shift, then the sign bits (1 per lane) times the fill */
+        uint64_t mask = (0xffffull >> us) * 0x0001000100010001ull;
+        uint64_t fill = (0xffffull << (16 - us)) & 0xffff;
+        for (i = 0; i < oprsz; i += 8) {
+            uint64_t x = *(uint64_t *)(a + i);
+            uint64_t sign = (x >> 15) & 0x0001000100010001ull;
+            *(uint64_t *)(d + i) = ((x >> us) & mask) | (sign * fill);
+        }
+        clear_high(d, oprsz, desc);
+        return;
+    }
 
     for (i = 0; i < oprsz; i += sizeof(int16_t)) {
         uint8_t sh = *(uint16_t *)(b + i) & 15;

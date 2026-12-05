@@ -330,6 +330,10 @@ TCGTBCPUState ppc_get_tb_cpu_state(CPUState *cs);
 
 /* Celeritas: FP on the host FPU (fpu_hardfloat.c.inc): 0 off, 1 on, 2 check */
 int celeritas_hardfloat_mode(void);
+/* Celeritas AltiVec (vmx_hostfp.c.inc, helper_regs.c, vmx-impl.c.inc) */
+int celeritas_vfloat_mode(void);
+bool celeritas_vr_runtime(CPUPPCState *env);
+bool celeritas_vmx_inline(void);
 extern int celeritas_hf_mode;
 extern uint64_t celeritas_hf_stat_fast[], celeritas_hf_stat_slow[];
 
