@@ -2129,6 +2129,27 @@ static void fdctrl_handle_sense_interrupt_status(FDCtrl *fdctrl, int direction)
     fdctrl->status0 = FD_SR0_RDYCHG;
 }
 
+/*
+ * Celeritas (2026-12-05): the sector a SEEK (or relative seek) keeps. Seeks
+ * only step the head, but QEMU passes the drive's current sector along, and
+ * fd_seek refuses a sector beyond the medium. After a 1.44 MB disk (sector 18)
+ * is swapped for a 720 KB one (9 sectors), every seek was refused, the head
+ * never stepped, and the disk-changed bit (DIR bit 7, cleared by a step with a
+ * disk inserted) stayed set: AmigaOS's a1floppy.device kept reporting "No
+ * disk present". Now such a seek uses sector 1. CELERITAS_FDC_SEEK=0 keeps
+ * the old behaviour.
+ */
+static uint8_t fdctrl_seek_sect(FDrive *drv)
+{
+    static int on = -1;
+
+    if (on < 0) {
+        const char *e = getenv("CELERITAS_FDC_SEEK");
+        on = !(e && e[0] == '0');
+    }
+    return (on && drv->sect > drv->last_sect) ? 1 : drv->sect;
+}
+
 static void fdctrl_handle_seek(FDCtrl *fdctrl, int direction)
 {
     FDrive *cur_drv;
@@ -2139,7 +2160,7 @@ static void fdctrl_handle_seek(FDCtrl *fdctrl, int direction)
     /* The seek command just sends step pulses to the drive and doesn't care if
      * there is a medium inserted of if it's banging the head against the drive.
      */
-    fd_seek(cur_drv, cur_drv->head, fdctrl->fifo[2], cur_drv->sect, 1);
+    fd_seek(cur_drv, cur_drv->head, fdctrl->fifo[2], fdctrl_seek_sect(cur_drv), 1);
     /* Raise Interrupt */
     fdctrl_seek_end(fdctrl);
     fdctrl_raise_irq(fdctrl);
@@ -2209,10 +2230,10 @@ static void fdctrl_handle_relative_seek_in(FDCtrl *fdctrl, int direction)
     cur_drv = get_cur_drv(fdctrl);
     if (fdctrl->fifo[2] + cur_drv->track >= cur_drv->max_track) {
         fd_seek(cur_drv, cur_drv->head, cur_drv->max_track - 1,
-                cur_drv->sect, 1);
+                fdctrl_seek_sect(cur_drv), 1);
     } else {
         fd_seek(cur_drv, cur_drv->head,
-                cur_drv->track + fdctrl->fifo[2], cur_drv->sect, 1);
+                cur_drv->track + fdctrl->fifo[2], fdctrl_seek_sect(cur_drv), 1);
     }
     fdctrl_to_command_phase(fdctrl);
     /* Raise Interrupt */
@@ -2227,10 +2248,10 @@ static void fdctrl_handle_relative_seek_out(FDCtrl *fdctrl, int direction)
     SET_CUR_DRV(fdctrl, fdctrl->fifo[1] & FD_DOR_SELMASK);
     cur_drv = get_cur_drv(fdctrl);
     if (fdctrl->fifo[2] > cur_drv->track) {
-        fd_seek(cur_drv, cur_drv->head, 0, cur_drv->sect, 1);
+        fd_seek(cur_drv, cur_drv->head, 0, fdctrl_seek_sect(cur_drv), 1);
     } else {
         fd_seek(cur_drv, cur_drv->head,
-                cur_drv->track - fdctrl->fifo[2], cur_drv->sect, 1);
+                cur_drv->track - fdctrl->fifo[2], fdctrl_seek_sect(cur_drv), 1);
     }
     fdctrl_to_command_phase(fdctrl);
     /* Raise Interrupt */

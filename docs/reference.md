@@ -114,7 +114,9 @@ Two more differences from what a1floppy.device expects kept floppy disks from wo
 - **ST0 after a seek or recalibrate.** Standard QEMU ORs the seek-end bit onto the previous ST0, which holds 0xc0 ("ready changed") after a reset or after any SENSE INTERRUPT STATUS, so a recalibrate reads back as 0xe0. a1floppy.device takes that as a failed recalibrate and marks the drive as absent; `Mount` then fails with "Error -1". Celeritas reports a normal seek end (0x20). `CELERITAS_FDC_ST0=0` turns it off.
 - **The end of a non-DMA transfer.** a1floppy.device reads and writes in PIO (non-DMA) mode. Without DMA there is no terminal count, so the controller stops at the end of the track and, on real hardware, reports abnormal termination with End of Cylinder and the sector after the last one. Standard QEMU reported a normal end, and a1floppy.device judged every read failed ("read error on disk block 0"); a PIO write that ended at the end of a track never finished at all. `CELERITAS_FDC_PIO=0` turns it off.
 
-Using floppy images: attach one with `-drive if=floppy,format=raw,file=disk.img,index=0,id=fd0` (1.44 MB HD or 720 KB DD PC format). FD0: (and FD1:) are mounted at boot when the drives are found; a 720 KB disk needs a mount entry with `BlocksPerTrack = 9`. Swap disks with the monitor (`eject -f fd0`, `change fd0 other.img raw`) and then `DiskChange FD0:` in AmigaOS: a1floppy.device does not watch for disk changes by itself, and a PC floppy controller has no disk-change interrupt. Amiga-format disks (ADF contents, 11 sectors per track) cannot be read: the AmigaOne's PC-style controller and a1floppy.device use PC formats.
+- **Seeks after a change of disk density.** A seek only steps the head, but QEMU carried the drive's current sector along and refused a sector beyond the medium. After a 1.44 MB disk (sector 18) was swapped for a 720 KB one (9 sectors), the head never stepped, the disk-changed bit was never cleared, and the drive reported "No disk present". `CELERITAS_FDC_SEEK=0` turns it off.
+
+Using floppy images: attach one with `-drive if=floppy,format=raw,file=disk.img,index=0,id=fd0` (1.44 MB HD or 720 KB DD, PC format). FD0: (and FD1:) are mounted at boot when the drives are found; the standard FD0 entry handles both densities. To swap disks, eject in the monitor (`eject -f fd0`), run `DiskChange FD0:` so AmigaOS sees the empty drive, insert the next one (`change fd0 other.img raw`) and run `DiskChange FD0:` again. a1floppy.device does not watch for disk changes by itself (a PC floppy controller has no disk-change interrupt), and it steps the head before it reads the disk-changed bit, which a step with a disk inserted clears: a disk swapped without AmigaOS seeing the empty drive is taken for the old one, and a different density then gives read errors. Wait a few seconds after writing before ejecting, so the filesystem has written its buffers. Amiga-format disks (ADF contents, 11 sectors per track) cannot be read: the AmigaOne's PC-style controller and a1floppy.device use PC formats.
 
 ## Display
 
@@ -151,6 +153,7 @@ diagnosis.
 | `CELERITAS_FDC_EDGE=0` | the floppy controller's fresh interrupt edge (see Devices: floppy controller) |
 | `CELERITAS_FDC_ST0=0` | the floppy controller's normal ST0 after seeks |
 | `CELERITAS_FDC_PIO=0` | the floppy controller's end-of-track result for non-DMA transfers |
+| `CELERITAS_FDC_SEEK=0` | the floppy controller's seeks after a change to a disk with fewer sectors |
 | `CELERITAS_TB_SITES=0` | all jump site caches |
 | `CELERITAS_TB_SITES_DIRECT=0` | the caches on direct branches to another page |
 | `CELERITAS_TB_TABLE=0` | the shared jump table |
