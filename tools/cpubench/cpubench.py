@@ -42,7 +42,7 @@ def log(out, line):
         f.write(line + "\n")
 
 
-def guest(cfg, cmd, timeout=3600):
+def guest(cfg, cmd, timeout=1200):
     return sh(cfg["guest_cmd"], {"CMD": cmd}, timeout)
 
 
@@ -101,13 +101,13 @@ def run_boot(cfg, out, rnd, name, qemu, workloads):
     # Odyssey stays running: it goes last, after the kit scripts
     ody = [w for w in wl if w.startswith("odyssey")]
     if [w for w in wl if w not in ody]:
-        guest(cfg, "Execute CPUBENCH:cpubench " + " ".join(w for w in wl if w not in ody), 3600)
+        guest(cfg, "Execute CPUBENCH:cpubench " + " ".join(w for w in wl if w not in ody), 1800)
     kit = [l.split(":", 1) for l in cfg.get("kit", "").splitlines() if ":" in l]
     for kname, kcmd in kit:
         kname = kname.strip()
         if "kit" not in workloads and kname not in workloads:
             continue
-        rc, ko = guest(cfg, kcmd.strip(), 3600)
+        rc, ko = guest(cfg, kcmd.strip(), 1800)
         km = re.search(r"([0-9]+\.[0-9]+) s\b", ko)
         if km and "failed" not in ko:
             runs.append(f"RUN {rnd} {name} {kname} {km.group(1)}")
@@ -115,7 +115,7 @@ def run_boot(cfg, out, rnd, name, qemu, workloads):
             log(out, f"# round {rnd} {name} {kname}: no time: {ko.strip()[-200:]}")
     if ody:
         guest(cfg, "Copy T:cpubench.log T:cpubench.log1 >NIL:")
-        guest(cfg, "Execute CPUBENCH:cpubench " + " ".join(ody), 3600)
+        guest(cfg, "Execute CPUBENCH:cpubench " + " ".join(ody), 1800)
         guest(cfg, "Join T:cpubench.log1 T:cpubench.log AS T:cpubench.log2 >NIL:")
         guest(cfg, "Copy T:cpubench.log2 T:cpubench.log >NIL:")
     # the results from the log file: a program started with Run (Odyssey)
@@ -234,7 +234,11 @@ def main():
     names = list(variants)
     for r in range(1, rounds + 1):
         for n in (names if r % 2 else names[::-1]):
-            run_boot(cfg, out, r, n, variants[n], workloads)
+            try:
+                run_boot(cfg, out, r, n, variants[n], workloads)
+            except subprocess.TimeoutExpired as e:
+                # a hung guest command: this boot is not counted, the next one starts fresh
+                log(out, f"# round {r} {n}: INVALID, a hook timed out after {e.timeout:.0f} s: {str(e.cmd)[-120:]}")
             if cfg.get("stop"):
                 sh(cfg["stop"], {"QEMU": variants[n], "VARIANT": n}, 300)
     if cfg.get("setup"):
