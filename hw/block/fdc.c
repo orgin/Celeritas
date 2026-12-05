@@ -1075,11 +1075,37 @@ static void fdctrl_reset_irq(FDCtrl *fdctrl)
     fdctrl->sra &= ~FD_SRA_INTPEND;
 }
 
+/*
+ * Celeritas (2026-12-05): a new interrupt condition (a seek or recalibrate
+ * finishing, a result phase) while an earlier interrupt is still pending
+ * lowers and raises the line again. AmigaOS's a1floppy.device resets the
+ * controller and never sends SENSE INTERRUPT STATUS for the reset
+ * interrupt; with the line left high, the edge-triggered 8259 saw no edge
+ * for the following RECALIBRATE, and the driver waited for its timeout:
+ * about 5 s per drive, 10 s of every boot. Drivers that sense each
+ * interrupt never raise one while another is pending and see no change.
+ * CELERITAS_FDC_EDGE=0 keeps the line as standard QEMU does.
+ */
+static bool fdctrl_irq_edge(void)
+{
+    static int on = -1;
+
+    if (on < 0) {
+        const char *e = getenv("CELERITAS_FDC_EDGE");
+        on = !(e && e[0] == '0');
+    }
+    return on;
+}
+
 static void fdctrl_raise_irq(FDCtrl *fdctrl)
 {
     if (!(fdctrl->sra & FD_SRA_INTPEND)) {
         qemu_set_irq(fdctrl->irq, 1);
         fdctrl->sra |= FD_SRA_INTPEND;
+    } else if (fdctrl_irq_edge()) {
+        /* new interrupt condition while one is still pending: give the edge */
+        qemu_set_irq(fdctrl->irq, 0);
+        qemu_set_irq(fdctrl->irq, 1);
     }
 
     fdctrl->reset_sensei = 0;

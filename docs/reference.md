@@ -105,6 +105,10 @@ needed. Each has a switch (below) to turn it off for comparisons.
 | Host FPU floating point | `fadd`, `fsub`, `fmul`, `fdiv`, the fused multiply-adds (each also single precision), `frsp`, `fctiw`, `fctiwz` and `fcmpu` run on the host FPU, each as one helper call instead of four, when the result is exactly softfloat's: no FP exception enabled, round to nearest, operands zero or normal (exponent within ±480), results not infinite or near the denormal range. Inexact (FPSCR FI, XX) is found exactly with error-free transformations, so FPRF, FI, FX and XX are as standard QEMU sets them. Everything else (NaNs, infinities, denormals, enabled exceptions, other rounding modes) is done by softfloat as before |
 | Inline single-precision loads and stores | the single/double conversion of `lfs`, `lfsx`, `lfsu`, `stfs` and their forms is generated code instead of a helper call; denormals (and stores of doubles below the single normal range) still use the helper |
 
+### Floppy controller (isa-fdc)
+
+When the floppy controller raises an interrupt while an earlier one is still pending, Celeritas lowers and raises the line again, so the edge-triggered 8259 sees it. AmigaOS's a1floppy.device resets the controller without sending SENSE INTERRUPT STATUS for the reset interrupt; with standard QEMU the line then stays high, the interrupt of the following RECALIBRATE is lost, and the driver waits for its timeout, about 5 s per drive at every boot. Drivers that sense every interrupt see no difference. `CELERITAS_FDC_EDGE=0` turns it off.
+
 ## Display
 
 - **Refresh rate (SDL):** `-display sdl` passes the refresh rate of the
@@ -137,6 +141,7 @@ diagnosis.
 | `CELERITAS_IDLE=0` | idle detection |
 | `CELERITAS_FPCONV=0` | inline single-precision load/store conversion (`=check`: run the helper as well and abort on a difference) |
 | `CELERITAS_HARDFLOAT=0` | floating point on the host FPU (`=check`: run softfloat as well, abort with the operands on any difference, and print at exit how many operations were done and how many took the fast path); off by itself on x86 hosts without FMA and on hosts other than x86 and AArch64 |
+| `CELERITAS_FDC_EDGE=0` | the floppy controller's fresh interrupt edge (see Devices: floppy controller) |
 | `CELERITAS_TB_SITES=0` | all jump site caches |
 | `CELERITAS_TB_SITES_DIRECT=0` | the caches on direct branches to another page |
 | `CELERITAS_TB_TABLE=0` | the shared jump table |
