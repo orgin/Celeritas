@@ -399,9 +399,10 @@ void helper_##name(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)                   \
 {                                                                              \
     int m = VINT_MODE();                                                       \
     if (likely(m)) {                                                           \
-        ppc_avr_t t, a0 = *a, b0 = *b;                                         \
+        ppc_avr_t t, a0, b0;                                                   \
         call;                                                                  \
         if (m == 2) {                                                          \
+            a0 = *a; b0 = *b;                                                  \
             soft(r, a, b);                                                     \
             if (memcmp(&t, r, 16)) {                                           \
                 vint_mismatch(#name, &a0, &b0, NULL, &t, r, 0, 0);             \
@@ -441,9 +442,10 @@ void helper_##name(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, uint32_t v)       \
 {                                                                              \
     int m = VINT_MODE();                                                       \
     if (likely(m)) {                                                           \
-        ppc_avr_t t, a0 = *a, b0 = *b;                                         \
+        ppc_avr_t t, a0, b0;                                                   \
         vint_avg(op, &t, a, b);                                                \
         if (m == 2) {                                                          \
+            a0 = *a; b0 = *b;                                                  \
             vsoft_##name(r, a, b, v);                                          \
             if (memcmp(&t, r, 16)) {                                           \
                 vint_mismatch(#name, &a0, &b0, NULL, &t, r, 0, 0);             \
@@ -468,9 +470,10 @@ void helper_##name(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b) \
 {                                                                              \
     int m = VINT_MODE();                                                       \
     if (likely(m)) {                                                           \
-        ppc_avr_t t, a0 = *a, b0 = *b, save;                                   \
+        ppc_avr_t t, a0, b0, save;                                             \
         bool sat = vint_pk(op, &t, a, b);                                      \
         if (m == 2) {                                                          \
+            a0 = *a; b0 = *b;                                                  \
             vfp_sat_begin(env, &save);                                         \
             vsoft_##name(env, r, a, b);                                        \
             bool want = vfp_sat_end(env, &save);                               \
@@ -506,9 +509,10 @@ void helper_##name(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, \
 {                                                                              \
     int m = VINT_MODE();                                                       \
     if (likely(m)) {                                                           \
-        ppc_avr_t t, a0 = *a, b0 = *b, c0 = *c, save;                          \
+        ppc_avr_t t, a0, b0, c0, save;                                         \
         bool sat = vint_mhadd(&t, a, b, c, round);                             \
         if (m == 2) {                                                          \
+            a0 = *a; b0 = *b; c0 = *c;                                         \
             vfp_sat_begin(env, &save);                                         \
             vsoft_##name(env, r, a, b, c);                                     \
             bool want = vfp_sat_end(env, &save);                               \
@@ -533,9 +537,10 @@ void helper_VMLADDUHM(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, ppc_avr_t *c,
 {
     int m = VINT_MODE();
     if (likely(m)) {
-        ppc_avr_t t, a0 = *a, b0 = *b, c0 = *c;
+        ppc_avr_t t, a0, b0, c0;
         vint_mladduhm(&t, a, b, c);
         if (m == 2) {
+            a0 = *a; b0 = *b; c0 = *c;
             vsoft_VMLADDUHM(r, a, b, c, v);
             if (memcmp(&t, r, 16)) {
                 vint_mismatch("VMLADDUHM", &a0, &b0, &c0, &t, r, 0, 0);
@@ -552,9 +557,10 @@ void helper_VMSUMSHM(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, ppc_avr_t *c)
 {
     int m = VINT_MODE();
     if (likely(m)) {
-        ppc_avr_t t, a0 = *a, b0 = *b, c0 = *c;
+        ppc_avr_t t, a0, b0, c0;
         vint_msumshm(&t, a, b, c);
         if (m == 2) {
+            a0 = *a; b0 = *b; c0 = *c;
             vsoft_VMSUMSHM(r, a, b, c);
             if (memcmp(&t, r, 16)) {
                 vint_mismatch("VMSUMSHM", &a0, &b0, &c0, &t, r, 0, 0);

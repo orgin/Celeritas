@@ -11,10 +11,12 @@
 ;   SetEnv CPUBENCH_URL   <the test page URL>
 ; Optional: CPUBENCH_LUA (default CPUBENCH:lua), CPUBENCH_MP3 (default
 ; CPUBENCH:bench.mp3).
-; WHICH: any of coremark gcc gcc2 mp3 drawers drawers2 odyssey odyssey2
+; WHICH: any of coremark gcc gcc2 mp3 drawers drawers2 altivec odyssey odyssey2
 ; (default: coremark gcc mp3 drawers odyssey, in this order; odyssey stays
 ; open afterwards). gcc2, drawers2, odyssey2: the same work again right
 ; after the first run (the repeat; on emulators with the translations made).
+; altivec: avbench's AltiVec kernels (G4 only; "altivec" = their time,
+; "altivec-scalar" = the scalar versions, "av-*" = each kernel).
 ; SPDX-License-Identifier: GPL-2.0-or-later
 Set w "[ {WHICH} ]"
 If "{WHICH}" EQ ""
@@ -58,6 +60,11 @@ EndIf
 Search ENV:cpubench_which " drawers2 " QUIET >NIL:
 If NOT WARN
   CPUBENCH:benchtime drawers2 RX CPUBENCH:drawers.rexx
+EndIf
+Search ENV:cpubench_which " altivec " QUIET >NIL:
+If NOT WARN
+  ; G4 only: avbench exits with 20 and prints nothing without AltiVec
+  CPUBENCH:avbench bench LOG=T:cpubench.log
 EndIf
 Search ENV:cpubench_which " odyssey " QUIET >NIL:
 If NOT WARN

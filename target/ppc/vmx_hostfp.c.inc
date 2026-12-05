@@ -494,13 +494,14 @@ void helper_##name(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b) \
 {                                                                             \
     int m = celeritas_vfloat_mode();                                          \
     if (likely(m)) {                                                          \
-        ppc_avr_t t, a0 = *a, b0 = *b;                                        \
+        ppc_avr_t t, a0, b0;                                                  \
         bool ok = vfp_arith2(env, op, &t, a, b);                              \
         if (likely(ok) && m == 1) {                                           \
             *r = t;                                                           \
             return;                                                           \
         }                                                                     \
         if (m == 2) {                                                         \
+            a0 = *a; b0 = *b;                                                 \
             vsoft_##name(env, r, a, b);                                       \
             vfp_check(env, op, ok, &t, r, &a0, &b0, NULL);                    \
             return;                                                           \
@@ -519,13 +520,14 @@ void helper_##name(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, \
 {                                                                             \
     int m = celeritas_vfloat_mode();                                          \
     if (likely(m)) {                                                          \
-        ppc_avr_t t, a0 = *a, b0 = *b, c0 = *c;                               \
+        ppc_avr_t t, a0, b0, c0;                                              \
         bool ok = vfp_fma(env, nmsub, &t, a, b, c);                           \
         if (likely(ok) && m == 1) {                                           \
             *r = t;                                                           \
             return;                                                           \
         }                                                                     \
         if (m == 2) {                                                         \
+            a0 = *a; b0 = *b; c0 = *c;                                        \
             vsoft_##name(env, r, a, b, c);                                    \
             vfp_check(env, op, ok, &t, r, &a0, &b0, &c0);                     \
             return;                                                           \
@@ -541,13 +543,14 @@ void helper_##name(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *b)              \
 {                                                                             \
     int m = celeritas_vfloat_mode();                                          \
     if (likely(m)) {                                                          \
-        ppc_avr_t t, b0 = *b;                                                 \
+        ppc_avr_t t, b0;                                                      \
         bool ok = call;                                                       \
         if (likely(ok) && m == 1) {                                           \
             *r = t;                                                           \
             return;                                                           \
         }                                                                     \
         if (m == 2) {                                                         \
+            b0 = *b;                                                          \
             vsoft_##name(env, r, b);                                          \
             vfp_check(env, op, ok, &t, r, NULL, &b0, NULL);                   \
             return;                                                           \
@@ -567,9 +570,10 @@ void helper_##name(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b) \
 {                                                                             \
     int m = celeritas_vfloat_mode();                                          \
     if (likely(m)) {                                                          \
-        ppc_avr_t t, a0 = *a, b0 = *b;                                        \
+        ppc_avr_t t, a0, b0;                                                  \
         uint32_t cr6 = vfp_cmp(env, op, &t, a, b);                            \
         if (m == 2) {                                                         \
+            a0 = *a; b0 = *b;                                                 \
             uint32_t cr_before = env->crf[6];                                 \
             vsoft_##name(env, r, a, b);                                       \
             uint32_t want = record ? env->crf[6] : cr_before;                 \
@@ -601,9 +605,10 @@ void helper_##name(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *b, uint32_t uim) \
 {                                                                             \
     int m = celeritas_vfloat_mode();                                          \
     if (likely(m)) {                                                          \
-        ppc_avr_t t, b0 = *b, save;                                           \
+        ppc_avr_t t, b0, save;                                                \
         bool sat = vfp_ct(sign, &t, b, uim);                                  \
         if (m == 2) {                                                         \
+            b0 = *b;                                                          \
             vfp_sat_begin(env, &save);                                        \
             vsoft_##name(env, r, b, uim);                                     \
             bool want = vfp_sat_end(env, &save);                              \
@@ -629,9 +634,10 @@ void helper_##name(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *b, uint32_t uim) \
 {                                                                             \
     int m = celeritas_vfloat_mode();                                          \
     if (likely(m)) {                                                          \
-        ppc_avr_t t, b0 = *b;                                                 \
+        ppc_avr_t t, b0;                                                      \
         vfp_cf(sign, &t, b, uim);                                             \
         if (m == 2) {                                                         \
+            b0 = *b;                                                          \
             vsoft_##name(env, r, b, uim);                                     \
             vfp_check(env, op, true, &t, r, NULL, &b0, NULL);                 \
             return;                                                           \

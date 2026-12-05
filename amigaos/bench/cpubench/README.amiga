@@ -13,6 +13,9 @@ Contents
   luabuild       compiles the 32 Lua 5.4.7 sources (in lua/) with gcc -O2
   drawers.rexx   opens and closes ten Workbench drawers ten times
   bench.mp3      4 min of generated sound, 192 kbit/s (CC0, made for this test)
+  avbench        AltiVec kernels and exactness hashes (G4 machines only):
+                 "Execute CPUBENCH:cpubench altivec", or run it alone:
+                 CPUBENCH:avbench (exactness hashes, then the benchmark)
 
 You also need
 -------------

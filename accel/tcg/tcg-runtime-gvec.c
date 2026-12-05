@@ -795,10 +795,15 @@ void HELPER(gvec_shl8v)(void *d, void *a, void *b, uint32_t desc)
  */
 static int uniform_count16(void *b, intptr_t oprsz)
 {
+    static int on = -1; /* CELERITAS_VMX_INLINE=0 turns it off */
     uint64_t c, same;
     intptr_t i;
 
-    if (oprsz & 7) {
+    if (unlikely(on < 0)) {
+        const char *e = getenv("CELERITAS_VMX_INLINE");
+        on = !(e && *e == '0');
+    }
+    if (!on || (oprsz & 7)) {
         return -1;
     }
     c = *(uint16_t *)b & 15;

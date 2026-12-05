@@ -31,6 +31,9 @@ ppc-amigaos-gcc -mcrt=newlib -O2 -I$C -I$C/posix -DPERFORMANCE_RUN=1 -DITERATION
 ppc-amigaos-strip build/coremark
 ' < /dev/null
 cp "$A/cpubench" "$A/luabuild" "$A/drawers.rexx" "$A/build/"
+# avbench: the AltiVec kernels (workload altivec, G4 only)
+"$A/../altivec/build.sh" > /dev/null
+cp "$A/../altivec/build/avbench" "$A/build/"
 LUA_SHA256=9fbf5e28ef86c69858f6d3d34eccc32e911c1a28b4120ff3e84aaa70cfbf1e30
 if [ ! -d "$A/build/lua" ]; then
     curl -sSL -o "$A/build/lua-5.4.7.tar.gz" https://www.lua.org/ftp/lua-5.4.7.tar.gz
@@ -47,7 +50,7 @@ LHA=${LHA:-lha}
 if "$LHA" --help 2>&1 | grep -q "LHa for UNIX"; then
     rm -rf "$A/build/pkg" "$A/build/cpubench.lha"
     mkdir -p "$A/build/pkg/cpubench"
-    cp -r "$A/build/benchtime" "$A/build/coremark" "$A/build/cpubench" "$A/build/luabuild" \
+    cp -r "$A/build/benchtime" "$A/build/coremark" "$A/build/cpubench" "$A/build/luabuild" "$A/build/avbench" \
         "$A/build/drawers.rexx" "$A/build/lua" "$A/build/bench.mp3" "$A/build/pkg/cpubench/"
     cp "$A/README.amiga" "$A/build/pkg/cpubench/README"
     (cd "$A/build/pkg" && "$LHA" -aq ../cpubench.lha cpubench)

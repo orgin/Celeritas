@@ -101,7 +101,10 @@ needed. Each has a switch (below) to turn it off for comparisons.
 | Jump site caches | every indirect jump (`blr`, `bctr`) and every direct branch to another page remembers its last two targets and jumps straight there while they are valid; when both miss, a table shared by all jumps is checked in generated code before the full lookup |
 | Routine recognition | when code starts at a known routine (OpenSSL's AES and GCM functions as in AmiSSL 5 and 6), recognised by its machine code, the host does that call's work |
 | Lockless MMIO | device registers marked lockless (the Celeritas devices, virtio notifications) are served without QEMU's global lock |
-| AltiVec | faster `vperm` and related instructions (G4 CPUs) |
+| AltiVec | faster `vperm`, `stvebx` and uniform `vsrb` (G4 CPUs) |
+| AltiVec float on the host FPU | `vaddfp`, `vsubfp`, `vmaddfp`, `vnmsubfp`, `vminfp`, `vmaxfp`, `vrefp`, `vrsqrtefp`, the float compares (also record forms), `vctsxs`, `vctuxs`, `vcfsx`, `vcfux` and `vrfin`/`vrfiz`/`vrfip`/`vrfim` use host float arithmetic when the result is exactly what standard QEMU's softfloat gives (`vrefp`/`vrsqrtefp` are exact divisions there, not estimates): NaN operands and results, and with VSCR[NJ] set denormal results and results in the lowest normal binade, go to softfloat; denormal inputs are flushed as softfloat does. `vmaddfp`/`vnmsubfp` need a host FMA instruction (x86 FMA, AArch64). `vexptefp`/`vlogefp` stay softfloat |
+| AltiVec integer helpers | `vmhaddshs`, `vmhraddshs`, `vmladduhm`, `vmsumshm`, `vmule*`/`vmulo*` (byte and halfword), the merges, the packs, `vpkpx` and `vavg*` (byte and halfword) with host vector code (SSE4.1 on x86-64, checked at run time; NEON on AArch64); `vsldoi` is generated code instead of a helper call; QEMU's 16-bit variable shifts (`vslh`, `vsrh`, `vsrah` on x86 hosts without AVX-512) take a fast path when all counts are equal |
+| MSR[VR] out of the TB flags | on AltiVec CPUs without VSX (the G4s), the vector-unit enable bit is checked by each vector instruction at run time instead of being part of every translated block's flags; AmigaOS switches it per task, so standard QEMU translated shared code once per value |
 | Host FPU floating point | `fadd`, `fsub`, `fmul`, `fdiv`, the fused multiply-adds (each also single precision), `frsp`, `fctiw`, `fctiwz` and `fcmpu` run on the host FPU, each as one helper call instead of four, when the result is exactly softfloat's: no FP exception enabled, round to nearest, operands zero or normal (exponent within ±480), results not infinite or near the denormal range. Inexact (FPSCR FI, XX) is found exactly with error-free transformations, so FPRF, FI, FX and XX are as standard QEMU sets them. Everything else (NaNs, infinities, denormals, enabled exceptions, other rounding modes) is done by softfloat as before |
 | Inline single-precision loads and stores | the single/double conversion of `lfs`, `lfsx`, `lfsu`, `stfs` and their forms is generated code instead of a helper call; denormals (and stores of doubles below the single normal range) still use the helper |
 
@@ -150,6 +153,9 @@ diagnosis.
 | `CELERITAS_IDLE=0` | idle detection |
 | `CELERITAS_FPCONV=0` | inline single-precision load/store conversion (`=check`: run the helper as well and abort on a difference) |
 | `CELERITAS_HARDFLOAT=0` | floating point on the host FPU (`=check`: run softfloat as well, abort with the operands on any difference, and print at exit how many operations were done and how many took the fast path); off by itself on x86 hosts without FMA and on hosts other than x86 and AArch64 |
+| `CELERITAS_VFLOAT=0` | AltiVec float on the host FPU (`=check`: run softfloat as well, abort with the operands on any difference, print at exit how often the host path was taken) |
+| `CELERITAS_VMX_INLINE=0` | AltiVec integer helpers with host vector code and inline `vsldoi` (`=check`: the helpers also run the standard code and abort on a difference) |
+| `CELERITAS_VR_RUNTIME=0` | MSR[VR] in the TB flags as in standard QEMU (instead of the run-time check) |
 | `CELERITAS_FDC_EDGE=0` | the floppy controller's fresh interrupt edge (see Devices: floppy controller) |
 | `CELERITAS_FDC_ST0=0` | the floppy controller's normal ST0 after seeks |
 | `CELERITAS_FDC_PIO=0` | the floppy controller's end-of-track result for non-DMA transfers |
