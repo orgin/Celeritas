@@ -19,7 +19,9 @@ SPDX-License-Identifier: GPL-2.0-or-later
 """
 import argparse, configparser, datetime, os, re, statistics, subprocess, sys
 
-WORKLOADS = ["boot", "coremark", "gcc", "mp3", "drawers", "odyssey"]
+# gcc2, drawers2, odyssey2: the same work again in the same boot (the repeat:
+# translations made, steady state) next to the first run (translation-heavy)
+WORKLOADS = ["boot", "coremark", "gcc", "gcc2", "mp3", "drawers", "drawers2", "odyssey", "odyssey2"]
 # the real-hardware kit's own scripts (config "kit"), shown next to the harness's numbers
 KIT = ["kit-gcc", "kit-mp3", "kit-drawers"]
 HIGHER_BETTER = {"coremark"}
@@ -97,8 +99,9 @@ def run_boot(cfg, out, rnd, name, qemu, workloads):
         guest(cfg, c)
     wl = [w for w in workloads if w in WORKLOADS and w != "boot"]
     # Odyssey stays running: it goes last, after the kit scripts
-    if [w for w in wl if w != "odyssey"]:
-        guest(cfg, "Execute CPUBENCH:cpubench " + " ".join(w for w in wl if w != "odyssey"), 3600)
+    ody = [w for w in wl if w.startswith("odyssey")]
+    if [w for w in wl if w not in ody]:
+        guest(cfg, "Execute CPUBENCH:cpubench " + " ".join(w for w in wl if w not in ody), 3600)
     kit = [l.split(":", 1) for l in cfg.get("kit", "").splitlines() if ":" in l]
     for kname, kcmd in kit:
         kname = kname.strip()
@@ -110,9 +113,9 @@ def run_boot(cfg, out, rnd, name, qemu, workloads):
             runs.append(f"RUN {rnd} {name} {kname} {km.group(1)}")
         else:
             log(out, f"# round {rnd} {name} {kname}: no time: {ko.strip()[-200:]}")
-    if "odyssey" in wl:
+    if ody:
         guest(cfg, "Copy T:cpubench.log T:cpubench.log1 >NIL:")
-        guest(cfg, "Execute CPUBENCH:cpubench odyssey", 3600)
+        guest(cfg, "Execute CPUBENCH:cpubench " + " ".join(ody), 3600)
         guest(cfg, "Join T:cpubench.log1 T:cpubench.log AS T:cpubench.log2 >NIL:")
         guest(cfg, "Copy T:cpubench.log2 T:cpubench.log >NIL:")
     # the results from the log file: a program started with Run (Odyssey)
