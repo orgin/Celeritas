@@ -234,3 +234,83 @@ version must give the same IEEE results under the same flush rules. With
 no AltiVec in the workloads, the measured upper bound of host SIMD
 versions is ~0% today (AltiVec helpers 0.00-0.01% of vCPU time in the G4
 profiles of drawers, Odyssey and MP3).
+
+### Step 6 with our own AltiVec code (`amigaos/bench/altivec`)
+
+Since no installed program uses AltiVec, `avbench` (in
+`amigaos/bench/altivec`) supplies it: 25 kernels, each in scalar C and with
+AltiVec intrinsics on the same input (memory copy/fill/unaligned
+load/store, strlen, saturating integer arithmetic, pack/unpack,
+compare/select, rotates/shifts, vperm byte swap, a Q15 FIR over vsldoi
+windows, vector float arithmetic, estimates, conversions and compares,
+alpha blending, pixel-format conversion, float FIR and biquad filters, an
+8x8 integer IDCT, matrix work and an MP3-style polyphase synthesis), plus
+an exactness mode that runs every G4 AltiVec instruction over edge cases
+(207 hashes). Measured 2026-12-05 in the VM, `-cpu 7457_v1.2`, best of 3:
+
+- **Exactness:** all 207 hashes, and every result hash of the benchmark,
+  are identical on standard QEMU 11.0.1 and Celeritas main.
+- **Total time of the AltiVec kernels:** standard QEMU 3.54 s, Celeritas
+  main 3.08 s; the scalar versions 13.09 s vs 9.71 s (main's FPU
+  hardfloat). On main the vector-float kernels are now slower than their
+  scalar versions (saxpy 0.81x, gamma 0.62x): every vector float operation
+  is a helper call looping over four softfloat operations, while scalar
+  floating point runs on the host FPU.
+
+Where the time of each AltiVec kernel goes on Celeritas main (`perf` of
+the guest's QEMU, all threads, one kernel per recording; "helpers" are
+out-of-line vector helpers, including QEMU's generic gvec helpers and
+vperm; the bound is the speed-up if helpers and softfloat cost nothing):
+
+| Kernel | ms | generated code | vector helpers | softfloat | upper bound | hottest |
+| --- | --- | --- | --- | --- | --- | --- |
+| copy | 164 | 83% | 0% | 0% | 1.0x | generated code |
+| copy-u | 44 | 41% | 28% | 0% | 1.4x | vperm 25% |
+| store-u | 72 | 44% | 31% | 0% | 1.4x | vperm 30% |
+| fill | 117 | 79% | 2% | 0% | 1.0x | generated code |
+| strlen | 104 | 74% | 6% | 0% | 1.1x | generated code |
+| adds-u8 | 157 | 83% | 1% | 0% | 1.0x | generated code |
+| mix-s16 | 158 | 47% | 38% | 0% | 1.6x | vmhaddshs 37% |
+| pack | 153 | 24% | 57% | 0% | 2.4x | vpkshus 30%, 16-bit shifts 10%, merges 15% |
+| select | 157 | 58% | 25% | 0% | 1.3x | 16-bit arithmetic shift 24% |
+| mixhash | 138 | 80% | 1% | 0% | 1.0x | generated code |
+| bswap | 44 | 37% | 30% | 0% | 1.4x | vperm 28% |
+| fir-s16 | 164 | 13% | 70% | 0% | 3.5x | vsldoi 44%, vmhraddshs 27% |
+| saxpy | 174 | 12% | 9% | 64% | 3.8x | vmaxfp/vminfp 35% |
+| recip | 148 | 10% | 14% | 56% | 3.3x | vmaddfp 47% |
+| gamma | 126 | 8% | 2% | 72% | 4.0x | vlogefp 21%, vexptefp 38% |
+| conv | 169 | 11% | 12% | 58% | 3.6x | vctsxs, vcfsx |
+| fcmp | 169 | 20% | 26% | 35% | 2.7x | float compares |
+| blend | 117 | 24% | 46% | 0% | 1.9x | vmuleub/vmuloub 32%, 16-bit shifts 14% |
+| pixfmt | 147 | 56% | 28% | 0% | 1.4x | vpkpx 13%, merges, vpkuwum |
+| fir-f | 154 | 13% | 28% | 36% | 3.0x | vmaddfp 47%, vsldoi 19% |
+| biquad | 147 | 13% | 14% | 53% | 3.1x | vmaddfp/vnmsubfp |
+| idct | 156 | 32% | 50% | 0% | 2.0x | vmhraddshs 44% |
+| xform | 151 | 13% | 10% | 32% | 1.8x | vmaddfp 40%, softmmu slow path 14% |
+| matmul | 151 | 26% | 11% | 38% | 2.0x | vmaddfp 48% |
+| synth | 136 | 19% | 13% | 49% | 2.6x | vmaddfp 53% |
+
+The rest is QEMU's other threads and the kernel (about 7%), TB lookup and
+the softmmu slow path (2-4%, xform 14%: its two 64 KB buffers collide in
+the soft TLB). So:
+
+- **Vector float on the host** (vaddfp, vsubfp, vmaddfp, vnmsubfp,
+  vrefp, vrsqrtefp, vmaxfp, vminfp, the float compares, vctsxs/vctuxs,
+  vcfsx/vcfux, vrfi*): 33-72% of the float kernels, bound 1.8-4.0x;
+  realistically less, the helper call stays. vexptefp/vlogefp are
+  softfloat's own algorithms (no host equivalent with the same results):
+  only gamma uses them.
+- **Out-of-line integer helpers** (vsldoi, vmhaddshs/vmhraddshs,
+  vmule*/vmulo*, packs, merges, the 16-bit variable shifts of QEMU's gvec
+  fallback): 25-70% of the integer kernels, bound 1.3-3.5x. vsldoi can be
+  inline TCG code on every host; the others become SSE versions behind a
+  run-time check.
+- **vperm** (already an SSSE3 helper): 25-30% of the unaligned and
+  permute kernels, bound 1.4x; inline code needs a TCG shuffle operation.
+- **MSR[VR] in the TB flags:** costs no AltiVec time but makes every G4
+  translate shared code once per MSR[VR] value; bound = the measured G4 vs
+  G3 gap (drawers 12%, boot 1.3%, Odyssey 2%).
+
+For everyday software today the bound stays ~0% (no AltiVec users); for
+AltiVec code like these kernels it is 1.0-4.0x per kernel, about 2x over
+the whole set.
