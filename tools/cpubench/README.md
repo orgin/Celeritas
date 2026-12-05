@@ -12,6 +12,11 @@ changes (and real machines):
 | drawers | ARexx: Workbench opens and closes ten drawers ten times, until drawn | seconds |
 | odyssey | Odyssey 4.1 loading a saved Wikipedia page from a local web server, until drawn | seconds |
 
+`gcc2`, `drawers2` and `odyssey2` repeat the workload right after the first
+run in the same boot: the first run includes translating the guest code
+(cold), the repeat shows the steady state (warm). The harness runs both;
+the guest script's default (what testers run) is the cold set.
+
 The guest side lives in `amigaos/bench/cpubench` (`build.sh` builds it into
 `amigaos/bench/cpubench/build`). Every workload is timed inside the guest by
 `benchtime`, the same way on emulators and on real machines; see
@@ -51,6 +56,10 @@ The machine-specific parts are shell hooks in the INI file:
   the guest, ...), logged before and after the run. A setup that changed
   in between makes the run invalid.
 - `native`: the native host numbers for the table (below).
+- `kit_drawer` and `kit`: optional, the real-hardware testers' own ARexx
+  scripts, run in the same boot after the other workloads and shown as
+  `kit-*` rows (each prints its own time), to check that their numbers and
+  the harness's agree.
 
 The guest needs gcc 8.3.0 with the SDK, mpg123 and Odyssey 4.1 installed, and
 the page served at the URL (10.0.2.2 is the host in QEMU's user-mode network;
