@@ -191,7 +191,7 @@ active (3D, blob, interrupts, compositor, 0 host errors) and Seascape runs
 at the same speed as on the G3 (two runs each: 220-244 fps G4, 217-246 fps
 G3). One of three G4 benchmark boots in the VM hung inside a workload
 script (no answer for 30 minutes; the harness dropped that boot); none of
-the 50 G3 boots in the VM did that today (one G3 boot on the host hung the
+about 45 G3 boots in the VM did that today (one G3 boot on the host hung the
 same way), so this is not shown to be G4-specific.
 
 **Who uses AltiVec?** In the benchmark set, nobody: the plugin counts
