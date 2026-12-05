@@ -1485,6 +1485,48 @@ static void fdctrl_stop_transfer(FDCtrl *fdctrl, uint8_t status0,
     fdctrl_raise_irq(fdctrl);
 }
 
+/*
+ * Celeritas (2026-12-05): the end of a non-DMA (PIO) read or write. Without
+ * DMA there is no terminal count, so an 8272/82077-family controller only
+ * stops at the end of the track (EOT): it reports abnormal termination
+ * (ST0 IC 01) with End of Cylinder (ST1 EN), and C/H/R name the sector after
+ * the last one transferred (MT 0: next cylinder, sector 1; MT 1: the other
+ * head, or the next cylinder after head 1). Standard QEMU reported a normal
+ * end with R = EOT. AmigaOS's a1floppy.device transfers in PIO mode and
+ * judged every read failed ("read error on disk block 0"). A PIO write that
+ * ended at EOT also never reached its result phase: the seek past the last
+ * sector failed first. CELERITAS_FDC_PIO=0 keeps the old behaviour.
+ */
+static bool fdctrl_pio_eot(void)
+{
+    static int on = -1;
+
+    if (on < 0) {
+        const char *e = getenv("CELERITAS_FDC_PIO");
+        on = !(e && e[0] == '0');
+    }
+    return on;
+}
+
+static void fdctrl_stop_pio_transfer(FDCtrl *fdctrl)
+{
+    FDrive *cur_drv = get_cur_drv(fdctrl);
+
+    if (!fdctrl_pio_eot()) {
+        fdctrl_stop_transfer(fdctrl, 0x00, 0x00, 0x00);
+        return;
+    }
+    fdctrl->status0 &= ~FD_SR0_RDYCHG;
+    fdctrl_stop_transfer(fdctrl, FD_SR0_ABNTERM, FD_SR1_EC, 0x00);
+    if (FD_MULTI_TRACK(fdctrl->data_state) && cur_drv->head == 0) {
+        fdctrl->fifo[4] = 1;
+    } else {
+        fdctrl->fifo[3] = cur_drv->track + 1;
+        fdctrl->fifo[4] = FD_MULTI_TRACK(fdctrl->data_state) ? 0 : cur_drv->head;
+    }
+    fdctrl->fifo[5] = 1;
+}
+
 /* Prepare a data transfer (either DMA or FIFO) */
 static void fdctrl_start_transfer(FDCtrl *fdctrl, int direction)
 {
@@ -1777,7 +1819,7 @@ static uint32_t fdctrl_read_data(FDCtrl *fdctrl)
 
         if (++fdctrl->data_pos == fdctrl->data_len) {
             fdctrl->msr &= ~FD_MSR_RQM;
-            fdctrl_stop_transfer(fdctrl, 0x00, 0x00, 0x00);
+            fdctrl_stop_pio_transfer(fdctrl);
         }
         break;
 
@@ -2025,6 +2067,31 @@ static void fdctrl_handle_sense_drive_status(FDCtrl *fdctrl, int direction)
     fdctrl_to_result_phase(fdctrl, 1);
 }
 
+/*
+ * Celeritas (2026-12-05): ST0 after a seek or recalibrate. Its interrupt code
+ * (bits 7-6) tells how that command ended, and QEMU's seeks always end
+ * normally (IC 00). Standard QEMU ORs the seek-end bit onto whatever ST0
+ * held: 0xc0 ("ready changed") after a reset or after any SENSE INTERRUPT
+ * STATUS, so a recalibrate reads back as 0xe0. AmigaOS's a1floppy.device
+ * takes that as a failed recalibrate, marks the drive as absent, and every
+ * OpenDevice of it fails (Mount FD0: says "Error -1"). Now the interrupt code
+ * is cleared before the seek end is set. CELERITAS_FDC_ST0=0 keeps the old
+ * behaviour.
+ */
+static void fdctrl_seek_end(FDCtrl *fdctrl)
+{
+    static int fresh = -1;
+
+    if (fresh < 0) {
+        const char *e = getenv("CELERITAS_FDC_ST0");
+        fresh = !(e && e[0] == '0');
+    }
+    if (fresh) {
+        fdctrl->status0 &= ~FD_SR0_RDYCHG;
+    }
+    fdctrl->status0 |= FD_SR0_SEEK;
+}
+
 static void fdctrl_handle_recalibrate(FDCtrl *fdctrl, int direction)
 {
     FDrive *cur_drv;
@@ -2034,7 +2101,7 @@ static void fdctrl_handle_recalibrate(FDCtrl *fdctrl, int direction)
     fd_recalibrate(cur_drv);
     fdctrl_to_command_phase(fdctrl);
     /* Raise Interrupt */
-    fdctrl->status0 |= FD_SR0_SEEK;
+    fdctrl_seek_end(fdctrl);
     fdctrl_raise_irq(fdctrl);
 }
 
@@ -2074,7 +2141,7 @@ static void fdctrl_handle_seek(FDCtrl *fdctrl, int direction)
      */
     fd_seek(cur_drv, cur_drv->head, fdctrl->fifo[2], cur_drv->sect, 1);
     /* Raise Interrupt */
-    fdctrl->status0 |= FD_SR0_SEEK;
+    fdctrl_seek_end(fdctrl);
     fdctrl_raise_irq(fdctrl);
 }
 
@@ -2149,7 +2216,7 @@ static void fdctrl_handle_relative_seek_in(FDCtrl *fdctrl, int direction)
     }
     fdctrl_to_command_phase(fdctrl);
     /* Raise Interrupt */
-    fdctrl->status0 |= FD_SR0_SEEK;
+    fdctrl_seek_end(fdctrl);
     fdctrl_raise_irq(fdctrl);
 }
 
@@ -2167,7 +2234,7 @@ static void fdctrl_handle_relative_seek_out(FDCtrl *fdctrl, int direction)
     }
     fdctrl_to_command_phase(fdctrl);
     /* Raise Interrupt */
-    fdctrl->status0 |= FD_SR0_SEEK;
+    fdctrl_seek_end(fdctrl);
     fdctrl_raise_irq(fdctrl);
 }
 
@@ -2275,7 +2342,9 @@ static void fdctrl_write_data(FDCtrl *fdctrl, uint32_t value)
                                fd_sector(cur_drv));
                 break;
             }
-            if (!fdctrl_seek_to_next_sect(fdctrl, cur_drv)) {
+            /* Celeritas: not past the last sector (see fdctrl_pio_eot) */
+            if (!(fdctrl_pio_eot() && fdctrl->data_pos == fdctrl->data_len) &&
+                !fdctrl_seek_to_next_sect(fdctrl, cur_drv)) {
                 FLOPPY_DPRINTF("error seeking to next sector %d\n",
                                fd_sector(cur_drv));
                 break;
@@ -2284,7 +2353,7 @@ static void fdctrl_write_data(FDCtrl *fdctrl, uint32_t value)
 
         /* Switch to result phase when done with the transfer */
         if (fdctrl->data_pos == fdctrl->data_len) {
-            fdctrl_stop_transfer(fdctrl, 0x00, 0x00, 0x00);
+            fdctrl_stop_pio_transfer(fdctrl);
         }
         break;
 

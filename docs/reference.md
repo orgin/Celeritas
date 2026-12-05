@@ -109,6 +109,13 @@ needed. Each has a switch (below) to turn it off for comparisons.
 
 When the floppy controller raises an interrupt while an earlier one is still pending, Celeritas lowers and raises the line again, so the edge-triggered 8259 sees it. AmigaOS's a1floppy.device resets the controller without sending SENSE INTERRUPT STATUS for the reset interrupt; with standard QEMU the line then stays high, the interrupt of the following RECALIBRATE is lost, and the driver waits for its timeout, about 5 s per drive at every boot. Drivers that sense every interrupt see no difference. `CELERITAS_FDC_EDGE=0` turns it off.
 
+Two more differences from what a1floppy.device expects kept floppy disks from working at all with standard QEMU:
+
+- **ST0 after a seek or recalibrate.** Standard QEMU ORs the seek-end bit onto the previous ST0, which holds 0xc0 ("ready changed") after a reset or after any SENSE INTERRUPT STATUS, so a recalibrate reads back as 0xe0. a1floppy.device takes that as a failed recalibrate and marks the drive as absent; `Mount` then fails with "Error -1". Celeritas reports a normal seek end (0x20). `CELERITAS_FDC_ST0=0` turns it off.
+- **The end of a non-DMA transfer.** a1floppy.device reads and writes in PIO (non-DMA) mode. Without DMA there is no terminal count, so the controller stops at the end of the track and, on real hardware, reports abnormal termination with End of Cylinder and the sector after the last one. Standard QEMU reported a normal end, and a1floppy.device judged every read failed ("read error on disk block 0"); a PIO write that ended at the end of a track never finished at all. `CELERITAS_FDC_PIO=0` turns it off.
+
+Using floppy images: attach one with `-drive if=floppy,format=raw,file=disk.img,index=0,id=fd0` (1.44 MB HD or 720 KB DD PC format). FD0: (and FD1:) are mounted at boot when the drives are found; a 720 KB disk needs a mount entry with `BlocksPerTrack = 9`. Swap disks with the monitor (`eject -f fd0`, `change fd0 other.img raw`) and then `DiskChange FD0:` in AmigaOS: a1floppy.device does not watch for disk changes by itself, and a PC floppy controller has no disk-change interrupt. Amiga-format disks (ADF contents, 11 sectors per track) cannot be read: the AmigaOne's PC-style controller and a1floppy.device use PC formats.
+
 ## Display
 
 - **Refresh rate (SDL):** `-display sdl` passes the refresh rate of the
@@ -142,6 +149,8 @@ diagnosis.
 | `CELERITAS_FPCONV=0` | inline single-precision load/store conversion (`=check`: run the helper as well and abort on a difference) |
 | `CELERITAS_HARDFLOAT=0` | floating point on the host FPU (`=check`: run softfloat as well, abort with the operands on any difference, and print at exit how many operations were done and how many took the fast path); off by itself on x86 hosts without FMA and on hosts other than x86 and AArch64 |
 | `CELERITAS_FDC_EDGE=0` | the floppy controller's fresh interrupt edge (see Devices: floppy controller) |
+| `CELERITAS_FDC_ST0=0` | the floppy controller's normal ST0 after seeks |
+| `CELERITAS_FDC_PIO=0` | the floppy controller's end-of-track result for non-DMA transfers |
 | `CELERITAS_TB_SITES=0` | all jump site caches |
 | `CELERITAS_TB_SITES_DIRECT=0` | the caches on direct branches to another page |
 | `CELERITAS_TB_TABLE=0` | the shared jump table |
