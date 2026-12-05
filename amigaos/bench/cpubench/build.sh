@@ -3,7 +3,8 @@
 # Docker image (walkero/amigagccondocker:os4-gcc15-3.7.0): benchtime and
 # CoreMark (fetched at a fixed commit, unmodified, its POSIX port), and adds
 # the inputs: the Lua 5.4.7 sources (checked tarball) and the test MP3
-# (make_mp3.py, needs lame).
+# (bench.mp3: 240 s of generated sound, 192 kbit/s, CC0; the file the
+# real-hardware testers use).
 # Output: build/ (the drawer the harness copies to RAM:cpubench) and, when
 # LHa for UNIX is installed (LHA=path, default lha; Lhasa only extracts),
 # build/cpubench.lha (the same drawer for real machines).
@@ -40,15 +41,14 @@ if [ ! -d "$A/build/lua" ]; then
     cp "$A/build/lua-5.4.7/README" "$A/build/lua/README.lua"
     rm -rf "$A/build/lua-5.4.7" "$A/build/lua-5.4.7.tar.gz"
 fi
-if [ ! -f "$A/build/cpubench.mp3" ]; then
-    python3 "$A/make_mp3.py" "$A/build/cpubench.mp3"
-fi
+rm -f "$A/build/cpubench.mp3"
+cp "$A/bench.mp3" "$A/build/bench.mp3"
 LHA=${LHA:-lha}
 if "$LHA" --help 2>&1 | grep -q "LHa for UNIX"; then
     rm -rf "$A/build/pkg" "$A/build/cpubench.lha"
     mkdir -p "$A/build/pkg/cpubench"
     cp -r "$A/build/benchtime" "$A/build/coremark" "$A/build/cpubench" "$A/build/luabuild" \
-        "$A/build/drawers.rexx" "$A/build/lua" "$A/build/cpubench.mp3" "$A/build/pkg/cpubench/"
+        "$A/build/drawers.rexx" "$A/build/lua" "$A/build/bench.mp3" "$A/build/pkg/cpubench/"
     cp "$A/README.amiga" "$A/build/pkg/cpubench/README"
     (cd "$A/build/pkg" && "$LHA" -aq ../cpubench.lha cpubench)
     rm -rf "$A/build/pkg"

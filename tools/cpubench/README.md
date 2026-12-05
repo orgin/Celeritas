@@ -8,7 +8,7 @@ changes (and real machines):
 | boot | QEMU start to the guest being ready (`[MCPd] ready` on the serial log, or whatever your boot hook waits for) | seconds |
 | coremark | EEMBC CoreMark, integer CPU (gcc 15 -O2, newlib) | iterations/s (higher is better) |
 | gcc | gcc 8.3.0 (AmigaOS SDK 53.34) compiling the 32 Lua 5.4.7 sources with -O2, from RAM: | seconds |
-| mp3 | mpg123 `-t` decoding a 4 min 256 kbit/s MP3 (synthetic, `make_mp3.py`) | seconds |
+| mp3 | mpg123 `-t` decoding `bench.mp3` (240 s of generated sound, 192 kbit/s CBR, CC0) | seconds |
 | drawers | ARexx: Workbench opens and closes ten drawers ten times, until drawn | seconds |
 | odyssey | Odyssey 4.1 loading a saved Wikipedia page from a local web server, until drawn | seconds |
 
@@ -64,7 +64,7 @@ The native column runs the same operation on the host, single-threaded:
   (posix port), its iterations/s;
 - gcc: the host's gcc compiling the same 32 Lua sources with `-O2`
   (a different compiler version and target: an indication, not a match);
-- mp3: the host's mpg123 `-t -q` on `cpubench.mp3` (its default decoder).
+- mp3: the host's mpg123 `-t -q` on `bench.mp3` (its default decoder).
 
 Boot, drawers and Odyssey have no native counterpart.
 

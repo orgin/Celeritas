@@ -10,7 +10,7 @@
 ;   SetEnv CPUBENCH_ODYSSEY <Odyssey binary>
 ;   SetEnv CPUBENCH_URL   <the test page URL>
 ; Optional: CPUBENCH_LUA (default CPUBENCH:lua), CPUBENCH_MP3 (default
-; CPUBENCH:cpubench.mp3).
+; CPUBENCH:bench.mp3).
 ; WHICH: any of coremark gcc mp3 drawers odyssey (default: all, in this
 ; order; odyssey stays open afterwards).
 ; SPDX-License-Identifier: GPL-2.0-or-later
@@ -24,7 +24,7 @@ If NOT EXISTS ENV:CPUBENCH_LUA
   SetEnv CPUBENCH_LUA CPUBENCH:lua
 EndIf
 If NOT EXISTS ENV:CPUBENCH_MP3
-  SetEnv CPUBENCH_MP3 CPUBENCH:cpubench.mp3
+  SetEnv CPUBENCH_MP3 CPUBENCH:bench.mp3
 EndIf
 Search ENV:cpubench_which " coremark " QUIET >NIL:
 If NOT WARN

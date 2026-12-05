@@ -12,7 +12,7 @@ Contents
   coremark       EEMBC CoreMark (unmodified, POSIX port, gcc -O2)
   luabuild       compiles the 32 Lua 5.4.7 sources (in lua/) with gcc -O2
   drawers.rexx   opens and closes ten Workbench drawers ten times
-  cpubench.mp3   a synthetic 4 min MP3 (256 kbit/s, made for this test)
+  bench.mp3      4 min of generated sound, 192 kbit/s (CC0, made for this test)
 
 You also need
 -------------
