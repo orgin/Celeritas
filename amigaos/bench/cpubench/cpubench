@@ -1,0 +1,56 @@
+.KEY WHICH/M
+.BRA {
+.KET }
+; cpubench: the Celeritas CPU benchmark set, run inside AmigaOS 4.
+; Prints one "CPUBENCH name secs=S rc=N" line per workload, also collected
+; in T:cpubench.log (with the CoreMark score). Before running it:
+;   Assign CPUBENCH: <this drawer>
+;   SetEnv CPUBENCH_GCC   <gcc 8.3.0 driver, e.g. SDK:gcc/bin/gcc>
+;   SetEnv CPUBENCH_MPG123 <mpg123 binary>
+;   SetEnv CPUBENCH_ODYSSEY <Odyssey binary>
+;   SetEnv CPUBENCH_URL   <the test page URL>
+; Optional: CPUBENCH_LUA (default CPUBENCH:lua), CPUBENCH_MP3 (default
+; CPUBENCH:cpubench.mp3).
+; WHICH: any of coremark gcc mp3 drawers odyssey (default: all, in this
+; order; odyssey stays open afterwards).
+; SPDX-License-Identifier: GPL-2.0-or-later
+Set w "[ {WHICH} ]"
+If "{WHICH}" EQ ""
+  Set w "[ coremark gcc mp3 drawers odyssey ]"
+EndIf
+Echo "$w" NOLINE >ENV:cpubench_which
+Delete T:cpubench.log QUIET >NIL:
+If NOT EXISTS ENV:CPUBENCH_LUA
+  SetEnv CPUBENCH_LUA CPUBENCH:lua
+EndIf
+If NOT EXISTS ENV:CPUBENCH_MP3
+  SetEnv CPUBENCH_MP3 CPUBENCH:cpubench.mp3
+EndIf
+Search ENV:cpubench_which " coremark " QUIET >NIL:
+If NOT WARN
+  CPUBENCH:benchtime QUIET=0 OUT=T:coremark.out coremark CPUBENCH:coremark
+  Search T:coremark.out "Iterations/Sec" NONUM
+  Search T:coremark.out "Iterations/Sec" NONUM >>T:cpubench.log
+  Search T:coremark.out "Correct operation validated" QUIET >NIL:
+  If WARN
+    Echo "CPUBENCH coremark-invalid"
+    Echo "CPUBENCH coremark-invalid" >>T:cpubench.log
+  EndIf
+EndIf
+Search ENV:cpubench_which " gcc " QUIET >NIL:
+If NOT WARN
+  CPUBENCH:benchtime QUIET=0 OUT=T:gcc.out gcc Execute CPUBENCH:luabuild
+EndIf
+Search ENV:cpubench_which " mp3 " QUIET >NIL:
+If NOT WARN
+  CPUBENCH:benchtime QUIET=0 OUT=T:mp3.out mp3 $CPUBENCH_MPG123 -t -q $CPUBENCH_MP3
+EndIf
+Search ENV:cpubench_which " drawers " QUIET >NIL:
+If NOT WARN
+  CPUBENCH:benchtime drawers RX CPUBENCH:drawers.rexx
+EndIf
+Search ENV:cpubench_which " odyssey " QUIET >NIL:
+If NOT WARN
+  CPUBENCH:benchtime MAXWAIT=180 odyssey Run >NIL: $CPUBENCH_ODYSSEY $CPUBENCH_URL
+EndIf
+Delete ENV:cpubench_which QUIET >NIL:

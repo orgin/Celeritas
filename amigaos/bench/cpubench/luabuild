@@ -1,0 +1,36 @@
+.KEY DUMMY
+; luabuild: compiles the 32 Lua 5.4.7 sources with -O2 (cpubench "gcc")
+MakeDir RAM:luao >NIL:
+$CPUBENCH_GCC -O2 -c $CPUBENCH_LUA/lapi.c -o RAM:luao/lapi.o
+$CPUBENCH_GCC -O2 -c $CPUBENCH_LUA/lauxlib.c -o RAM:luao/lauxlib.o
+$CPUBENCH_GCC -O2 -c $CPUBENCH_LUA/lbaselib.c -o RAM:luao/lbaselib.o
+$CPUBENCH_GCC -O2 -c $CPUBENCH_LUA/lcode.c -o RAM:luao/lcode.o
+$CPUBENCH_GCC -O2 -c $CPUBENCH_LUA/lcorolib.c -o RAM:luao/lcorolib.o
+$CPUBENCH_GCC -O2 -c $CPUBENCH_LUA/lctype.c -o RAM:luao/lctype.o
+$CPUBENCH_GCC -O2 -c $CPUBENCH_LUA/ldblib.c -o RAM:luao/ldblib.o
+$CPUBENCH_GCC -O2 -c $CPUBENCH_LUA/ldebug.c -o RAM:luao/ldebug.o
+$CPUBENCH_GCC -O2 -c $CPUBENCH_LUA/ldo.c -o RAM:luao/ldo.o
+$CPUBENCH_GCC -O2 -c $CPUBENCH_LUA/ldump.c -o RAM:luao/ldump.o
+$CPUBENCH_GCC -O2 -c $CPUBENCH_LUA/lfunc.c -o RAM:luao/lfunc.o
+$CPUBENCH_GCC -O2 -c $CPUBENCH_LUA/lgc.c -o RAM:luao/lgc.o
+$CPUBENCH_GCC -O2 -c $CPUBENCH_LUA/linit.c -o RAM:luao/linit.o
+$CPUBENCH_GCC -O2 -c $CPUBENCH_LUA/liolib.c -o RAM:luao/liolib.o
+$CPUBENCH_GCC -O2 -c $CPUBENCH_LUA/llex.c -o RAM:luao/llex.o
+$CPUBENCH_GCC -O2 -c $CPUBENCH_LUA/lmathlib.c -o RAM:luao/lmathlib.o
+$CPUBENCH_GCC -O2 -c $CPUBENCH_LUA/lmem.c -o RAM:luao/lmem.o
+$CPUBENCH_GCC -O2 -c $CPUBENCH_LUA/loadlib.c -o RAM:luao/loadlib.o
+$CPUBENCH_GCC -O2 -c $CPUBENCH_LUA/lobject.c -o RAM:luao/lobject.o
+$CPUBENCH_GCC -O2 -c $CPUBENCH_LUA/lopcodes.c -o RAM:luao/lopcodes.o
+$CPUBENCH_GCC -O2 -c $CPUBENCH_LUA/loslib.c -o RAM:luao/loslib.o
+$CPUBENCH_GCC -O2 -c $CPUBENCH_LUA/lparser.c -o RAM:luao/lparser.o
+$CPUBENCH_GCC -O2 -c $CPUBENCH_LUA/lstate.c -o RAM:luao/lstate.o
+$CPUBENCH_GCC -O2 -c $CPUBENCH_LUA/lstring.c -o RAM:luao/lstring.o
+$CPUBENCH_GCC -O2 -c $CPUBENCH_LUA/lstrlib.c -o RAM:luao/lstrlib.o
+$CPUBENCH_GCC -O2 -c $CPUBENCH_LUA/ltable.c -o RAM:luao/ltable.o
+$CPUBENCH_GCC -O2 -c $CPUBENCH_LUA/ltablib.c -o RAM:luao/ltablib.o
+$CPUBENCH_GCC -O2 -c $CPUBENCH_LUA/ltm.c -o RAM:luao/ltm.o
+$CPUBENCH_GCC -O2 -c $CPUBENCH_LUA/lundump.c -o RAM:luao/lundump.o
+$CPUBENCH_GCC -O2 -c $CPUBENCH_LUA/lutf8lib.c -o RAM:luao/lutf8lib.o
+$CPUBENCH_GCC -O2 -c $CPUBENCH_LUA/lvm.c -o RAM:luao/lvm.o
+$CPUBENCH_GCC -O2 -c $CPUBENCH_LUA/lzio.c -o RAM:luao/lzio.o
+Delete RAM:luao ALL QUIET >NIL:

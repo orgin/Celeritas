@@ -1,0 +1,81 @@
+# cpubench: the CPU benchmark set
+
+A fixed set of everyday AmigaOS 4 workloads for comparing CPU-emulation
+changes (and real machines):
+
+| Workload | What runs | Result |
+| --- | --- | --- |
+| boot | QEMU start to the guest being ready (`[MCPd] ready` on the serial log, or whatever your boot hook waits for) | seconds |
+| coremark | EEMBC CoreMark, integer CPU (gcc 15 -O2, newlib) | iterations/s (higher is better) |
+| gcc | gcc 8.3.0 (AmigaOS SDK 53.34) compiling the 32 Lua 5.4.7 sources with -O2, from RAM: | seconds |
+| mp3 | mpg123 `-t` decoding a 4 min 256 kbit/s MP3 (synthetic, `make_mp3.py`) | seconds |
+| drawers | ARexx: Workbench opens and closes ten drawers ten times, until drawn | seconds |
+| odyssey | Odyssey 4.1 loading a saved Wikipedia page from a local web server, until drawn | seconds |
+
+The guest side lives in `amigaos/bench/cpubench` (`build.sh` builds it into
+`amigaos/bench/cpubench/build`). Every workload is timed inside the guest by
+`benchtime`, the same way on emulators and on real machines; see
+`amigaos/bench/cpubench/README.amiga` for how the "until drawn" part works.
+
+## Running it on emulators
+
+`cpubench.py CONFIG` boots each variant (a QEMU binary) and runs the set.
+Rounds alternate the order of the variants (A B, B A, A B, ...), so slow drifts
+of the host hit every variant alike. Use at least 3 rounds; the table gives
+the mean, the standard deviation, the change against the first variant and,
+for workloads with a native counterpart, the distance to the host.
+
+```
+amigaos/bench/cpubench/build.sh
+cp tools/cpubench/example.ini ~/my-cpubench.ini   # fill in the hooks
+tools/cpubench/cpubench.py ~/my-cpubench.ini
+tools/cpubench/cpubench.py ~/my-cpubench.ini --table cpubench-results.txt
+tools/cpubench/cpubench.py ~/my-cpubench.ini --variant new=build/qemu-system-ppc --rounds 1
+```
+
+The machine-specific parts are shell hooks in the INI file:
+
+- `boot`: starts QEMU (`$QEMU`) with the guest disks (fresh overlays or
+  `-snapshot`, so each boot starts from the same state), waits until the guest
+  takes commands, prints `boot SECONDS`.
+- `stop`: quits QEMU normally (QMP `quit` or SIGTERM; a profile-generating
+  build writes its profiles at exit).
+- `guest_cmd`: runs the AmigaDOS command `$CMD` in the guest and prints its
+  output (for example through a command daemon in the guest).
+- `guest_put` (`$SRC` to `$DST`) or `guest_putdir` (a whole drawer): copies
+  the benchmark drawer to `RAM:cpubench`.
+- `guest_prepare`: AmigaDOS lines run after each boot, before the workloads:
+  assigns for gcc (`GCC:`, `SDK:`) and the `CPUBENCH_*` variables (gcc,
+  mpg123, Odyssey and the page's URL).
+- `setup`: optional; one line describing the machine (load, which QEMU runs
+  the guest, ...), logged before and after the run. A setup that changed
+  in between makes the run invalid.
+- `native`: the native host numbers for the table (below).
+
+The guest needs gcc 8.3.0 with the SDK, mpg123 and Odyssey 4.1 installed, and
+the page served at the URL (10.0.2.2 is the host in QEMU's user-mode network;
+`python3 -m http.server 8180` in the saved page's directory serves it).
+
+## Native numbers
+
+The native column runs the same operation on the host, single-threaded:
+
+- coremark: the same CoreMark sources built for the host with `gcc -O2`
+  (posix port), its iterations/s;
+- gcc: the host's gcc compiling the same 32 Lua sources with `-O2`
+  (a different compiler version and target: an indication, not a match);
+- mp3: the host's mpg123 `-t -q` on `cpubench.mp3` (its default decoder).
+
+Boot, drawers and Odyssey have no native counterpart.
+
+## Real machines
+
+Real-machine numbers show what "faster than real hardware" means for each
+workload. Build the drawer (`build.sh`, with LHa for UNIX installed it also
+makes `build/cpubench.lha`), give the archive to the machine's owner, and ask
+for the steps in `README.amiga`: install gcc 8.3.0 (SDK 53.34), mpg123 and
+Odyssey 4.1, serve the saved page from any machine on their network, then
+`Execute CPUBENCH:cpubench` three times and send `T:cpubench.log` of each
+run with the machine's details (model, CPU and clock, memory, graphics card,
+AmigaOS version) and a watch-timed boot. The page itself is not in the
+repository (third-party images); hand it out as a separate archive.

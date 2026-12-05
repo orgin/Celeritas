@@ -1,0 +1,59 @@
+cpubench - the Celeritas CPU benchmark set
+==========================================
+
+The same workloads the Celeritas developers time on their emulators, for
+numbers from real AmigaOS 4 machines (X5000, X1000, A1222, Sam460, Sam440,
+AmigaOne G3/G4, Pegasos II).
+
+Contents
+--------
+  cpubench       the AmigaDOS script that runs the workloads
+  benchtime      times one workload (see below)
+  coremark       EEMBC CoreMark (unmodified, POSIX port, gcc -O2)
+  luabuild       compiles the 32 Lua 5.4.7 sources (in lua/) with gcc -O2
+  drawers.rexx   opens and closes ten Workbench drawers ten times
+  cpubench.mp3   a synthetic 4 min MP3 (256 kbit/s, made for this test)
+
+You also need
+-------------
+  gcc 8.3.0      the compiler of the AmigaOS SDK 53.34 (SDK:gcc/bin/gcc)
+  mpg123         from OS4Depot (audio/play/mpg123)
+  Odyssey 4.1    from OS4Depot (network/browser/odyssey)
+  the test page  a copy of the developers' saved web page (ask for
+                 cpubench-page.lha), served by any web server on your
+                 network, for example on a PC: python3 -m http.server 8180
+
+Running it
+----------
+Boot normally, wait until the disk activity has stopped, close other
+programs, then in a Shell:
+
+  Assign CPUBENCH: <the cpubench drawer>
+  SetEnv CPUBENCH_GCC SDK:gcc/bin/gcc
+  SetEnv CPUBENCH_MPG123 <path>/mpg123
+  SetEnv CPUBENCH_ODYSSEY <path>/Odyssey
+  SetEnv CPUBENCH_URL http://<server>:8180/en.wikipedia.org/wiki/Amiga.html
+  Execute CPUBENCH:cpubench
+
+It takes a few minutes. Each workload prints one line
+
+  CPUBENCH <name> secs=<seconds> rc=<return code>
+
+and CoreMark also its score (Iterations/Sec). All lines are collected in
+T:cpubench.log. Odyssey stays open at the end. To run only some of the
+workloads, name them: Execute CPUBENCH:cpubench coremark gcc mp3
+
+Please run it three times (reboot in between if you can) and send all of
+T:cpubench.log from each run, with: the machine, CPU and clock, memory,
+graphics card, AmigaOS version (Version), and the boot time from
+power-on (or reset) to the Workbench being usable, taken with a watch.
+
+How the times are taken
+-----------------------
+benchtime starts the command, waits until it has returned, then waits
+until the machine is idle: a counting task at priority -100 only gets
+the CPU when nothing else wants it, and the result ends where its count
+came back to 80% of its idle rate for 2 seconds. So Odyssey is timed until
+it has finished loading and drawing the page, and Workbench until it has
+finished drawing its windows. CoreMark, gcc and mpg123 are timed as plain
+command times.
