@@ -88,3 +88,15 @@ Odyssey 4.1, serve the saved page from any machine on their network, then
 run with the machine's details (model, CPU and clock, memory, graphics card,
 AmigaOS version) and a watch-timed boot. The page itself is not in the
 repository (third-party images); hand it out as a separate archive.
+
+## Profiling tools
+
+For the upper-bound measurements of the CPU-speed plan
+(`docs/plans/cpu-upper-bounds.md`):
+
+- `jitprof.py`: maps `perf` samples of the vCPU onto the generated host
+  code of a `-d in_asm,out_asm` log (TLB checks, register traffic to env,
+  guest instruction classes, hottest blocks).
+- `crpair.c`: a TCG plugin counting executed guest instructions by class
+  (compares, branches, CR and XER work, AltiVec), compare-branch pairs and
+  whether their CR field is read again, and translations (fresh, again).

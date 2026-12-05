@@ -1,0 +1,236 @@
+# CPU-speed plan: upper bounds before building
+
+Measured 2026-12-05 on Celeritas main (39af964), G3 guest (`-cpu g3`),
+the workloads of `tools/cpubench` in the Linux VM. Nothing here is built
+into Celeritas; these numbers say how much each planned step could gain
+at most, so the order of the steps follows the gain.
+
+## Method
+
+Two independent measurements:
+
+1. **Where the time goes (perf):** a Celeritas build with the capstone
+   disassembler runs each workload with `-d in_asm,out_asm` (every
+   translated block: guest instructions, and the host code for each guest
+   instruction) while `perf record` samples the vCPU thread at 2 kHz.
+   `tools/cpubench/jitprof.py` maps every sample in generated code to the
+   host instruction and to the guest instruction it was generated for, and
+   classifies:
+   - host instructions: the inline softmmu TLB check (the 9-instruction
+     sequence before each guest load/store: `shr`, `and mask(%rbp)`,
+     `add table(%rbp)`, `and`, `cmp`, `jne slow`, load of the addend), the
+     guest memory access itself, loads/stores of guest registers in `env`
+     (GPR, LR/CTR, CR fields, XER parts, other: FPRs, ...), and the rest;
+   - guest instructions: compares, conditional branches, CR moves/logic,
+     record forms (Rc=1), CA producers;
+   - samples outside generated code by QEMU function (softmmu slow path:
+     TLB fill, MMU, load/store helpers; MMIO dispatch; translation; ...).
+   Samples spent writing the log itself are left out. Percentages are of
+   the remaining vCPU samples. Code that was retranslated after a flush
+   cannot always be mapped ("not in log": 6-7% for gcc and drawers, more
+   for boot and Odyssey), so ranges are given: mapped samples only, and
+   the same shares applied to the unmapped ones.
+2. **What runs (instruction counts):** a TCG plugin
+   (`tools/cpubench/crpair.c`) counts every executed guest instruction by
+   class, and follows each CR field at run time: after a compare (or a
+   record form) that is directly followed by a conditional branch on the
+   same field, it records whether the next access to that field reads it
+   (the CR value was needed) or overwrites it (the CR value was dead). It
+   also counts translations (fresh, again with the same bytes, again with
+   changed bytes) next to HMP `info jit` (TB invalidations and flushes).
+
+## Step 2: direct memory access (fastmem)
+
+Share of vCPU time in the inline TLB check, plus the softmmu slow path
+(TLB fills, MMU walks, load/store helpers; not MMIO, which stays):
+
+| Workload | inline TLB check | slow path (TLB fill, MMU, helpers) | upper bound |
+| --- | --- | --- | --- |
+| boot | 3.0-8.1% | 2.1% | 5-10% |
+| coremark | 21.4% | 0.6% | 22% |
+| gcc | 12.1-13.4% | 3.5% | 16-17% |
+| mp3 | 6.0% | 0.5% | 6.5% |
+| drawers | 9.1-10.0% | 5.7% | 15-16% |
+| odyssey | 3.6-6.0% | 3.4% | 7-9% |
+
+The bound assumes every check disappears and fills become free; a
+host-MMU scheme keeps the faults for MMIO, unaligned and page-crossing
+accesses and pays for page protection changes (code pages for SMC,
+display pages for dirty tracking), so expect a part of it. A guest load
+or store is 23-48% of all executed instructions (gcc 35%, mp3 48%).
+
+Platform notes:
+
+- **Windows**: no SIGSEGV; faults arrive through a vectored exception
+  handler (`AddVectoredExceptionHandler`), which sees the faulting host PC
+  and registers like a signal handler and can resume at a changed PC. The
+  reservation is `VirtualAlloc(MEM_RESERVE)` with `PAGE_NOACCESS` and
+  commits/protections per page; mapping the same RAM block at a second
+  address needs a section object (`CreateFileMapping` + `MapViewOfFile3`
+  with placeholders, Windows 10 1803+).
+- **Apple Silicon**: 16 KB host pages vs 4 KB guest pages. A guest page
+  can only be mapped directly when all four guest pages of a host page
+  have the same protection and map contiguously; mixed host pages (MMIO
+  next to RAM, a code page next to a data page, guest page-table changes
+  inside 16 KB) must fall back to the slow path for the whole 16 KB. On
+  AmigaOS (single address space, RAM mapped mostly 1:1 in large blocks)
+  most RAM qualifies; the fallback must be per host page. JIT on macOS also
+  needs `MAP_JIT` and the per-thread write/execute switch (QEMU already
+  handles that for its code buffer).
+
+## Step 3: condition register and XER
+
+Dynamic counts (share of executed guest instructions) and the run-time CR
+analysis:
+
+| Workload | compares | cmp directly followed by bc on the same field | of those, CR field dead afterwards | record forms (Rc=1) | rc followed by bc on CR0 / dead | cond. branches | mfcr | mtcrf | CA producers | OE forms |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| boot | 14.5% | 66% | 91.2% | 1.0% | 76% / 99.1% | 15.7% | 0.06% | 0.01% | 1.9% | 55 in total |
+| coremark | 12.3% | 84% | 99.3% | 4.2% | 46% / 100% | 14.7% | 0.01% | 0.03% | 1.3% | 0 |
+| gcc | 11.2% | 76% | 96.6% | 2.1% | 78% / 95.6% | 13.5% | 0.13% | 0.18% | 0.6% | 0 |
+| mp3 | 4.8% | 49% | 99.4% | 0.4% | 28% / 99.2% | 5.2% | 0.00% | 0.00% | 0.7% | 0 |
+| drawers | 8.7% | 76% | 98.6% | 1.4% | 73% / 96.1% | 9.8% | 0.24% | 0.06% | 0.3% | 88k |
+| odyssey | 7.5% | 65% | 97.0% | 1.1% | 66% / 98.8% | 8.7% | 0.07% | 0.06% | 0.5% | 0 |
+
+When the field is read again after a pair, the reader is the next
+conditional branch (44-96%) or an `mfcr` (4-55%, gcc and drawers: function
+prologues saving CR). So 50-83% of all compares are "compare, branch on
+it, never look at the CR field again".
+
+Host code today (average over all translations): a compare is 13-14 host
+instructions (the setcond chain for LT/GT/EQ, `or` with XER[SO] loaded
+from env, store of the field), a record form adds ~12 host instructions to
+the plain operation (`andi.` 14.9 vs ~3), a conditional branch 26-28
+(most of it is the TB exit: the CR test is ~3), `mfcr` 23.
+
+Time shares (perf, % of vCPU time):
+
+| Workload | compares | cond. branches | record-form CR0 part | CA part | CR stores to env | XER[SO] loads | all CR/XER work | gain if fused (estimate) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| boot | 3.2% | 1.1% | 0.1% | 0.1% | 0.2% | 0.4% | 4.5-12% | 2-5% |
+| coremark | 18.5% | 6.5% | ~1.7% | 0.4% | 0.9% | 2.9% | 25% | ~14% |
+| gcc | 7.3% | 4.4% | ~0.9% | 0.2% | 0.6% | 0.9% | 12-14% | ~6% |
+| mp3 | 0.9% | 0.6% | 0.1% | 0.1% | 0.1% | 0.1% | 1.7% | <1% |
+| drawers | 5.4% | 2.2% | ~0.8% | 0.0% | 0.4% | 0.6% | 8-9% | ~5% |
+| odyssey | 1.5% | 0.8% | ~0.2% | 0.1% | 0.1% | 0.2% | 2.6-4.4% | 1-2% |
+
+"Gain if fused": compare + branch kept in host flags (host `cmp` + `jcc`,
+~3 instructions instead of ~13 + 3) for the fusable share (pair and
+dead field), record forms likewise; the CR field still has to be
+materialised for the readers that remain (lazily, when it is read or at
+the TB exit). The compares are in the "all CR/XER work" column with their
+whole host code; the CR stores to env (including the syncs before every
+guest load/store, which TCG does because a load may fault) and the SO
+loads are part of the compare/branch shares and listed separately.
+
+- **CR syncs before loads/stores are cheap**: all stores of CR fields to
+  env together are 0.1-0.9% of the time.
+- **XER[SO] costs more than it is used**: every compare loads env->so and
+  ORs it into the field (0.9-2.9% in coremark/gcc), but instructions that
+  can set SO (OE=1 forms, `mtxer`) are almost never executed (0 in four of
+  six workloads, 88k in drawers). Tracking "SO is known zero" (cleared by
+  the OE forms and mtxer that set it) would drop the load and the OR.
+- **CA**: producers 0.3-1.9% of instructions; the CA part of their host
+  code is 0.0-0.4% of the time. Not worth a step of its own.
+
+## Point 5: register spills vs memory checks in generated code
+
+Share of the samples in mapped generated code by host instruction kind:
+
+| Workload | TLB check | guest GPR stores to env | guest GPR loads from env | LR/CTR | CR | XER | other env (FPRs ...) | guest memory access | rest (the operations) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| boot | 16.9% | 8.5% | 6.3% | 1.4% | 1.2% | 2.4% | 1.4% | 1.4% | 59.8% |
+| coremark | 22.6% | 12.8% | 8.4% | 0.4% | 1.1% | 3.2% | 1.5% | 1.7% | 48.3% |
+| gcc | 18.0% | 12.2% | 2.8% | 0.5% | 1.0% | 1.3% | 1.2% | 2.1% | 60.7% |
+| mp3 | 16.0% | 2.1% | 3.1% | 0.1% | 0.2% | 0.2% | 10.7% | 0.8% | 66.7% |
+| drawers | 14.1% | 9.0% | 2.9% | 7.3% | 0.8% | 1.0% | 1.4% | 1.9% | 61.3% |
+| odyssey | 12.9% | 7.2% | 1.9% | 9.1% | 0.4% | 0.6% | 2.4% | 1.3% | 64.0% |
+
+Memory checks and register traffic are of the same size: the TLB check
+13-23%, guest registers moved between host registers and env 9-21% (GPRs;
+FPRs in mp3 another 11%). This register share is the input for step 5
+(keeping guest registers in host registers across instructions and blocks).
+
+The hottest blocks show the same picture: in gcc and coremark a typical
+5-9 instruction block spends 18-31% in TLB checks and 20-38% in register
+stores. In drawers and Odyssey one block stands out: a single `bdnz` that
+branches to itself (guest 0x7f98004c, a busy-wait loop counting CTR down)
+takes 18% of drawers and 10% of Odyssey; 24% of its host code is the CTR
+store. That time is the guest waiting, not work: a faster JIT shortens
+the loop, not the wait it is calibrated for. Worth knowing who spins
+there (step 4 profiling) before optimising it.
+
+## Point 3: Odyssey's translation time
+
+During the Odyssey page load: 273,201 fresh translations (1.69 million
+guest instructions), 1,862 retranslations of unchanged code, 109
+retranslations of changed code; 1,150 TB invalidations, no TB flushes.
+So the translation time is a large amount of cold code (Odyssey's own
+binary and libraries run once), not a JavaScript JIT or self-modifying
+code: changed code is 0.04% of the translations. gcc, for comparison,
+translates 212,197 blocks fresh and 246 again. Faster translation (or a
+persistent translation cache) is the lever for Odyssey and the first run
+of gcc, not SMC handling.
+
+## Step 6: G4 and AltiVec
+
+**Does AmigaOS 4 run as a G4?** Yes, on the amigaone machine with
+`-cpu 7457` (QEMU's default for amigaone; alias `apollo7`), `-cpu 7447`
+and `-cpu 7450`: it boots and exec reports the CPU and the vector unit
+(GetCPUInfo: "Motorola MPC 7447/7457 Apollo" resp. "MPC 7441/7451 Vger",
+GCIT_VectorUnit = AltiVec; Version: Kickstart 54.57, Workbench 53.21).
+`-cpu 7400` and `-cpu 7448` also boot, but exec does not know their PVRs
+("Unknown", no vector unit), so AltiVec stays unused there. The standard
+setups use `-cpu g3` (PowerPC 750CXe).
+
+**Celeritas and Vividus parts on a G4:** in the VM (Celeritas build,
+`-cpu 7457`) celfs, the dos.library fast paths and celaccel load as on the
+G3 and all workloads finish (rc 0). On the host guest (stock QEMU,
+`-cpu 7457`, the standard Vividus setup) vividusprobe reports everything
+active (3D, blob, interrupts, compositor, 0 host errors) and Seascape runs
+at the same speed as on the G3 (two runs each: 220-244 fps G4, 217-246 fps
+G3). One of three G4 benchmark boots in the VM hung inside a workload
+script (no answer for 30 minutes; the harness dropped that boot); none of
+the 50 G3 boots in the VM did that today (one G3 boot on the host hung the
+same way), so this is not shown to be G4-specific.
+
+**Who uses AltiVec?** In the benchmark set, nobody: the plugin counts
+0.00% AltiVec instructions in boot, CoreMark, gcc, MP3 and drawers and
+0.02% in Odyssey (G4 guest, all AltiVec opcodes and vector loads/stores
+counted). The mpg123 on the test disk (a 2010 build) has only its generic
+decoder (`--list-cpu`: generic); `--cpu altivec` falls back to it (25.0 s
+vs 25.1 s). So with today's software AltiVec work is a fraction of a
+percent of the time, and fast host versions of the AltiVec helpers would
+gain nothing measurable on these workloads. AltiVec-enabled builds of
+players/decoders (newer mpg123 with its AltiVec synth, ffmpeg-based
+players) would have to be installed and measured before this step can
+pay.
+
+**G3 vs G4 speed (VM, Celeritas main, G3 3 boots, G4 2 valid boots):**
+
+| Workload | G3 (750CXe) | G4 (7457) |
+| --- | --- | --- |
+| boot (s) | 12.27 | 12.43 (-1.3%) |
+| coremark (iter/s) | 5338 | 5364 (+0.5%) |
+| gcc (s) | 64.13 | 63.83 (+0.5%) |
+| mp3 (s) | 18.54 | 18.16 (+2.1%) |
+| drawers (s) | 7.78 | 8.83 (-12%) |
+| odyssey (s) | 17.63 | 17.98 (-2.0%) |
+
+No gain from the G4 itself; drawers is slower. One cause is visible in
+the translation counts: MSR[VR] is part of QEMU's TB flags (`HFLAGS_VR`),
+and AmigaOS switches it per task, so the same code is translated once per
+value (boot: 54k retranslations of unchanged code on the G4 vs 32k on the
+G3; drawers 1,668 vs 759) and looked up under two keys.
+
+**Where AltiVec time would go in QEMU** (target/ppc): integer vector
+operations (add/sub/logic/shifts/compares/splats) are TCG gvec operations
+and become host SSE/AVX2 or NEON code directly; vector float operations
+(`vaddfp`, `vmaddfp`, `vrefp`, `vrsqrtefp`, conversions) are helpers that
+loop over four elements with softfloat and `vec_status` (non-Java mode
+flushing); `vperm` and `vsldoi` are C helpers. `vrefp`/`vrsqrtefp` are
+exact `float32_div`/`float32_sqrt` in QEMU, not estimate tables, so a host
+version must give the same IEEE results under the same flush rules. With
+no AltiVec in the workloads, the measured upper bound of host SIMD
+versions is ~0% today (AltiVec helpers 0.00-0.01% of vCPU time in the G4
+profiles of drawers, Odyssey and MP3).
