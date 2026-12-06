@@ -58,7 +58,8 @@ bool (*fastmem_xlate)(CPUState *cpu, vaddr addr, int mmu_idx,
 #define FM_GUARD       ((size_t)1 << 20)
 #define FM_MAX_CPUS    4
 #define FM_MAX_BLOCKS  64
-#define FM_PATCH_AFTER 16    /* slow-path faults before a site becomes a jump */
+#define FM_PATCH_AFTER 16    /* device faults before a site becomes a jump */
+#define FM_PATCH_SLOW 64     /* slow-path faults of any kind before the same */
 
 typedef struct FMArena {
     uint8_t *base;
@@ -84,6 +85,7 @@ static struct {
     uint64_t maps, unmaps, fault_maps, fault_slow, patched, tlbie, flushes, ro;
     uint64_t checked, mismatches;
     uint64_t f_absent, f_noprot, f_rightswrong, f_mapfail;
+    uint64_t p_inval, p_mmio, p_ram, repeat;
 } st;
 
 static int fm_cpu_index(CPUState *cpu)
@@ -425,6 +427,11 @@ static void fm_segv(int sig, siginfo_t *si, void *ctx)
                                        m, true, &host, &pf, 0);
             if (fl & TLB_MMIO) {
                 device = true;
+                st.p_mmio++;
+            } else if (fl & TLB_INVALID_MASK) {
+                st.p_inval++;
+            } else {
+                st.p_ram++;
             }
             f = &cpu->neg.tlb.f[m];
             idx = (page >> TARGET_PAGE_BITS) & (f->mask >> CPU_TLB_ENTRY_BITS);
@@ -468,7 +475,17 @@ static void fm_segv(int sig, siginfo_t *si, void *ctx)
     /* the slow path: fill, MMIO, guest exception */
     st.fault_slow++;
     uc->uc_mcontext.gregs[REG_RIP] = start + e[2];
-    if (device && ++e[3] == FM_PATCH_AFTER) {
+    /*
+     * a site whose accesses keep taking the slow path (device registers,
+     * RAM the arena cannot map such as a GPU's host memory window, pages
+     * the guest translation refuses) becomes a jump to it: device pages
+     * after a few faults, any other reason after a few more
+     */
+    if (e[3]) {
+        st.repeat++;   /* this site took the slow path before */
+    }
+    e[3] += device ? FM_PATCH_SLOW / FM_PATCH_AFTER : 1;
+    if (e[3] >= FM_PATCH_SLOW && e[3] < FM_PATCH_SLOW + FM_PATCH_SLOW / FM_PATCH_AFTER) {
         /* jmp rel32 to the slow path over the access (at least 5 bytes) */
         uintptr_t at = start + e[0];
         uint8_t *p = (uint8_t *)tcg_splitwx_to_rw((void *)at);
@@ -584,6 +601,9 @@ static void fm_stats(void)
     fprintf(stderr, "celeritas fastmem: slow faults: not in TLB %" PRIu64 ", TLB entry not RAM %"
             PRIu64 ", write to read-only entry %" PRIu64 ", map failed %" PRIu64 "\n",
             st.f_absent, st.f_noprot, st.f_rightswrong, st.f_mapfail);
+    fprintf(stderr, "celeritas fastmem: probes of absent pages: guest translation refused %" PRIu64
+            ", device %" PRIu64 ", RAM %" PRIu64 "; repeat slow faults on a site %" PRIu64 "\n",
+            st.p_inval, st.p_mmio, st.p_ram, st.repeat);
 }
 
 bool fastmem_wanted(void)
