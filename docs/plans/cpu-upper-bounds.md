@@ -78,10 +78,14 @@ Platform notes:
   needs `MAP_JIT` and the per-thread write/execute switch (QEMU already
   handles that for its code buffer).
 
-### Step 2 built (branch fastmem, off by default)
+### Step 2 built (branch fastmem, on by default)
 
-`CELERITAS_FASTMEM=1` (Linux x86-64 hosts, 32-bit guests;
-accel/tcg/fastmem.c, docs/reference.md):
+On by default on Linux x86-64 hosts for 32-bit guests since 2026-12-06 (the
+user's decision after the results below); `CELERITAS_FASTMEM=0` turns it
+off, `=check` checks it. By default it stays off with more than 4 CPUs or
+guest RAM from `-mem-path` or the user's own memory backend. gdb users:
+`handle SIGSEGV nostop noprint` (the arena's faults are normal) or `=0`.
+(accel/tcg/fastmem.c, docs/reference.md):
 
 - **Arena:** a 4 GB host range per CPU and MMU index (reserved, no
   memory). Guest RAM and the other RAM blocks are memfd-backed then, so a

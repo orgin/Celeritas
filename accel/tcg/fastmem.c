@@ -20,8 +20,9 @@
  * the page to watch (tlb_reset_dirty: read-only until written through the
  * slow path).
  *
- * CELERITAS_FASTMEM=1 turns it on (Linux x86-64 hosts, 32-bit guests); see
- * docs/reference.md.
+ * On by default on Linux x86-64 hosts for 32-bit guests (other hosts: the
+ * soft TLB as always); CELERITAS_FASTMEM=0 turns it off, =check checks every
+ * direct access. See docs/reference.md.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
@@ -52,6 +53,8 @@ bool (*fastmem_xlate)(CPUState *cpu, vaddr addr, int mmu_idx,
 #include <sys/mman.h>
 #include <signal.h>
 #include <ucontext.h>
+#include "hw/core/boards.h"
+#include "system/hostmem.h"
 
 #define FM_PAGE_BITS   12
 #define FM_PAGES       (1u << (32 - FM_PAGE_BITS))
@@ -611,12 +614,19 @@ static void fm_stats(void)
             st.p_inval, st.p_mmio, st.p_ram, st.repeat);
 }
 
+/* CELERITAS_FASTMEM unset or empty: the default (on, where it can work) */
+static bool fm_default(void)
+{
+    const char *e = getenv("CELERITAS_FASTMEM");
+    return !e || !*e;
+}
+
 bool fastmem_wanted(void)
 {
     static int w = -1;
     if (w < 0) {
         const char *e = getenv("CELERITAS_FASTMEM");
-        w = e && (*e == '1' || !strcmp(e, "check"));
+        w = fm_default() || strcmp(e, "0") != 0;
     }
     return w;
 }
@@ -637,7 +647,7 @@ void fastmem_global_init(void)
     sigemptyset(&sa.sa_mask);
     sigaction(SIGSEGV, &sa, &old_segv);
     const char *e = getenv("CELERITAS_FASTMEM_STATS");
-    fastmem_check = !strcmp(getenv("CELERITAS_FASTMEM"), "check");
+    fastmem_check = !fm_default() && !strcmp(getenv("CELERITAS_FASTMEM"), "check");
     if ((e && *e == '1') || fastmem_check) {
         atexit(fm_stats);
     }
@@ -653,6 +663,18 @@ void fastmem_cpu_init(CPUState *cpu)
     int c = 0;
     while (c < FM_MAX_CPUS && fm_cpus[c]) {
         c++;
+    }
+    /*
+     * by default only where it works as intended: guest RAM from the memfd
+     * backend (not -mem-path or a user's memory backend, which the arena
+     * cannot map a second time) and at most FM_MAX_CPUS CPUs; asked for
+     * explicitly it runs anyway (the soft-TLB fallback covers unmappable RAM)
+     */
+    if (c == 0 && fm_default() && current_machine &&
+        (current_machine->smp.max_cpus > FM_MAX_CPUS || !current_machine->memdev ||
+         !object_dynamic_cast(OBJECT(current_machine->memdev), TYPE_MEMORY_BACKEND_MEMFD))) {
+        fastmem_on = false;
+        return;
     }
     if (c == FM_MAX_CPUS) {
         error_report("celeritas fastmem: more than %d CPUs", FM_MAX_CPUS);

@@ -11,7 +11,7 @@
 #include "exec/vaddr.h"
 
 
-/* set at TCG start when CELERITAS_FASTMEM=1 and the host supports it */
+/* set at TCG start unless CELERITAS_FASTMEM=0 (Linux x86-64 hosts only) */
 extern bool fastmem_on;
 
 /* CELERITAS_FASTMEM=check: every direct access is checked first */
