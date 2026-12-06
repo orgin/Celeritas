@@ -141,7 +141,32 @@ correct): 23 billion accesses checked, **0 mismatches**. AmigaOS 4 names
 every page whose translation it changes in a `tlbie` (or flushes more),
 in all of these.
 
-Windows and macOS (not built; what they need):
+**Results, host guest** (the user's standard setup: virtio-gpu blob 256 MB,
+Vividus 1920x1080x32 composited; cpubench, main d4d0c77 against fastmem
+5a0e84d, 2 rounds each, 2026-12-06; seconds unless noted):
+
+| Workload | main | fastmem | change |
+| --- | --- | --- | --- |
+| boot | 9.01 | 8.91 | +1% |
+| CoreMark (iter/s) | 5753 | 7616 | +32% |
+| gcc (Lua build) | 56.60 | 50.56 | +11% |
+| gcc, again | 53.57 | 47.21 | +12% |
+| MP3 | 17.98 | 17.00 | +5.5% |
+| drawers | 9.18 | 8.68 | +5.5% |
+| drawers, again | 9.05 | 8.32 | +8% |
+| Odyssey | 19.77 | 18.54 | +6% |
+| Odyssey, again | 18.58 | 17.88 | +4% |
+| kit lua-build | 52.77 | 45.72 | +13% |
+
+The build before 5a0e84d (patched sites jumped straight to the helper
+call, 3 rounds) had boot 14% and drawers 10% slower than main: a patched
+site's RAM and GPU-window accesses then always paid the call. A patched
+site now jumps to its own inline soft-TLB check instead (on a hit the
+TLB's addend replaces the arena base and the same access instruction
+runs; on a miss the helper), so it costs what main costs.
+
+Windows and macOS (not built; a known limitation for now: `CELERITAS_FASTMEM`
+is ignored there and the soft TLB is used; what a port needs):
 
 - **Windows:** the arena as a placeholder reservation (`VirtualAlloc2`
   with `MEM_RESERVE_PLACEHOLDER`), guest RAM as a pagefile-backed section
