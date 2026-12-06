@@ -1,34 +1,48 @@
 #!/bin/sh
 # build.sh BUILD_DIR: builds hftest against the objects of a QEMU build
 # (ppc-softmmu) of this tree, with the same compiler flags as fpu_helper.c.
+# Object names come from compile_commands.json: they differ between hosts
+# (.o or .obj, and a mangled absolute path when the build folder cannot reach
+# the source by a relative path, e.g. another drive on Windows).
 set -e
 B=$(cd "${1:?usage: build.sh BUILD_DIR}" && pwd)
 T=$(cd "$(dirname "$0")" && pwd)
-ninja -C "$B" libqemu-ppc-softmmu.a.p/target_ppc_fpu_helper.c.o \
-    libcommon.a.p/fpu_softfloat.c.o libqemuutil.a > /dev/null
-CMD=$(python3 - "$B" <<'PY'
+INFO=$(python3 - "$B" <<'PY'
 import json, shlex, sys
+cmd, objs = None, {}
 for e in json.load(open(sys.argv[1] + '/compile_commands.json')):
-    if e['file'].endswith('target/ppc/fpu_helper.c'):
-        a = shlex.split(e['command'])
-        out, skip = [], False
-        for x in a:
-            if skip:
-                skip = False
+    f = e['file'].replace(chr(92), '/')
+    a = shlex.split(e['command'])
+    for key in ('target/ppc/fpu_helper.c', 'fpu/softfloat.c'):
+        if f.endswith(key) and key not in objs:
+            obj = a[a.index('-o') + 1]
+            if key.startswith('fpu/') and not obj.startswith('libcommon'):
                 continue
-            if x in ('-o', '-MQ', '-MF', '-c'):
-                skip = True
-                continue
-            if x == '-MD':
-                continue
-            out.append(x)
-        print(shlex.join(out))
-        break
+            objs[key] = obj
+            if key.startswith('target/'):
+                out, skip = [], False
+                for x in a:
+                    if skip:
+                        skip = False
+                        continue
+                    if x in ('-o', '-MQ', '-MF', '-c'):
+                        skip = True
+                        continue
+                    if x == '-MD':
+                        continue
+                    out.append(x)
+                cmd = shlex.join(out)
+print(objs['target/ppc/fpu_helper.c'])
+print(objs['fpu/softfloat.c'])
+print(cmd)
 PY
 )
+FPU_O=$(echo "$INFO" | sed -n 1p)
+SF_O=$(echo "$INFO" | sed -n 2p)
+CMD=$(echo "$INFO" | sed -n 3p)
+ninja -C "$B" "$FPU_O" "$SF_O" libqemuutil.a > /dev/null
 cd "$B"
 eval "$CMD" -c -o "$T/hftest.o" "$T/hftest.c"
-cc -o "$T/hftest" "$T/hftest.o" libqemu-ppc-softmmu.a.p/target_ppc_fpu_helper.c.o \
-    libcommon.a.p/fpu_softfloat.c.o libqemuutil.a $(pkg-config --libs glib-2.0) -lm -pthread
+cc -o "$T/hftest" "$T/hftest.o" "$FPU_O" "$SF_O" libqemuutil.a $(pkg-config --libs glib-2.0) -lm -pthread
 rm -f "$T/hftest.o"
 echo "built $T/hftest"

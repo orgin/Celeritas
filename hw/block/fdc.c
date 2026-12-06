@@ -2011,12 +2011,126 @@ static void fdctrl_handle_readid(FDCtrl *fdctrl, int direction)
              (NANOSECONDS_PER_SECOND / 50));
 }
 
+/*
+ * Celeritas (2026-12-06): FORMAT TRACK in non-DMA (PIO) mode. Standard QEMU
+ * ended the command at once, before the ID bytes were sent, so a full
+ * (low-level) format failed: AmigaOS's a1floppy.device reports "Couldn't
+ * format cylinder 0". On a real 8272/82077-family controller the command
+ * (0x4D: HDS/DS, N, SC, GPL, D) is followed by an execution phase in which
+ * the host writes four ID bytes (C, H, R, N) per sector, SC times; the
+ * controller writes each sector with the filler byte D, then ends normally
+ * (ST0 IC 00). Here each sector R of the physical track under the head, on
+ * the head named in the command, is filled with D in the image. ID fields
+ * the image cannot hold (R outside 1..sectors per track, or N other than
+ * 512 bytes) are accepted and not written, as the data a real disk would
+ * hold there cannot be stored in a raw image. The image's geometry is never
+ * changed. DMA-mode format keeps the old behaviour. CELERITAS_FDC_FORMAT=0
+ * turns all of this off. (a1floppy.device sends 4D, HDS/DS, 02, 12 or 09,
+ * 6C, E5 and the IDs C H 01..SC 02, then writes the whole track.)
+ *
+ * The command bytes stay in fifo[1..5], the ID bytes of the current sector
+ * go to fifo[6..9] and fifo[10] counts the sectors done, so the state is
+ * kept by the existing migration fields.
+ */
+#define FD_FMT_ID   6
+#define FD_FMT_DONE 10
+
+static bool fdctrl_format_pio(void)
+{
+    static int on = -1;
+
+    if (on < 0) {
+        const char *e = getenv("CELERITAS_FDC_FORMAT");
+        on = !(e && e[0] == '0');
+    }
+    return on;
+}
+
+static void fdctrl_format_end(FDCtrl *fdctrl, uint8_t status0,
+                              uint8_t status1)
+{
+    uint8_t n = fdctrl->fifo[2], r = fdctrl->fifo[FD_FMT_ID + 2];
+
+    fdctrl->data_state &= ~FD_STATE_FORMAT;
+    fdctrl->status0 &= ~(FD_SR0_RDYCHG | FD_SR0_SEEK);
+    fdctrl_stop_transfer(fdctrl, status0, status1, 0x00);
+    fdctrl->fifo[5] = r;
+    fdctrl->fifo[6] = n;
+}
+
+static void fdctrl_format_start(FDCtrl *fdctrl, FDrive *cur_drv)
+{
+    cur_drv->head = (fdctrl->fifo[1] >> 2) & 1;
+    fdctrl->fifo[FD_FMT_ID + 2] = 0;
+    if (cur_drv->blk == NULL || !blk_is_inserted(cur_drv->blk) ||
+        cur_drv->max_track == 0) {
+        fdctrl_format_end(fdctrl, FD_SR0_ABNTERM, FD_SR1_MA);
+        return;
+    }
+    if (cur_drv->ro) {
+        fdctrl_format_end(fdctrl, FD_SR0_ABNTERM, FD_SR1_NW);
+        return;
+    }
+    if ((fdctrl->dsr & FD_DSR_DRATEMASK) != cur_drv->media_rate) {
+        fdctrl_format_end(fdctrl, FD_SR0_ABNTERM, FD_SR1_MA);
+        return;
+    }
+    if (fdctrl->fifo[3] == 0) {
+        fdctrl_format_end(fdctrl, 0x00, 0x00);
+        return;
+    }
+    fdctrl->data_state |= FD_STATE_FORMAT;
+    fdctrl->data_dir = FD_DIR_WRITE;
+    fdctrl->fifo[FD_FMT_DONE] = 0;
+    fdctrl->data_pos = FD_FMT_ID;
+    fdctrl->data_len = FD_FMT_ID + 4;
+    fdctrl->msr |= FD_MSR_NONDMA | FD_MSR_RQM;
+    fdctrl->msr &= ~FD_MSR_DIO;
+    fdctrl_raise_irq(fdctrl);
+}
+
+/* The four ID bytes of one sector have arrived in fifo[6..9]. */
+static void fdctrl_format_pio_sector(FDCtrl *fdctrl)
+{
+    FDrive *cur_drv = get_cur_drv(fdctrl);
+    uint8_t r = fdctrl->fifo[FD_FMT_ID + 2];
+    uint8_t n = fdctrl->fifo[FD_FMT_ID + 3];
+    uint8_t buf[BDRV_SECTOR_SIZE];
+
+    if (r >= 1 && r <= cur_drv->last_sect && n == 2 &&
+        cur_drv->track < cur_drv->max_track) {
+        int64_t off = (int64_t)fd_sector_calc(cur_drv->head, cur_drv->track,
+                                              r, cur_drv->last_sect,
+                                              NUM_SIDES(cur_drv))
+                      << BDRV_SECTOR_BITS;
+        memset(buf, fdctrl->fifo[5], sizeof(buf));
+        if (blk_pwrite(cur_drv->blk, off, sizeof(buf), buf, 0) < 0) {
+            fdctrl_format_end(fdctrl, FD_SR0_ABNTERM, 0x00);
+            return;
+        }
+    } else {
+        FLOPPY_DPRINTF("format: ID %02x %02x %02x %02x not stored\n",
+                       fdctrl->fifo[FD_FMT_ID], fdctrl->fifo[FD_FMT_ID + 1],
+                       r, n);
+    }
+    if (++fdctrl->fifo[FD_FMT_DONE] >= fdctrl->fifo[3]) {
+        fdctrl_format_end(fdctrl, 0x00, 0x00);
+        return;
+    }
+    fdctrl->data_pos = FD_FMT_ID;
+    fdctrl->msr |= FD_MSR_RQM;
+}
+
 static void fdctrl_handle_format_track(FDCtrl *fdctrl, int direction)
 {
     FDrive *cur_drv;
 
     SET_CUR_DRV(fdctrl, fdctrl->fifo[1] & FD_DOR_SELMASK);
     cur_drv = get_cur_drv(fdctrl);
+    if (fdctrl_format_pio() && !(fdctrl->dor & FD_DOR_DMAEN)) {
+        fdctrl_format_start(fdctrl, cur_drv);
+        return;
+    }
     fdctrl->data_state |= FD_STATE_FORMAT;
     if (fdctrl->fifo[0] & 0x80)
         fdctrl->data_state |= FD_STATE_MULTI;
@@ -2352,6 +2466,14 @@ static void fdctrl_write_data(FDCtrl *fdctrl, uint32_t value)
         /* For DMA requests, RQM should be cleared during execution phase, so
          * we would have errored out above. */
         assert(fdctrl->msr & FD_MSR_NONDMA);
+
+        /* Celeritas: FORMAT TRACK ID bytes (see fdctrl_format_pio_sector) */
+        if (fdctrl->data_state & FD_STATE_FORMAT) {
+            if (fdctrl->data_pos == fdctrl->data_len) {
+                fdctrl_format_pio_sector(fdctrl);
+            }
+            break;
+        }
 
         /* FIFO data write */
         if (pos == FD_SECTOR_LEN - 1 ||
