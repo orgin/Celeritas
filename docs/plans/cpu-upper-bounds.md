@@ -314,3 +314,95 @@ the soft TLB). So:
 For everyday software today the bound stays ~0% (no AltiVec users); for
 AltiVec code like these kernels it is 1.0-4.0x per kernel, about 2x over
 the whole set.
+
+### Step 6 results (branch `altivec`)
+
+What was built, each behind a switch in [reference.md](../reference.md):
+
+- **Vector float on the host FPU** (`CELERITAS_VFLOAT`): vaddfp, vsubfp,
+  vmaxfp, vminfp, vmaddfp, vnmsubfp, vrefp, vrsqrtefp, vrfi*, vcfsx/vcfux,
+  vctsxs/vctuxs and the float compares as 128-bit SSE/NEON code (FMA where
+  the host has it, checked at run time on x86-64). Any lane whose result
+  could differ from softfloat (NaN operands, results that the NJ flush
+  would touch, denormal inputs without NJ) sends the whole vector to the
+  softfloat helper, so results, VSCR[SAT] and CR6 stay bit-exact.
+  vexptefp/vlogefp stay softfloat.
+- **Integer helpers in host SIMD** (`CELERITAS_VMX_INLINE`): vmhaddshs,
+  vmhraddshs, vmladduhm, vmsumshm, the even/odd multiplies, merges, packs,
+  vpkpx and the averages with SSE2 (baseline x86-64) or NEON; vsldoi as
+  inline TCG code (funnel shifts) on every host.
+- **MSR[VR] out of the TB flags** (`CELERITAS_VR_RUNTIME=1`, opt-in): the
+  vector-unit enable bit checked once per translated block at run time.
+  Measured, keeping it in the flags costs nothing on everyday programs
+  (they never enable the unit, so nothing is translated twice), while the
+  check slows tight vector loops (copy, fill) by about 20% on the Coffee
+  Lake test machine. So the default stays as in standard QEMU.
+
+**Exactness:** all 207 `avbench exact` hashes are identical to standard
+QEMU 11.0.1 (`EXACT total 29092f426501cc2b`) in the VM and on the host
+guest, with the default switches, in check mode (each host result compared
+with softfloat, no mismatch), with all switches off and with
+`CELERITAS_VR_RUNTIME=1`. Host tests (`tests/celeritas-vmx`): 300 million
+edge-heavy random vectors each for the 24 float and 31 integer helpers, 0
+differences.
+
+**AltiVec kernels on the host guest** (`-cpu 7457_v1.2`, median of 3
+boots, final default; main = main's QEMU code as of bc940ce, the branch
+base, without cr-fuse):
+
+| Kernel | stock ms | main ms | branch ms | branch vs main | branch vs stock |
+| --- | --- | --- | --- | --- | --- |
+| copy | 134 | 131 | 131 | 1.00x | 1.02x |
+| copy-u | 137 | 38 | 39 | 1.00x | 3.53x |
+| store-u | 141 | 62 | 61 | 1.01x | 2.30x |
+| fill | 101 | 99 | 99 | 1.01x | 1.02x |
+| strlen | 129 | 90 | 90 | 1.00x | 1.43x |
+| adds-u8 | 134 | 133 | 131 | 1.01x | 1.02x |
+| mix-s16 | 141 | 137 | 124 | 1.12x | 1.14x |
+| pack | 132 | 134 | 62 | 2.15x | 2.13x |
+| select | 136 | 136 | 135 | 1.01x | 1.01x |
+| mixhash | 114 | 112 | 112 | 1.00x | 1.01x |
+| bswap | 135 | 39 | 38 | 1.02x | 3.54x |
+| fir-s16 | 133 | 131 | 47 | 2.79x | 2.84x |
+| saxpy | 148 | 145 | 21 | 6.83x | 7.02x |
+| recip | 144 | 143 | 42 | 3.30x | 3.39x |
+| gamma | 112 | 113 | 110 | 1.02x | 1.01x |
+| conv | 146 | 141 | 17 | 8.18x | 8.43x |
+| fcmp | 144 | 142 | 60 | 2.37x | 2.42x |
+| blend | 144 | 97 | 60 | 1.62x | 2.41x |
+| pixfmt | 126 | 124 | 123 | 1.00x | 1.02x |
+| fir-f | 143 | 140 | 31 | 4.46x | 4.58x |
+| biquad | 148 | 143 | 40 | 3.56x | 3.71x |
+| idct | 130 | 127 | 98 | 1.30x | 1.33x |
+| xform | 146 | 142 | 74 | 1.90x | 1.96x |
+| matmul | 146 | 140 | 57 | 2.45x | 2.54x |
+| synth | 132 | 128 | 41 | 3.13x | 3.24x |
+| **all kernels (s)** | 3.41 | 2.96 | 1.84 | 1.61x | 1.85x |
+| scalar versions (s) | 12.56 | 9.44 | 9.03 | 1.04x | 1.39x |
+
+The vector-float kernels reach or pass the upper bounds above (the bounds
+assumed the helper call stays; the 128-bit host code also made the
+remaining work cheaper). The integer kernels without host-SIMD helpers
+(copy, fill, adds-u8, select, mixhash, pixfmt) are unchanged, as bounded;
+vperm (copy-u, store-u, bswap) stays an SSSE3 helper.
+
+**Everyday workloads on the host guest** (G3 and G4, 3 boots each; branch
+G4 with the run-time MSR[VR] check, "default" = the final default from the
+separate MSR[VR] A/B):
+
+| Workload | stock G3 | main G3 | branch G3 | stock G4 | main G4 | branch G4 | default G4 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| boot (s) | 21.36 | 9.16 | 8.87 | 21.36 | 9.17 | 9.15 | 9.17 |
+| coremark (iter/s) | 5116 | 5794 | 5884 | 5096 | 5620 | 5707 | - |
+| gcc (s) | 81.93 | 52.59 | 53.04 | 82.90 | 54.23 | 54.77 | - |
+| gcc2 (s) | 78.12 | 49.62 | 49.66 | 78.74 | 50.80 | 51.31 | - |
+| mp3 (s) | 56.31 | 16.88 | 16.83 | 56.20 | 17.05 | 16.89 | - |
+| drawers (s) | 31.94 | 8.71 | 8.59 | 31.70 | 8.84 | 8.72 | 8.57 |
+| drawers2 (s) | 31.73 | 8.48 | 8.36 | 31.39 | 8.55 | 8.47 | 8.46 |
+| odyssey (s) | 39.02 | 18.04 | 18.05 | 38.60 | 18.46 | 18.23 | 18.29 |
+| odyssey2 (s) | 39.98 | 17.74 | 17.23 | 36.54 | 17.48 | 17.11 | 17.47 |
+
+No workload is slower than main beyond the boot-to-boot spread (gcc
+±0.4-1.0 s). Programs without AltiVec code run the same generated code as on
+main, G3 or G4. The G4 vs G3 gap that the MSR[VR] bound above assumed did not show
+on the host (drawers 8.84 vs 8.71 s).

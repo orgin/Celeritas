@@ -130,12 +130,15 @@ static uint32_t hreg_compute_pmu_hflags_mask(CPUPPCState *env)
 }
 
 /*
- * Celeritas: MSR[VR] stays out of the hflags (and so out of the TB flags)
- * on CPUs with AltiVec and without VSX; translate.c checks it at run time
- * in each vector instruction instead (altivec_ok). AmigaOS enables the
- * vector unit per task, so with MSR[VR] in the flags all code that runs in
- * tasks with and without AltiVec was translated twice.
- * CELERITAS_VR_RUNTIME=0 keeps it in the flags, as standard QEMU.
+ * Celeritas, opt-in (CELERITAS_VR_RUNTIME=1): MSR[VR] stays out of the
+ * hflags (and so out of the TB flags) on CPUs with AltiVec and without VSX;
+ * translate.c checks it at run time, once per translated block at its first
+ * vector instruction (altivec_ok). AmigaOS enables the vector unit per task,
+ * so with MSR[VR] in the flags code that runs in tasks with and without
+ * AltiVec can be translated twice. Measured on G4 guests that costs nothing
+ * (everyday programs never enable the unit), while the run-time check slows
+ * tight vector loops such as copies by up to 20%, so the default keeps
+ * MSR[VR] in the flags as standard QEMU.
  */
 bool celeritas_vr_runtime(CPUPPCState *env)
 {
@@ -143,7 +146,7 @@ bool celeritas_vr_runtime(CPUPPCState *env)
 
     if (unlikely(mode < 0)) {
         const char *e = getenv("CELERITAS_VR_RUNTIME");
-        mode = !(e && *e == '0');
+        mode = e && *e == '1';
     }
     return mode && (env->flags & POWERPC_FLAG_VRE) &&
            !(env->flags & POWERPC_FLAG_VSX);
