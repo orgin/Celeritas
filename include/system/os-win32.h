@@ -106,6 +106,13 @@ void os_setup_early_signal_handling(void);
 
 int getpagesize(void);
 
+/*
+ * Celeritas fastmem: unless CELERITAS_FASTMEM=0, qemu_anon_ram_alloc backs
+ * RAM with a pagefile section, so that it can be mapped a second time.
+ * For host address @host in such RAM: the section and @host's offset in it.
+ */
+bool qemu_win32_ram_section(const void *host, HANDLE *section, uint64_t *offset);
+
 #if !defined(EPROTONOSUPPORT)
 # define EPROTONOSUPPORT EINVAL
 #endif

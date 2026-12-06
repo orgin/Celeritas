@@ -44,6 +44,78 @@ static int get_allocation_granularity(void)
     return system_info.dwAllocationGranularity;
 }
 
+/*
+ * Celeritas fastmem (accel/tcg/fastmem.c) maps guest RAM pages a second
+ * time, into its arenas: unless CELERITAS_FASTMEM=0, RAM is a pagefile
+ * section (committed as VirtualAlloc's is), mapped once here.
+ */
+#define RAM_SECTIONS_MAX 64
+
+static struct {
+    uintptr_t host;      /* 0: free */
+    size_t size;
+    HANDLE section;
+} ram_sections[RAM_SECTIONS_MAX];
+static int ram_sections_n;
+
+static bool ram_as_section(void)
+{
+#if defined(__x86_64__)
+    static int w = -1;
+    if (w < 0) {
+        const char *e = getenv("CELERITAS_FASTMEM");
+        w = !e || strcmp(e, "0") != 0;   /* as fastmem_wanted() */
+    }
+    return w;
+#else
+    return false;
+#endif
+}
+
+static void *ram_section_alloc(size_t size)
+{
+    int i;
+
+    for (i = 0; i < RAM_SECTIONS_MAX && ram_sections[i].host; i++) {
+    }
+    if (i == RAM_SECTIONS_MAX) {
+        return NULL;
+    }
+    HANDLE s = CreateFileMappingA(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE,
+                                  (DWORD)((uint64_t)size >> 32), (DWORD)size,
+                                  NULL);
+    if (!s) {
+        return NULL;
+    }
+    void *p = MapViewOfFile(s, FILE_MAP_ALL_ACCESS, 0, 0, size);
+    if (!p) {
+        CloseHandle(s);
+        return NULL;
+    }
+    ram_sections[i].size = size;
+    ram_sections[i].section = s;
+    qatomic_store_release(&ram_sections[i].host, (uintptr_t)p);
+    if (i >= qatomic_read(&ram_sections_n)) {
+        qatomic_store_release(&ram_sections_n, i + 1);
+    }
+    return p;
+}
+
+bool qemu_win32_ram_section(const void *host, HANDLE *section, uint64_t *offset)
+{
+    int n = qatomic_load_acquire(&ram_sections_n);
+
+    for (int i = 0; i < n; i++) {
+        uintptr_t h = qatomic_load_acquire(&ram_sections[i].host);
+        if (h && (uintptr_t)host - h < ram_sections[i].size) {
+            *section = ram_sections[i].section;
+            *offset = (uintptr_t)host - h;
+            return true;
+        }
+    }
+    return false;
+}
+
 void *qemu_anon_ram_alloc(size_t size, uint64_t *align, bool shared,
                           bool noreserve)
 {
@@ -58,7 +130,10 @@ void *qemu_anon_ram_alloc(size_t size, uint64_t *align, bool shared,
         return NULL;
     }
 
-    ptr = VirtualAlloc(NULL, size, MEM_COMMIT, PAGE_READWRITE);
+    ptr = ram_as_section() ? ram_section_alloc(size) : NULL;
+    if (!ptr) {
+        ptr = VirtualAlloc(NULL, size, MEM_COMMIT, PAGE_READWRITE);
+    }
     trace_qemu_anon_ram_alloc(size, ptr);
 
     if (ptr && align) {
@@ -70,9 +145,18 @@ void *qemu_anon_ram_alloc(size_t size, uint64_t *align, bool shared,
 void qemu_anon_ram_free(void *ptr, size_t size)
 {
     trace_qemu_anon_ram_free(ptr, size);
-    if (ptr) {
-        VirtualFree(ptr, 0, MEM_RELEASE);
+    if (!ptr) {
+        return;
     }
+    for (int i = 0; i < qatomic_read(&ram_sections_n); i++) {
+        if (ram_sections[i].host == (uintptr_t)ptr) {
+            qatomic_set(&ram_sections[i].host, 0);
+            UnmapViewOfFile(ptr);
+            CloseHandle(ram_sections[i].section);
+            return;
+        }
+    }
+    VirtualFree(ptr, 0, MEM_RELEASE);
 }
 
 #ifndef _POSIX_THREAD_SAFE_FUNCTIONS
