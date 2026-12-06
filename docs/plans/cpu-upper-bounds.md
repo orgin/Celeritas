@@ -427,3 +427,12 @@ count; one stock G3 boot hung at its first guest command and was dropped):
 
 All everyday workloads are within 2% of main, inside the spread; copy and
 fill are at main's speed again (0.14 and 0.10-0.11 s).
+
+**Open (not built):**
+
+- **vperm as inline code:** stays an SSSE3 helper; inline code needs a TCG
+  shuffle operation. Bound about 1.4x on the unaligned and permute kernels
+  (copy-u, store-u, bswap: vperm 25-30%).
+- **vexptefp/vlogefp on the host:** they stay softfloat's own algorithms,
+  since a host version must give the same results; only gamma uses them
+  (60% of its time).
