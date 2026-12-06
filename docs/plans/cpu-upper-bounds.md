@@ -99,7 +99,12 @@ accel/tcg/fastmem.c, docs/reference.md):
   slow path (TLB fill, which maps the page; MMIO; guest exceptions), with
   the address taken from the copy in %esi. A site whose faults keep
   hitting device memory becomes a jump to its slow path after 16 faults.
-  Faults on unmapped RAM or on read-only code pages never count.
+  Faults on unmapped RAM or on read-only code pages never count. When the
+  page is not in the soft TLB at all, the handler first looks it up with
+  `probe_access_full` (non-faulting: no guest exception, a RAM fill maps
+  it in the arena), so a device page is recognised even when its TLB entry
+  is gone again by the next access (the first build did not, and drawers,
+  which polls I/O ports at 0xfe000000, was 2.4 times slower).
 - **What empties it:** a TLB flush of an index (all of it), of a page or a
   range; the pages a guest `tlbie` names (recorded per batch, up to 16;
   more empties all indexes); a page getting translated code (read-only).

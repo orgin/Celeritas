@@ -29,6 +29,7 @@
 #include "qemu/atomic.h"
 #include "hw/core/cpu.h"
 #include "exec/cputlb.h"
+#include "accel/tcg/probe.h"
 #include "exec/tlb-common.h"
 #include "exec/tlb-flags.h"
 #include "exec/translation-block.h"
@@ -82,6 +83,7 @@ static GHashTable *rmap[FM_MAX_CPUS];
 static struct {
     uint64_t maps, unmaps, fault_maps, fault_slow, patched, tlbie, flushes, ro;
     uint64_t checked, mismatches;
+    uint64_t f_absent, f_noprot, f_rightswrong, f_mapfail;
 } st;
 
 static int fm_cpu_index(CPUState *cpu)
@@ -409,11 +411,47 @@ static void fm_segv(int sig, siginfo_t *si, void *ctx)
         uintptr_t idx = (page >> TARGET_PAGE_BITS) & (f->mask >> CPU_TLB_ENTRY_BITS);
         CPUTLBEntry *te = &f->table[idx];
         CPUTLBEntryFull *full = &cpu->neg.tlb.d[m].fulltlb[idx];
-        int prot = fm_entry_prot(te, full, page);
         uint64_t cmp = is_wr ? te->addr_write : te->addr_read;
-        device = (cmp & TARGET_PAGE_MASK) == page &&
+        if ((cmp & TARGET_PAGE_MASK) != page) {
+            /*
+             * not in the TLB: look the page up without side effects on the
+             * guest (no exception; a fill of RAM maps it in the arena), so
+             * a device page is known as one
+             */
+            void *host;
+            CPUTLBEntryFull *pf;
+            int fl = probe_access_full(cpu_env(cpu), page, 0,
+                                       is_wr ? MMU_DATA_STORE : MMU_DATA_LOAD,
+                                       m, true, &host, &pf, 0);
+            if (fl & TLB_MMIO) {
+                device = true;
+            }
+            f = &cpu->neg.tlb.f[m];
+            idx = (page >> TARGET_PAGE_BITS) & (f->mask >> CPU_TLB_ENTRY_BITS);
+            te = &f->table[idx];
+            full = &cpu->neg.tlb.d[m].fulltlb[idx];
+            cmp = is_wr ? te->addr_write : te->addr_read;
+        }
+        int prot = fm_entry_prot(te, full, page);
+        device = device || ((cmp & TARGET_PAGE_MASK) == page &&
                  (full->slow_flags[is_wr] & TLB_MMIO || cmp & TLB_MMIO ||
-                  !fm_block((uintptr_t)(page + te->addend), false));
+                  !fm_block((uintptr_t)(page + te->addend), false)));
+        if ((cmp & TARGET_PAGE_MASK) != page) {
+            if (st.f_absent++ < 40 && getenv("CELERITAS_FASTMEM_DEBUG")) {
+                char msg[200];
+                int n = snprintf(msg, sizeof(msg), "fm absent: idx %d page %08" PRIx64
+                                 " %s tlb[%" PRIuPTR "] read %08" PRIx64 " write %08" PRIx64
+                                 " arena prot %d\n", m, page, is_wr ? "W" : "R", idx,
+                                 (uint64_t)te->addr_read, (uint64_t)te->addr_write,
+                                 arenas[c][m].prot[page >> FM_PAGE_BITS]);
+                if (write(2, msg, n) < 0) {
+                }
+            }
+        } else if (!prot) {
+            st.f_noprot++;
+        } else if (is_wr && !(prot & PROT_WRITE)) {
+            st.f_rightswrong++;
+        }
         if ((prot & PROT_READ) && (!is_wr || (prot & PROT_WRITE))) {
             qemu_mutex_lock(&fm_lock);
             fm_set_page(c, m, page >> FM_PAGE_BITS,
@@ -424,6 +462,7 @@ static void fm_segv(int sig, siginfo_t *si, void *ctx)
                 st.fault_maps++;
                 return;    /* retry the access */
             }
+            st.f_mapfail++;
         }
     }
     /* the slow path: fill, MMIO, guest exception */
@@ -542,6 +581,9 @@ static void fm_stats(void)
             PRIu64 " index flushes; checked %" PRIu64 ", %" PRIu64 " mismatches\n",
             st.maps, st.unmaps, st.ro, st.fault_maps, st.fault_slow, st.patched,
             st.tlbie, st.flushes, st.checked, st.mismatches);
+    fprintf(stderr, "celeritas fastmem: slow faults: not in TLB %" PRIu64 ", TLB entry not RAM %"
+            PRIu64 ", write to read-only entry %" PRIu64 ", map failed %" PRIu64 "\n",
+            st.f_absent, st.f_noprot, st.f_rightswrong, st.f_mapfail);
 }
 
 bool fastmem_wanted(void)
