@@ -109,6 +109,9 @@ struct TCGLabelQemuLdst {
     tcg_insn_unit *label_ptr[2]; /* label pointers to be updated */
     /* Celeritas fastmem: the direct access (no TLB check), or NULL */
     tcg_insn_unit *fm_ptr;
+    tcg_insn_unit *fm_ld;     /* the arena base load before it (the patch point) */
+    tcg_insn_unit *fm_tlb;    /* its soft-TLB check, in the slow path */
+    tcg_insn_unit *fm_helper; /* its helper call, in the slow path */
     QSIMPLEQ_ENTRY(TCGLabelQemuLdst) next;
 };
 
@@ -768,7 +771,14 @@ static void new_pool_l8(TCGContext *s, int rtype, tcg_insn_unit *label,
  * instruction, its slow path, a fault count), for the fault handler
  * (accel/tcg/fastmem.c)
  */
-static void tcg_out_fm_sites(TCGContext *s, int n, uint32_t (*site)[3])
+/*
+ * the direct-access sites of a block, after its code: 6 words each, offsets
+ * from the block's code: the access, its end, the helper call (where a
+ * fault continues), a fault count, the arena base load (patched into a
+ * jump when the site keeps faulting) and the soft-TLB check it jumps to
+ */
+#define FM_SITE_WORDS 6
+static void tcg_out_fm_sites(TCGContext *s, int n, uint32_t (*site)[FM_SITE_WORDS])
 {
     TranslationBlock *tb = s->gen_tb;
 
@@ -783,9 +793,8 @@ static void tcg_out_fm_sites(TCGContext *s, int n, uint32_t (*site)[3])
     tb->fm_sites = tcg_current_code_size(s);
     tb->fm_nsites = n;
     for (int i = 0; i < n; i++) {
-        uint32_t e[4] = { site[i][0], site[i][1], site[i][2], 0 };
-        memcpy(s->code_ptr, e, sizeof(e));
-        s->code_ptr += sizeof(e);
+        memcpy(s->code_ptr, site[i], sizeof(site[i]));
+        s->code_ptr += sizeof(site[i]);
     }
 }
 
@@ -793,7 +802,7 @@ static int tcg_out_ldst_finalize(TCGContext *s)
 {
     TCGLabelQemuLdst *lb;
     int nfm = 0, maxfm = 0;
-    uint32_t (*fm)[3] = NULL;
+    uint32_t (*fm)[FM_SITE_WORDS] = NULL;
 
     QSIMPLEQ_FOREACH(lb, &s->ldst_labels, next) {
         maxfm += lb->fm_ptr != NULL;
@@ -803,16 +812,19 @@ static int tcg_out_ldst_finalize(TCGContext *s)
     }
     /* qemu_ld/st slow paths */
     QSIMPLEQ_FOREACH(lb, &s->ldst_labels, next) {
-        if (lb->fm_ptr) {
-            fm[nfm][0] = lb->fm_ptr - s->code_buf;
-            fm[nfm][1] = tcg_splitwx_to_rw(lb->raddr) - (void *)s->code_buf;
-            fm[nfm][2] = s->code_ptr - s->code_buf;
-            nfm++;
-        }
         if (lb->is_ld
             ? !tcg_out_qemu_ld_slow_path(s, lb)
             : !tcg_out_qemu_st_slow_path(s, lb)) {
             return -2;
+        }
+        if (lb->fm_ptr) {
+            fm[nfm][0] = lb->fm_ptr - s->code_buf;
+            fm[nfm][1] = tcg_splitwx_to_rw(lb->raddr) - (void *)s->code_buf;
+            fm[nfm][2] = lb->fm_helper - s->code_buf;
+            fm[nfm][3] = 0;
+            fm[nfm][4] = lb->fm_ld - s->code_buf;
+            fm[nfm][5] = lb->fm_tlb - s->code_buf;
+            nfm++;
         }
 
         /*

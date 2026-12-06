@@ -11,7 +11,8 @@
  * when its TLB entry allows the access and retries, and otherwise continues
  * at the access's normal slow path, which does what the soft TLB always
  * did (fill, MMIO, guest exceptions; a fill maps the page). A site that
- * keeps faulting (device registers) becomes a jump to its slow path.
+ * keeps faulting (device registers, RAM the arena cannot map) goes back to
+ * an inline soft-TLB check.
  *
  * The arena keeps pages the soft TLB evicts: a mapping goes when the
  * translation may have changed: a flush of the index (all of it), of the
@@ -58,7 +59,7 @@ bool (*fastmem_xlate)(CPUState *cpu, vaddr addr, int mmu_idx,
 #define FM_GUARD       ((size_t)1 << 20)
 #define FM_MAX_CPUS    4
 #define FM_MAX_BLOCKS  64
-#define FM_PATCH_AFTER 16    /* device faults before a site becomes a jump */
+#define FM_PATCH_AFTER 16    /* device faults before a site goes back to the soft TLB */
 #define FM_PATCH_SLOW 64     /* slow-path faults of any kind before the same */
 
 typedef struct FMArena {
@@ -396,7 +397,7 @@ static void fm_segv(int sig, siginfo_t *si, void *ctx)
     uintptr_t start = (uintptr_t)tb->tc.ptr;
     uint32_t *site = (uint32_t *)(start + tb->fm_sites);
     uint32_t *e = NULL;
-    for (int i = 0; i < tb->fm_nsites; i++, site += 4) {
+    for (int i = 0; i < tb->fm_nsites; i++, site += 6) {
         if (pc >= start + site[0] && pc < start + site[1]) {
             e = site;
             break;
@@ -478,18 +479,22 @@ static void fm_segv(int sig, siginfo_t *si, void *ctx)
     /*
      * a site whose accesses keep taking the slow path (device registers,
      * RAM the arena cannot map such as a GPU's host memory window, pages
-     * the guest translation refuses) becomes a jump to it: device pages
-     * after a few faults, any other reason after a few more
+     * the guest translation refuses) goes back to the soft TLB: device
+     * pages after a few faults, any other reason after a few more
      */
     if (e[3]) {
         st.repeat++;   /* this site took the slow path before */
     }
     e[3] += device ? FM_PATCH_SLOW / FM_PATCH_AFTER : 1;
     if (e[3] >= FM_PATCH_SLOW && e[3] < FM_PATCH_SLOW + FM_PATCH_SLOW / FM_PATCH_AFTER) {
-        /* jmp rel32 to the slow path over the access (at least 5 bytes) */
-        uintptr_t at = start + e[0];
+        /*
+         * the arena base load before the access (at least 5 bytes) becomes
+         * a jmp rel32 to the site's soft-TLB check, which runs the access
+         * with the TLB's addend on a hit and the helper on a miss
+         */
+        uintptr_t at = start + e[4];
         uint8_t *p = (uint8_t *)tcg_splitwx_to_rw((void *)at);
-        int32_t rel = (int32_t)((start + e[2]) - (at + 5));
+        int32_t rel = (int32_t)((start + e[5]) - (at + 5));
         uint8_t j[5] = { 0xe9 };
         memcpy(j + 1, &rel, 4);
         memcpy(p, j, 5);
@@ -507,8 +512,8 @@ other:
                          tb ? (uintptr_t)tb->tc.ptr : 0, tb ? tb->fm_nsites : -1,
                          why == 3 ? ((uint32_t *)((uintptr_t)tb->tc.ptr + tb->fm_sites))[0] : 0,
                          why == 3 ? ((uint32_t *)((uintptr_t)tb->tc.ptr + tb->fm_sites))[1] : 0,
-                         why == 3 ? ((uint32_t *)((uintptr_t)tb->tc.ptr + tb->fm_sites))[4] : 0,
-                         why == 3 ? ((uint32_t *)((uintptr_t)tb->tc.ptr + tb->fm_sites))[5] : 0);
+                         why == 3 ? ((uint32_t *)((uintptr_t)tb->tc.ptr + tb->fm_sites))[6] : 0,
+                         why == 3 ? ((uint32_t *)((uintptr_t)tb->tc.ptr + tb->fm_sites))[7] : 0);
         if (write(2, msg, n) < 0) {
             /* nothing to do */
         }

@@ -104,7 +104,16 @@ accel/tcg/fastmem.c, docs/reference.md):
   `probe_access_full` (non-faulting: no guest exception, a RAM fill maps
   it in the arena), so a device page is recognised even when its TLB entry
   is gone again by the next access (the first build did not, and drawers,
-  which polls I/O ports at 0xfe000000, was 2.4 times slower).
+  which polls I/O ports at 0xfe000000, was 2.4 times slower). Any other
+  reason a site keeps taking the slow path counts too, and the site is
+  patched after 64 such faults: on the host guest's standard setup
+  (virtio-gpu with blob resources) the GPU's host memory window is RAM
+  without a file descriptor, which the arena cannot map, and the build
+  without this took 127 million slow faults in drawers (99 s instead of
+  9 s; boot 121 s instead of 9 s). With it: 66 thousand slow faults in a
+  boot plus drawers (1,107 sites patched; repeat faults are at most 64 per
+  site by design), boot 10.3 s, drawers 10.2 s. The VM runs had not shown
+  it (the sm501 setup has no host memory window).
 - **What empties it:** a TLB flush of an index (all of it), of a page or a
   range; the pages a guest `tlbie` names (recorded per batch, up to 16;
   more empties all indexes); a page getting translated code (read-only).

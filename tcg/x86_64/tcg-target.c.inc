@@ -1833,6 +1833,51 @@ static void tcg_out_pair_to_vec(TCGContext *s, TCGType type,
 }
 
 /*
+ * Celeritas fastmem: the soft-TLB check of a direct-access site, used once
+ * the site keeps faulting (device registers, RAM the arena cannot map such
+ * as a GPU's host memory window): the arena base load before the access
+ * becomes a jump here; on a TLB hit the host address's addend goes into L0
+ * (the access's index register, where the arena base was) and the access
+ * itself runs again, on a miss the helper call follows. The address is in
+ * L1; it is kept in the call arguments area (free between calls) while L1
+ * holds the value compared.
+ */
+static void tcg_out_fm_tlb(TCGContext *s, TCGLabelQemuLdst *l)
+{
+    if (!l->fm_ptr) {
+        return;
+    }
+    MemOp opc = get_memop(l->oi);
+    unsigned s_mask = (1 << (opc & MO_SIZE)) - 1;
+    int fast_ofs = tlb_mask_table_ofs(s, get_mmuidx(l->oi));
+    int cmp_ofs = l->is_ld ? offsetof(CPUTLBEntry, addr_read)
+                           : offsetof(CPUTLBEntry, addr_write);
+
+    l->fm_tlb = s->code_ptr;
+    tcg_out_st(s, TCG_TYPE_I64, TCG_REG_L1, TCG_REG_ESP, 0);
+    tcg_out_mov(s, TCG_TYPE_I64, TCG_REG_L0, TCG_REG_L1);
+    tcg_out_shifti(s, SHIFT_SHR + P_REXW, TCG_REG_L0,
+                   TARGET_PAGE_BITS - CPU_TLB_ENTRY_BITS);
+    tcg_out_modrm_offset(s, OPC_AND_GvEv, TCG_REG_L0, TCG_AREG0,
+                         fast_ofs + offsetof(CPUTLBDescFast, mask));
+    tcg_out_modrm_offset(s, OPC_ADD_GvEv + P_REXW, TCG_REG_L0, TCG_AREG0,
+                         fast_ofs + offsetof(CPUTLBDescFast, table));
+    tcg_out_modrm_offset(s, OPC_LEA, TCG_REG_L1, TCG_REG_L1, s_mask);
+    tgen_arithi(s, ARITH_AND, TCG_REG_L1, TARGET_PAGE_MASK, 0);
+    tcg_out_modrm_offset(s, OPC_CMP_GvEv, TCG_REG_L1, TCG_REG_L0, cmp_ofs);
+    tcg_out_ld(s, TCG_TYPE_I64, TCG_REG_L1, TCG_REG_ESP, 0);   /* flags kept */
+    /* jne to the helper call, right after this */
+    tcg_out_opc(s, OPC_JCC_short + JCC_JNE, 0, 0, 0);
+    tcg_insn_unit *jne = s->code_ptr;
+    s->code_ptr += 1;
+    tcg_out_ld(s, TCG_TYPE_PTR, TCG_REG_L0, TCG_REG_L0,
+               offsetof(CPUTLBEntry, addend));
+    tcg_out_jmp(s, tcg_splitwx_to_rx(l->fm_ptr));
+    *jne = s->code_ptr - jne - 1;
+    l->fm_helper = s->code_ptr;
+}
+
+/*
  * Generate code for the slow path for a load at the end of block
  */
 static bool tcg_out_qemu_ld_slow_path(TCGContext *s, TCGLabelQemuLdst *l)
@@ -1840,6 +1885,7 @@ static bool tcg_out_qemu_ld_slow_path(TCGContext *s, TCGLabelQemuLdst *l)
     MemOp opc = get_memop(l->oi);
     tcg_insn_unit **label_ptr = &l->label_ptr[0];
 
+    tcg_out_fm_tlb(s, l);
     /* resolve label address (a fastmem access gets here by its fault) */
     if (label_ptr[0]) {
         tcg_patch32(label_ptr[0], s->code_ptr - label_ptr[0] - 4);
@@ -1864,6 +1910,7 @@ static bool tcg_out_qemu_st_slow_path(TCGContext *s, TCGLabelQemuLdst *l)
     MemOp opc = get_memop(l->oi);
     tcg_insn_unit **label_ptr = &l->label_ptr[0];
 
+    tcg_out_fm_tlb(s, l);
     /* resolve label address (a fastmem access gets here by its fault) */
     if (label_ptr[0]) {
         tcg_patch32(label_ptr[0], s->code_ptr - label_ptr[0] - 4);
@@ -1923,8 +1970,8 @@ static inline int setup_guest_base_seg(void)
  * is required and fill in @h with the host address for the fast path.
  */
 /*
- * a fastmem access spans at least 5 bytes, so a site that keeps faulting
- * (device registers) can be replaced by a jump to its slow path
+ * a fastmem access spans at least 5 bytes (the fault handler matches the
+ * faulting instruction by its range)
  */
 static void tcg_out_fm_pad(TCGContext *s, TCGLabelQemuLdst *ldst)
 {
@@ -1971,9 +2018,13 @@ static TCGLabelQemuLdst *prepare_host_addr(TCGContext *s, HostAddress *h,
          */
         ldst->addr_reg = TCG_REG_L1;
         tcg_out_mov(s, TCG_TYPE_I32, TCG_REG_L1, addr);   /* zero-extends */
+        ldst->fm_ld = s->code_ptr;
         tcg_out_ld(s, TCG_TYPE_PTR, TCG_REG_L0, TCG_AREG0,
                    (int)(offsetof(CPUNegativeOffsetState, fm_base[mem_index]) -
                          sizeof(CPUNegativeOffsetState)));
+        if (s->code_ptr - ldst->fm_ld < 5) {   /* room for a jmp rel32 */
+            tcg_out_nopn(s, 5 - (s->code_ptr - ldst->fm_ld));
+        }
         h->base = TCG_REG_L1;
         h->index = TCG_REG_L0;
         h->ofs = 0;
