@@ -78,6 +78,75 @@ Platform notes:
   needs `MAP_JIT` and the per-thread write/execute switch (QEMU already
   handles that for its code buffer).
 
+### Step 2 built (branch fastmem, off by default)
+
+`CELERITAS_FASTMEM=1` (Linux x86-64 hosts, 32-bit guests;
+accel/tcg/fastmem.c, docs/reference.md):
+
+- **Arena:** a 4 GB host range per CPU and MMU index (reserved, no
+  memory). Guest RAM and the other RAM blocks are memfd-backed then, so a
+  RAM page can be mapped a second time, at the guest's virtual address in
+  the arena, with the rights its soft-TLB entry gives (read; write only for
+  plain writable RAM: a page with translated code stays read-only).
+- **Generated code:** a load or store of 1-8 bytes without an alignment
+  requirement is `movl addr,%esi; mov fm_base[idx](env),%rdi;` and the
+  access through `(%rdi,%rsi)`, instead of the 9-instruction TLB check and
+  the addend load. Aligned accesses (`lwarx`, ...), 128-bit accesses and
+  the atomic helpers keep the soft TLB.
+- **Faults:** a block's direct accesses are listed after its code (start,
+  end, slow path). The SIGSEGV handler maps the page when its TLB entry
+  allows the access and retries; otherwise it continues at the access's own
+  slow path (TLB fill, which maps the page; MMIO; guest exceptions), with
+  the address taken from the copy in %esi. A site whose faults keep
+  hitting device memory becomes a jump to its slow path after 16 faults.
+  Faults on unmapped RAM or on read-only code pages never count.
+- **What empties it:** a TLB flush of an index (all of it), of a page or a
+  range; the pages a guest `tlbie` names (recorded per batch, up to 16;
+  more empties all indexes); a page getting translated code (read-only).
+  The soft TLB keeps its class flushes (see below why the arena does not).
+
+Why not follow the class flushes: AmigaOS 4 issues 1,000-8,000 tlbie
+batches a second in these workloads (gcc 6,300/s, drawers 8,300/s,
+Odyssey 5,000/s, CoreMark 1,150/s) and the soft TLB refills 36,000-57,000
+entries a second after them. The pages named are the same few over and
+over (runs of 4-16 pages, each flushed 250-2,500 times in a run, most
+likely task-private memory on task switches). Unmapping a whole class
+(1/64 of all mapped pages) per batch would be hundreds of thousands of
+syscalls a second.
+
+**Check mode** (`CELERITAS_FASTMEM=check`): before every direct access a
+helper walks the guest's page tables (BATs and hash table, no exception,
+no changed-bit update) and compares physical page and rights with what the
+arena maps; a mismatch is reported with the guest PC and the page unmapped.
+Run over a boot, the benchmark set (one round, until the harness's 30
+minute limit: the check makes everything 50-100 times slower), CoreMark,
+the Lua build, MP3 and the drawers script running at the same time plus an
+Odyssey page load, and the program suite on the full AmigaOS 4.1 system
+(network, SFTP/FTP/WebDAV handlers, all transfers CRC-checked and
+correct): 23 billion accesses checked, **0 mismatches**. AmigaOS 4 names
+every page whose translation it changes in a `tlbie` (or flushes more),
+in all of these.
+
+Windows and macOS (not built; what they need):
+
+- **Windows:** the arena as a placeholder reservation (`VirtualAlloc2`
+  with `MEM_RESERVE_PLACEHOLDER`), guest RAM as a pagefile-backed section
+  (`CreateFileMapping`), pages mapped with `MapViewOfFile3(...,
+  MEM_REPLACE_PLACEHOLDER)` and given back with `UnmapViewOfFile2(...,
+  MEM_PRESERVE_PLACEHOLDER)` (Windows 10 1803 or later); rights with
+  `VirtualProtect`. Faults through `AddVectoredExceptionHandler`
+  (`EXCEPTION_ACCESS_VIOLATION`, `ExceptionInformation[0]` = write,
+  `[1]` = address; continue by setting `ContextRecord->Rip`). The backend
+  part is the same x86-64 code.
+- **macOS arm64:** 16 KB host pages. An arena page holds four guest pages,
+  so it can be mapped only when all four translate to one 16 KB-aligned
+  RAM chunk with the same rights; otherwise it stays unmapped and those
+  accesses take the slow path. RAM from `mach_vm_allocate` remapped with
+  `mach_vm_remap` (or a shm object); faults as SIGBUS/SIGSEGV with the PC
+  in `uc_mcontext->__ss.__pc`; the AArch64 backend needs the same
+  arena-base load and access plus the site table. The site patch writes a
+  `b` to the slow path (with the JIT write-protect switch).
+
 ## Step 3: condition register and XER
 
 Dynamic counts (share of executed guest instructions) and the run-time CR
@@ -206,11 +275,56 @@ FPRs in mp3 another 11%). This register share is the input for step 5
 The hottest blocks show the same picture: in gcc and coremark a typical
 5-9 instruction block spends 18-31% in TLB checks and 20-38% in register
 stores. In drawers and Odyssey one block stands out: a single `bdnz` that
-branches to itself (guest 0x7f98004c, a busy-wait loop counting CTR down)
-takes 18% of drawers and 10% of Odyssey; 24% of its host code is the CTR
-store. That time is the guest waiting, not work: a faster JIT shortens
-the loop, not the wait it is calibrated for. Worth knowing who spins
-there (step 4 profiling) before optimising it.
+branches to itself (guest 0x7f98004c) takes 18% of drawers and 10% of
+Odyssey.
+
+That loop is the benchmark's own idle meter, not guest work (found
+2026-12-06 from an `-d in_asm` dump of the region): `li r9,500; mtctr r9;
+bdnz .`, then a call to the clock and `addi r30,r30,2000` is `benchtime`'s
+spinner (`for (k = 0; k < 2000; k++) count++;` unrolled by four), the
+priority -100 process that only runs when nothing else wants the CPU and
+tells benchtime when the machine has gone quiet. It costs the measured
+workloads no wall time (it is preempted as soon as anything else is
+ready, and the time benchtime reports ends where the quiet began), and
+there is nothing to skip. Its share is the guest's idle time inside the
+profiled runs (mostly benchtime's own 2-second quiet check after each
+drawer and the page load); the percentages of drawers and Odyssey in the
+tables above are therefore of a total that includes 18% resp. 10% idle,
+and their shares of the busy time are about 1.2 resp. 1.1 times higher.
+
+## Stores to pages with translated code (the `tcg-notdirty-writes` patches)
+
+Stefan Reinauer's branch `tcg-notdirty-writes` (github.com/reinauer/qemu)
+speeds up QEMU's path for a store into a page that holds translated code
+(`notdirty_write`: dirty-bitmap queries, the page lock, the TB lookup and
+invalidation). Its upper bound here is the share of vCPU time in that
+path: `notdirty_write`, `tb_invalidate_phys_*`, `page_collection_*`,
+`page_trylock_add`, `physical_memory_*dirty*`, `physical_memory_is_clean`,
+`bitmap_set_atomic` (perf, the G3 profiles above and the G4 profiles of
+step 6):
+
+| Workload | share of vCPU time |
+| --- | --- |
+| boot | 0.03% |
+| gcc | 0.06% (G4: 0.08%) |
+| mp3 | 0.00% |
+| drawers | 0.20% (G4: 0.22%) |
+| odyssey | 0.03% (G4: 0.08%) |
+
+Stores into code pages are rare in these workloads: the soft TLB marks a
+page for watching (`tlb_reset_dirty`, when code is first translated in it)
+17 times in the CoreMark run, 2,588 times in gcc (77 s), 60 in drawers,
+6,788 in Odyssey (26 s), 56 in MP3; each costs one trip through the slow
+path for the next store to that page. At most 0.22% of the time, so the
+patches are not taken (nothing to gain above 1%).
+
+For fastmem the same numbers bound the cost of mixed code/data pages: a
+watched page is read-only in the arena, so its next store faults once
+(about 3-5 µs: signal, slow path, then the page is writable again until
+code is translated in it again). That is at most 270 faults a second
+(Odyssey), about 0.1% of the time, and these faults do not count towards
+turning a site into a permanent slow path (only faults on device memory
+do).
 
 ## Point 3: Odyssey's translation time
 
