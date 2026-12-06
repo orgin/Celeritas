@@ -1341,6 +1341,10 @@ struct CPUArchState {
 #endif /* CONFIG_KVM */
     uint32_t tlb_need_flush; /* Delayed flush needed */
     uint64_t tlb_flush_classes; /* Celeritas: TLB classes tlbie flushes */
+    /* Celeritas fastmem: the pages of those tlbie (17: more than 16) */
+#define CEL_TLBIE_PAGES 16
+    uint64_t cel_tlbie_page[CEL_TLBIE_PAGES];
+    int cel_tlbie_n;
 #define TLB_NEED_LOCAL_FLUSH   0x1
 #define TLB_NEED_GLOBAL_FLUSH  0x2
 #define TLB_NEED_CLASS_FLUSH   0x4 /* Celeritas: only tlb_flush_classes */

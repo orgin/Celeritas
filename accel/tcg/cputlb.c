@@ -28,6 +28,7 @@
 #include "system/physmem.h"
 #include "accel/tcg/cpu-ldst-common.h"
 #include "accel/tcg/cpu-mmu-index.h"
+#include "exec/fastmem.h"
 #include "exec/cputlb.h"
 #include "exec/tb-flush.h"
 #include "system/ramblock.h"
@@ -337,6 +338,7 @@ void tlb_init(CPUState *cpu)
     for (i = 0; i < NB_MMU_MODES; i++) {
         tlb_mmu_init(&cpu->neg.tlb.d[i], cpu_tlb_fast(cpu, i), now);
     }
+    fastmem_cpu_init(cpu);
 }
 
 void tlb_destroy(CPUState *cpu)
@@ -392,6 +394,9 @@ static void tlb_flush_by_mmuidx_async_work(CPUState *cpu, run_on_cpu_data data)
     for (work = to_clean; work != 0; work &= work - 1) {
         int mmu_idx = ctz32(work);
         tlb_flush_one_mmuidx_locked(cpu, mmu_idx, now);
+        if (fastmem_on) {
+            fastmem_flush_idx(cpu, mmu_idx);
+        }
     }
 
     qemu_spin_unlock(&cpu->neg.tlb.c.lock);
@@ -509,6 +514,14 @@ static void tlb_flush_page_locked(CPUState *cpu, int midx, vaddr page)
 {
     vaddr lp_addr = cpu->neg.tlb.d[midx].large_page_addr;
     vaddr lp_mask = cpu->neg.tlb.d[midx].large_page_mask;
+
+    if (fastmem_on) {
+        if ((page & lp_mask) == lp_addr) {
+            fastmem_flush_range(cpu, midx, lp_addr, -lp_mask);
+        } else {
+            fastmem_flush_page(cpu, midx, page);
+        }
+    }
 
     /* Check if we need to flush due to large pages.  */
     if ((page & lp_mask) == lp_addr) {
@@ -851,6 +864,10 @@ static void tlb_flush_range_locked(CPUState *cpu, int midx,
     CPUTLBDescFast *f = cpu_tlb_fast(cpu, midx);
     vaddr mask = MAKE_64BIT_MASK(0, bits);
 
+    if (fastmem_on) {
+        fastmem_flush_range(cpu, midx, addr, len);
+    }
+
     /*
      * If @bits is smaller than the tlb size, there may be multiple entries
      * within the TLB; otherwise all addresses that match under @mask hit
@@ -1120,6 +1137,9 @@ void tlb_reset_dirty(CPUState *cpu, uintptr_t start, uintptr_t length)
         }
     }
     qemu_spin_unlock(&cpu->neg.tlb.c.lock);
+    if (fastmem_on) {
+        fastmem_reset_dirty(cpu, start, length);
+    }
 }
 
 /* Called with tlb_c.lock held */
@@ -1364,6 +1384,9 @@ void tlb_set_page_full(CPUState *cpu, int mmu_idx,
     copy_tlb_helper_locked(te, &tn);
     tlb_n_used_entries_inc(cpu, mmu_idx);
     qemu_spin_unlock(&tlb->c.lock);
+    if (fastmem_on) {
+        fastmem_fill(cpu, mmu_idx, addr_page, &tn, full);
+    }
 }
 
 void tlb_set_page_with_attrs(CPUState *cpu, vaddr addr,

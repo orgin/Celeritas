@@ -33,6 +33,7 @@
 #include "tcg-internal.h"
 #include "tcg-has.h"
 #include "tcg-target-mo.h"
+#include "exec/fastmem.h"
 
 static void check_max_alignment(unsigned a_bits)
 {
@@ -92,6 +93,15 @@ static MemOp tcg_canonicalize_memop(MemOp op, bool is64, bool st)
 static void gen_ldst1(TCGOpcode opc, TCGType type, TCGTemp *v,
                       TCGTemp *addr, MemOpIdx oi)
 {
+    /* CELERITAS_FASTMEM=check: what the backend will access directly */
+    if (fastmem_check && tcg_ctx->addr_type == TCG_TYPE_I32 &&
+        (get_memop(oi) & MO_AMASK) == MO_UNALN &&
+        (get_memop(oi) & MO_SIZE) <= MO_64) {
+        TCGv_i64 a = tcg_temp_ebb_new_i64();
+        tcg_gen_extu_i32_i64(a, temp_tcgv_i32(addr));
+        gen_helper_fastmem_check(tcg_env, a, tcg_constant_i32(oi));
+        tcg_temp_free_i64(a);
+    }
     TCGOp *op = tcg_gen_op3(opc, type, temp_arg(v), temp_arg(addr), oi);
     TCGOP_FLAGS(op) = get_memop(oi) & MO_SIZE;
 }

@@ -319,6 +319,12 @@ void ppc_tlb_invalidate_one(CPUPPCState *env, target_ulong addr)
          */
         env->tlb_need_flush |= TLB_NEED_CLASS_FLUSH;
         env->tlb_flush_classes |= 1ull << ((addr >> TARGET_PAGE_BITS) & 63);
+        /* the page itself for fastmem's arena (fastmem_tlbie) */
+        if (env->cel_tlbie_n < CEL_TLBIE_PAGES) {
+            env->cel_tlbie_page[env->cel_tlbie_n++] = addr;
+        } else {
+            env->cel_tlbie_n = CEL_TLBIE_PAGES + 1;
+        }
         break;
     default:
         /* Should never reach here with other MMU models */

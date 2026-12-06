@@ -36,6 +36,7 @@
 #include "qemu/timer.h"
 #include "exec/target_page.h"
 #include "exec/translation-block.h"
+#include "exec/fastmem.h"
 #include "exec/tlb-common.h"
 #include "tcg/startup.h"
 #include "tcg/tcg-op-common.h"
@@ -106,6 +107,8 @@ struct TCGLabelQemuLdst {
     TCGReg datahi_reg;      /* reg index for high word to be loaded or stored */
     const tcg_insn_unit *raddr;   /* addr of the next IR of qemu_ld/st IR */
     tcg_insn_unit *label_ptr[2]; /* label pointers to be updated */
+    /* Celeritas fastmem: the direct access (no TLB check), or NULL */
+    tcg_insn_unit *fm_ptr;
     QSIMPLEQ_ENTRY(TCGLabelQemuLdst) next;
 };
 
@@ -759,12 +762,53 @@ static void new_pool_l8(TCGContext *s, int rtype, tcg_insn_unit *label,
  * Generate TB finalization at the end of block
  */
 
+/*
+ * Celeritas fastmem: after the slow paths, a table of the block's direct
+ * accesses (offsets from the block's start: the access's first and next
+ * instruction, its slow path, a fault count), for the fault handler
+ * (accel/tcg/fastmem.c)
+ */
+static void tcg_out_fm_sites(TCGContext *s, int n, uint32_t (*site)[3])
+{
+    TranslationBlock *tb = s->gen_tb;
+
+    tb->fm_nsites = 0;
+    tb->fm_sites = 0;
+    if (!n) {
+        return;
+    }
+    while ((uintptr_t)s->code_ptr & 3) {
+        tcg_out8(s, 0);
+    }
+    tb->fm_sites = tcg_current_code_size(s);
+    tb->fm_nsites = n;
+    for (int i = 0; i < n; i++) {
+        uint32_t e[4] = { site[i][0], site[i][1], site[i][2], 0 };
+        memcpy(s->code_ptr, e, sizeof(e));
+        s->code_ptr += sizeof(e);
+    }
+}
+
 static int tcg_out_ldst_finalize(TCGContext *s)
 {
     TCGLabelQemuLdst *lb;
+    int nfm = 0, maxfm = 0;
+    uint32_t (*fm)[3] = NULL;
 
+    QSIMPLEQ_FOREACH(lb, &s->ldst_labels, next) {
+        maxfm += lb->fm_ptr != NULL;
+    }
+    if (maxfm) {
+        fm = g_alloca(maxfm * sizeof(*fm));
+    }
     /* qemu_ld/st slow paths */
     QSIMPLEQ_FOREACH(lb, &s->ldst_labels, next) {
+        if (lb->fm_ptr) {
+            fm[nfm][0] = lb->fm_ptr - s->code_buf;
+            fm[nfm][1] = tcg_splitwx_to_rw(lb->raddr) - (void *)s->code_buf;
+            fm[nfm][2] = s->code_ptr - s->code_buf;
+            nfm++;
+        }
         if (lb->is_ld
             ? !tcg_out_qemu_ld_slow_path(s, lb)
             : !tcg_out_qemu_st_slow_path(s, lb)) {
@@ -780,6 +824,10 @@ static int tcg_out_ldst_finalize(TCGContext *s)
         if (unlikely((void *)s->code_ptr > s->code_gen_highwater)) {
             return -1;
         }
+    }
+    tcg_out_fm_sites(s, nfm, fm);
+    if (unlikely((void *)s->code_ptr > s->code_gen_highwater)) {
+        return -1;
     }
     return 0;
 }

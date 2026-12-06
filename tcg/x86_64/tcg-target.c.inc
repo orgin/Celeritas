@@ -1840,8 +1840,10 @@ static bool tcg_out_qemu_ld_slow_path(TCGContext *s, TCGLabelQemuLdst *l)
     MemOp opc = get_memop(l->oi);
     tcg_insn_unit **label_ptr = &l->label_ptr[0];
 
-    /* resolve label address */
-    tcg_patch32(label_ptr[0], s->code_ptr - label_ptr[0] - 4);
+    /* resolve label address (a fastmem access gets here by its fault) */
+    if (label_ptr[0]) {
+        tcg_patch32(label_ptr[0], s->code_ptr - label_ptr[0] - 4);
+    }
     if (label_ptr[1]) {
         tcg_patch32(label_ptr[1], s->code_ptr - label_ptr[1] - 4);
     }
@@ -1862,8 +1864,10 @@ static bool tcg_out_qemu_st_slow_path(TCGContext *s, TCGLabelQemuLdst *l)
     MemOp opc = get_memop(l->oi);
     tcg_insn_unit **label_ptr = &l->label_ptr[0];
 
-    /* resolve label address */
-    tcg_patch32(label_ptr[0], s->code_ptr - label_ptr[0] - 4);
+    /* resolve label address (a fastmem access gets here by its fault) */
+    if (label_ptr[0]) {
+        tcg_patch32(label_ptr[0], s->code_ptr - label_ptr[0] - 4);
+    }
     if (label_ptr[1]) {
         tcg_patch32(label_ptr[1], s->code_ptr - label_ptr[1] - 4);
     }
@@ -1918,6 +1922,17 @@ static inline int setup_guest_base_seg(void)
  * In both cases, return a TCGLabelQemuLdst structure if the slow path
  * is required and fill in @h with the host address for the fast path.
  */
+/*
+ * a fastmem access spans at least 5 bytes, so a site that keeps faulting
+ * (device registers) can be replaced by a jump to its slow path
+ */
+static void tcg_out_fm_pad(TCGContext *s, TCGLabelQemuLdst *ldst)
+{
+    if (ldst && ldst->fm_ptr && s->code_ptr - ldst->fm_ptr < 5) {
+        tcg_out_nopn(s, 5 - (s->code_ptr - ldst->fm_ptr));
+    }
+}
+
 static TCGLabelQemuLdst *prepare_host_addr(TCGContext *s, HostAddress *h,
                                            TCGReg addr, MemOpIdx oi, bool is_ld)
 {
@@ -1937,6 +1952,35 @@ static TCGLabelQemuLdst *prepare_host_addr(TCGContext *s, HostAddress *h,
     h->aa = atom_and_align_for_opc(s, opc, MO_ATOM_IFALIGN, s_bits == MO_128);
     a_mask = (1 << h->aa.align) - 1;
 
+    if (tcg_use_softmmu && fastmem_on && a_mask == 0 && s_bits <= MO_64 &&
+        s->addr_type == TCG_TYPE_I32) {
+        /*
+         * Celeritas fastmem: the guest address is an offset into this MMU
+         * index's arena, where RAM pages the TLB allows are mapped with
+         * the same rights; anything else faults, and the fault handler
+         * continues at this access's slow path (accel/tcg/fastmem.c).
+         */
+        unsigned mem_index = get_mmuidx(oi);
+        ldst = new_ldst_label(s);
+        ldst->is_ld = is_ld;
+        ldst->oi = oi;
+        /*
+         * the slow path takes the address from L1: when the access faults,
+         * a load may already have cleared its destination (xor before a
+         * 16-bit movbe), which can be the register the address came in
+         */
+        ldst->addr_reg = TCG_REG_L1;
+        tcg_out_mov(s, TCG_TYPE_I32, TCG_REG_L1, addr);   /* zero-extends */
+        tcg_out_ld(s, TCG_TYPE_PTR, TCG_REG_L0, TCG_AREG0,
+                   (int)(offsetof(CPUNegativeOffsetState, fm_base[mem_index]) -
+                         sizeof(CPUNegativeOffsetState)));
+        h->base = TCG_REG_L1;
+        h->index = TCG_REG_L0;
+        h->ofs = 0;
+        h->seg = 0;
+        ldst->fm_ptr = s->code_ptr;   /* the access follows */
+        return ldst;
+    }
     if (tcg_use_softmmu) {
         int cmp_ofs = is_ld ? offsetof(CPUTLBEntry, addr_read)
                             : offsetof(CPUTLBEntry, addr_write);
@@ -2162,6 +2206,7 @@ static void tgen_qemu_ld(TCGContext *s, TCGType type, TCGReg data,
 
     ldst = prepare_host_addr(s, &h, addr, oi, true);
     tcg_out_qemu_ld_direct(s, data, -1, h, type, get_memop(oi));
+    tcg_out_fm_pad(s, ldst);
 
     if (ldst) {
         ldst->type = type;
@@ -2300,6 +2345,7 @@ static void tgen_qemu_st(TCGContext *s, TCGType type, TCGReg data,
 
     ldst = prepare_host_addr(s, &h, addr, oi, false);
     tcg_out_qemu_st_direct(s, data, -1, h, get_memop(oi));
+    tcg_out_fm_pad(s, ldst);
 
     if (ldst) {
         ldst->type = type;

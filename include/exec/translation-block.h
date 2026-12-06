@@ -93,6 +93,9 @@ struct TranslationBlock {
     /* size of target code for this block (1 <= size <= TARGET_PAGE_SIZE) */
     uint16_t size;
     uint16_t icount;
+    /* Celeritas fastmem: table of direct-access sites (offset from tc.ptr) */
+    uint16_t fm_nsites;
+    uint32_t fm_sites;
 
     struct tb_tc tc;
 

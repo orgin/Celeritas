@@ -18,6 +18,7 @@
  */
 
 #include "qemu/osdep.h"
+#include "exec/fastmem.h"
 #include "cpu.h"
 #include "qemu/main-loop.h"
 #include "exec/cputlb.h"
@@ -419,12 +420,28 @@ void check_tlb_flush(CPUPPCState *env, bool global)
         if (classes_on && one_cpu && !(env->tlb_need_flush & TLB_NEED_LOCAL_FLUSH)) {
             tlb_flush_page_classes(cs, env->tlb_flush_classes);
             env->tlb_flush_classes = 0;
+            /*
+             * Celeritas fastmem: the arena keeps pages the soft TLB evicts,
+             * so it drops exactly the pages tlbie named (the class flush
+             * above is the soft TLB's business); more than it records: all
+             */
+            if (fastmem_on) {
+                if (env->cel_tlbie_n <= CEL_TLBIE_PAGES) {
+                    fastmem_tlbie(cs, env->cel_tlbie_page, env->cel_tlbie_n);
+                } else {
+                    for (int m = 0; m < NB_MMU_MODES; m++) {
+                        fastmem_flush_idx(cs, m);
+                    }
+                }
+            }
+            env->cel_tlbie_n = 0;
             env->tlb_need_flush &= ~(TLB_NEED_CLASS_FLUSH | TLB_NEED_GLOBAL_FLUSH);
             return;
         }
-        /* fall back to the full flush */
+        /* fall back to the full flush (it empties the arena too) */
         env->tlb_need_flush &= ~TLB_NEED_CLASS_FLUSH;
         env->tlb_flush_classes = 0;
+        env->cel_tlbie_n = 0;
         env->tlb_need_flush |= TLB_NEED_LOCAL_FLUSH;
     }
 
