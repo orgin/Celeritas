@@ -203,18 +203,22 @@ map, so those accesses took a fault plus the slow path every time. Since
 5a0e84d such a site gets its inline soft-TLB check, and with the host's
 setup both are equal or faster.
 
-Windows and macOS (not built; a known limitation for now: `CELERITAS_FASTMEM`
-is ignored there and the soft TLB is used; what a port needs):
+**Windows x86-64** (on by default, as on Linux): guest RAM is a
+pagefile-backed section (`CreateFileMapping`, in `qemu_anon_ram_alloc`);
+the arena a placeholder reservation (`VirtualAlloc2` with
+`MEM_RESERVE_PLACEHOLDER`); a page is split off once into a placeholder of
+its own (a 4 KB placeholder cannot be split again; a bitmap remembers it)
+and mapped with `MapViewOfFile3(..., MEM_REPLACE_PLACEHOLDER)`, given back
+with `UnmapViewOfFile2(..., MEM_PRESERVE_PLACEHOLDER)` (Windows 10 1803 or
+later, looked up at run time). A view mapped read-only cannot be raised to
+read-write later (`VirtualProtect` fails with error 87), so views are
+mapped read-write and lowered. Faults through a vectored exception handler
+(`ExceptionInformation[0]` = write, `[1]` = address; continue by setting
+`ContextRecord->Rip`). The backend part is the same x86-64 code.
 
-- **Windows:** the arena as a placeholder reservation (`VirtualAlloc2`
-  with `MEM_RESERVE_PLACEHOLDER`), guest RAM as a pagefile-backed section
-  (`CreateFileMapping`), pages mapped with `MapViewOfFile3(...,
-  MEM_REPLACE_PLACEHOLDER)` and given back with `UnmapViewOfFile2(...,
-  MEM_PRESERVE_PLACEHOLDER)` (Windows 10 1803 or later); rights with
-  `VirtualProtect`. Faults through `AddVectoredExceptionHandler`
-  (`EXCEPTION_ACCESS_VIOLATION`, `ExceptionInformation[0]` = write,
-  `[1]` = address; continue by setting `ContextRecord->Rip`). The backend
-  part is the same x86-64 code.
+macOS (not built; a known limitation for now: `CELERITAS_FASTMEM` is
+ignored there and the soft TLB is used; what a port needs):
+
 - **macOS arm64:** 16 KB host pages. An arena page holds four guest pages,
   so it can be mapped only when all four translate to one 16 KB-aligned
   RAM chunk with the same rights; otherwise it stays unmapped and those

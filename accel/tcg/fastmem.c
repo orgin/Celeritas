@@ -20,9 +20,9 @@
  * the page to watch (tlb_reset_dirty: read-only until written through the
  * slow path).
  *
- * On by default on Linux x86-64 hosts for 32-bit guests (other hosts: the
- * soft TLB as always); CELERITAS_FASTMEM=0 turns it off, =check checks every
- * direct access. See docs/reference.md.
+ * On by default on Linux and Windows x86-64 hosts for 32-bit guests (other
+ * hosts: the soft TLB as always); CELERITAS_FASTMEM=0 turns it off, =check
+ * checks every direct access. See docs/reference.md.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
@@ -49,10 +49,16 @@ bool fastmem_check;
 bool (*fastmem_xlate)(CPUState *cpu, vaddr addr, int mmu_idx,
                       uint64_t *phys, int *prot);
 
-#if defined(__linux__) && defined(__x86_64__) && !defined(CONFIG_USER_ONLY)
+#if (defined(__linux__) || defined(_WIN32)) && defined(__x86_64__) && \
+    !defined(CONFIG_USER_ONLY)
+#ifdef _WIN32
+#define PROT_READ  1
+#define PROT_WRITE 2
+#else
 #include <sys/mman.h>
 #include <signal.h>
 #include <ucontext.h>
+#endif
 #include "hw/core/boards.h"
 #include "system/hostmem.h"
 
@@ -68,12 +74,20 @@ typedef struct FMArena {
     uint8_t *base;
     uint8_t *prot;        /* per page: 0, PROT_READ, PROT_READ|PROT_WRITE */
     uintptr_t *host;      /* per page: host address of the mapped RAM page */
+#ifdef _WIN32
+    uint8_t *split;       /* per page, a bit: the page is its own placeholder */
+    uint32_t lo, hi;      /* pages [lo, hi) hold every mapped page */
+#endif
 } FMArena;
 
 typedef struct FMBlock {
     uintptr_t host;
     size_t size;
+#ifdef _WIN32
+    HANDLE section;
+#else
     int fd;
+#endif
     uint64_t fd_offset;
 } FMBlock;
 
@@ -103,6 +117,141 @@ static int fm_cpu_index(CPUState *cpu)
     return -1;
 }
 
+/*
+ * The host's part: reserving an arena, mapping one RAM page into it,
+ * changing its rights, unmapping it, and unmapping all of an arena.
+ */
+#define FM_AT(a, page) ((a)->base + ((size_t)(page) << FM_PAGE_BITS))
+
+#ifdef _WIN32
+/*
+ * Windows: an arena is a placeholder reservation; a page to map is split
+ * off it as a placeholder of its own (once: it stays one when unmapped)
+ * and replaced by a 4 KB view of the RAM block's section.
+ */
+#define FM_RAM_BACKEND TYPE_MEMORY_BACKEND_RAM
+#ifndef MEM_RESERVE_PLACEHOLDER
+#define MEM_RESERVE_PLACEHOLDER  0x00040000
+#define MEM_REPLACE_PLACEHOLDER  0x00004000
+#define MEM_PRESERVE_PLACEHOLDER 0x00000002
+#endif
+typedef PVOID (WINAPI *FMVirtualAlloc2)(HANDLE, PVOID, SIZE_T, ULONG, ULONG,
+                                        void *, ULONG);
+typedef PVOID (WINAPI *FMMapViewOfFile3)(HANDLE, HANDLE, PVOID, ULONG64, SIZE_T,
+                                         ULONG, ULONG, void *, ULONG);
+typedef BOOL (WINAPI *FMUnmapViewOfFile2)(HANDLE, PVOID, ULONG);
+static FMVirtualAlloc2 fm_va2;
+static FMMapViewOfFile3 fm_mv3;
+static FMUnmapViewOfFile2 fm_uv2;
+
+static bool fm_os_init(void)
+{
+    HMODULE k = GetModuleHandleA("kernelbase.dll");
+    if (k) {
+        fm_va2 = (FMVirtualAlloc2)(void *)GetProcAddress(k, "VirtualAlloc2");
+        fm_mv3 = (FMMapViewOfFile3)(void *)GetProcAddress(k, "MapViewOfFile3");
+        fm_uv2 = (FMUnmapViewOfFile2)(void *)GetProcAddress(k, "UnmapViewOfFile2");
+    }
+    return fm_va2 && fm_mv3 && fm_uv2;
+}
+
+static void *fm_reserve(size_t size)
+{
+    return fm_va2(GetCurrentProcess(), NULL, size,
+                  MEM_RESERVE | MEM_RESERVE_PLACEHOLDER, PAGE_NOACCESS, NULL, 0);
+}
+
+static void *fm_zeroed(size_t size)
+{
+    return VirtualAlloc(NULL, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+}
+
+static DWORD fm_win_prot(int prot)
+{
+    return prot & PROT_WRITE ? PAGE_READWRITE : PAGE_READONLY;
+}
+
+static void fm_os_unmap(FMArena *a, uint32_t page)
+{
+    fm_uv2(GetCurrentProcess(), FM_AT(a, page), MEM_PRESERVE_PLACEHOLDER);
+}
+
+/* map RAM page @h of @b at @page, replacing what is there; false: nothing is */
+static bool fm_os_map(FMArena *a, uint32_t page, const FMBlock *b, uintptr_t h,
+                      int prot)
+{
+    void *at = FM_AT(a, page);
+    uint8_t bit = 1 << (page & 7);
+
+    if (a->prot[page]) {
+        fm_os_unmap(a, page);
+    } else if (!(a->split[page >> 3] & bit)) {
+        /*
+         * fails when the page is a placeholder of its own already (both
+         * neighbours split off): the view below replaces it all the same
+         */
+        VirtualFree(at, 1 << FM_PAGE_BITS, MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER);
+    }
+    /*
+     * a view's rights can later go no higher than those it was mapped
+     * with: map it writable, then lower them
+     */
+    if (fm_mv3(b->section, GetCurrentProcess(), at, b->fd_offset + (h - b->host),
+               1 << FM_PAGE_BITS, MEM_REPLACE_PLACEHOLDER, PAGE_READWRITE,
+               NULL, 0) != at) {
+        return false;
+    }
+    if (!(prot & PROT_WRITE)) {
+        DWORD old;
+        if (!VirtualProtect(at, 1 << FM_PAGE_BITS, PAGE_READONLY, &old)) {
+            fm_os_unmap(a, page);
+            return false;
+        }
+    }
+    a->split[page >> 3] |= bit;
+    a->lo = MIN(a->lo, page);
+    a->hi = MAX(a->hi, page + 1);
+    return true;
+}
+
+static bool fm_os_protect(FMArena *a, uint32_t page, int prot)
+{
+    DWORD old;
+    return VirtualProtect(FM_AT(a, page), 1 << FM_PAGE_BITS, fm_win_prot(prot),
+                          &old);
+}
+
+/* unmap every page of the arena, and zero its prot and host */
+static void fm_os_unmap_all(FMArena *a)
+{
+    for (uint32_t p = a->lo; p < a->hi; p++) {
+        if (a->prot[p]) {
+            fm_os_unmap(a, p);
+            a->prot[p] = 0;
+            a->host[p] = 0;
+        }
+    }
+    a->lo = FM_PAGES;
+    a->hi = 0;
+}
+
+static bool fm_os_arena(FMArena *a)
+{
+    a->split = fm_zeroed(FM_PAGES / 8);
+    a->lo = FM_PAGES;
+    a->hi = 0;
+    return a->split;
+}
+
+#else  /* Linux */
+
+#define FM_RAM_BACKEND TYPE_MEMORY_BACKEND_MEMFD
+
+static bool fm_os_init(void)
+{
+    return true;
+}
+
 static void *fm_reserve(size_t size)
 {
     void *p = mmap(NULL, size, PROT_NONE,
@@ -116,6 +265,39 @@ static void *fm_zeroed(size_t size)
                    MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
     return p == MAP_FAILED ? NULL : p;
 }
+
+static void fm_os_unmap(FMArena *a, uint32_t page)
+{
+    mmap(FM_AT(a, page), 1 << FM_PAGE_BITS, PROT_NONE,
+         MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0);
+}
+
+static bool fm_os_map(FMArena *a, uint32_t page, const FMBlock *b, uintptr_t h,
+                      int prot)
+{
+    return mmap(FM_AT(a, page), 1 << FM_PAGE_BITS, prot, MAP_SHARED | MAP_FIXED,
+                b->fd, b->fd_offset + (h - b->host)) != MAP_FAILED;
+}
+
+static bool fm_os_protect(FMArena *a, uint32_t page, int prot)
+{
+    return !mprotect(FM_AT(a, page), 1 << FM_PAGE_BITS, prot);
+}
+
+static void fm_os_unmap_all(FMArena *a)
+{
+    mmap(a->base, FM_SIZE, PROT_NONE,
+         MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0);
+    /* zero-fill-on-demand memory: dropping the pages zeroes them */
+    madvise(a->prot, FM_PAGES, MADV_DONTNEED);
+    madvise(a->host, FM_PAGES * sizeof(uintptr_t), MADV_DONTNEED);
+}
+
+static bool fm_os_arena(FMArena *a)
+{
+    return true;
+}
+#endif
 
 /* the RAM block holding host page h; look_up: may ask the memory API */
 static const FMBlock *fm_block(uintptr_t h, bool look_up)
@@ -131,14 +313,28 @@ static const FMBlock *fm_block(uintptr_t h, bool look_up)
     }
     ram_addr_t ofs;
     RAMBlock *rb = qemu_ram_block_from_host((void *)h, false, &ofs);
+#ifdef _WIN32
+    HANDLE section;
+    uint64_t section_offset;
+    if (!rb || !rb->host ||
+        !qemu_win32_ram_section(rb->host, &section, &section_offset)) {
+        return NULL;
+    }
+#else
     if (!rb || rb->fd < 0) {
         return NULL;
     }
+#endif
     FMBlock *b = &blocks[n];
     b->host = (uintptr_t)rb->host;
     b->size = rb->max_length;
+#ifdef _WIN32
+    b->section = section;
+    b->fd_offset = section_offset;
+#else
     b->fd = rb->fd;
     b->fd_offset = rb->fd_offset;
+#endif
     qatomic_store_release(&nblocks, n + 1);
     return b;
 }
@@ -174,9 +370,7 @@ static void fm_unmap_page(int c, int m, uint32_t page)
 {
     FMArena *a = &arenas[c][m];
     if (a->prot[page]) {
-        mmap(a->base + ((size_t)page << FM_PAGE_BITS), 1 << FM_PAGE_BITS,
-             PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED,
-             -1, 0);
+        fm_os_unmap(a, page);
         rmap_del(c, a->host[page], (m << 20) | page);
         a->prot[page] = 0;
         a->host[page] = 0;
@@ -201,9 +395,8 @@ static void fm_set_page(int c, int m, uint32_t page, uintptr_t h, int prot,
         fm_unmap_page(c, m, page);
         return;
     }
-    void *at = a->base + ((size_t)page << FM_PAGE_BITS);
     if (a->prot[page] && a->host[page] == h) {
-        if (mprotect(at, 1 << FM_PAGE_BITS, prot)) {
+        if (!fm_os_protect(a, page, prot)) {
             fm_unmap_page(c, m, page);
             return;
         }
@@ -211,8 +404,7 @@ static void fm_set_page(int c, int m, uint32_t page, uintptr_t h, int prot,
         if (a->prot[page]) {
             rmap_del(c, a->host[page], (m << 20) | page);
         }
-        if (mmap(at, 1 << FM_PAGE_BITS, prot, MAP_SHARED | MAP_FIXED, b->fd,
-                 b->fd_offset + (h - b->host)) == MAP_FAILED) {
+        if (!fm_os_map(a, page, b, h, prot)) {
             a->prot[page] = 1;   /* something was there: unmap for sure */
             a->host[page] = 0;
             fm_unmap_page(c, m, page);
@@ -275,11 +467,7 @@ void fastmem_flush_idx(CPUState *cpu, int mmu_idx)
     }
     FMArena *a = &arenas[c][mmu_idx];
     qemu_mutex_lock(&fm_lock);
-    mmap(a->base, FM_SIZE, PROT_NONE,
-         MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0);
-    /* zero-fill-on-demand memory: dropping the pages zeroes them */
-    madvise(a->prot, FM_PAGES, MADV_DONTNEED);
-    madvise(a->host, FM_PAGES * sizeof(uintptr_t), MADV_DONTNEED);
+    fm_os_unmap_all(a);
     g_hash_table_foreach_remove(rmap[c], rmap_drop_idx, GUINT_TO_POINTER(mmu_idx));
     st.flushes++;
     qemu_mutex_unlock(&fm_lock);
@@ -348,8 +536,7 @@ void fastmem_reset_dirty(CPUState *cpu, uintptr_t start, uintptr_t length)
             FMArena *a = &arenas[c][key >> 20];
             uint32_t page = key & (FM_PAGES - 1);
             if (a->prot[page] & PROT_WRITE) {
-                mprotect(a->base + ((size_t)page << FM_PAGE_BITS),
-                         1 << FM_PAGE_BITS, PROT_READ);
+                fm_os_protect(a, page, PROT_READ);
                 a->prot[page] = PROT_READ;
                 st.ro++;
             }
@@ -363,8 +550,6 @@ void fastmem_reset_dirty(CPUState *cpu, uintptr_t start, uintptr_t length)
  * generated code: map the page if its TLB entry allows this access (an
  * entry filled or made writable since), else continue at the slow path.
  */
-static struct sigaction old_segv;
-
 static bool fm_find(uintptr_t a, int *c, int *m)
 {
     for (int i = 0; i < fm_ncpus && fm_cpus[i]; i++) {
@@ -380,16 +565,22 @@ static bool fm_find(uintptr_t a, int *c, int *m)
     return false;
 }
 
-static void fm_segv(int sig, siginfo_t *si, void *ctx)
+/*
+ * A fault at @addr by the instruction at *@rip: true when handled (retry,
+ * or *@rip changed to the slow path), false when not a direct access (said
+ * on stderr unless outside the arenas and @quiet_outside).
+ */
+static bool fm_fault(uintptr_t addr, bool is_wr, uintptr_t *rip,
+                     bool quiet_outside)
 {
-    ucontext_t *uc = ctx;
-    uintptr_t addr = (uintptr_t)si->si_addr;
-    uintptr_t pc = uc->uc_mcontext.gregs[REG_RIP];
-    bool is_wr = uc->uc_mcontext.gregs[REG_ERR] & 2;
+    uintptr_t pc = *rip;
     int c, m, why = 1;
     TranslationBlock *tb = NULL;
 
     if (!fm_find(addr, &c, &m)) {
+        if (quiet_outside) {
+            return false;
+        }
         goto other;
     }
     why = 2;
@@ -472,14 +663,14 @@ static void fm_segv(int sig, siginfo_t *si, void *ctx)
             qemu_mutex_unlock(&fm_lock);
             if (ok) {
                 st.fault_maps++;
-                return;    /* retry the access */
+                return true;    /* retry the access */
             }
             st.f_mapfail++;
         }
     }
     /* the slow path: fill, MMIO, guest exception */
     st.fault_slow++;
-    uc->uc_mcontext.gregs[REG_RIP] = start + e[2];
+    *rip = start + e[2];
     /*
      * a site whose accesses keep taking the slow path (device registers,
      * RAM the arena cannot map such as a GPU's host memory window, pages
@@ -510,7 +701,7 @@ static void fm_segv(int sig, siginfo_t *si, void *ctx)
         qatomic_set(w, (qatomic_read(w) & ~mask) | (j << sh));
         st.patched++;
     }
-    return;
+    return true;
 
 other:
     {
@@ -538,6 +729,50 @@ other:
             }
         }
     }
+    return false;
+}
+
+#ifdef _WIN32
+static LONG CALLBACK fm_veh(EXCEPTION_POINTERS *ep)
+{
+    EXCEPTION_RECORD *r = ep->ExceptionRecord;
+    uintptr_t rip;
+
+    if (r->ExceptionCode != EXCEPTION_ACCESS_VIOLATION ||
+        r->NumberParameters < 2) {
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+    /*
+     * any access violation of the process comes here first, some of them
+     * handled further on (in libraries): only arena addresses are ours
+     */
+    rip = ep->ContextRecord->Rip;
+    if (!fm_fault(r->ExceptionInformation[1], r->ExceptionInformation[0] == 1,
+                  &rip, true)) {
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+    ep->ContextRecord->Rip = rip;
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+
+static void fm_os_handler(void)
+{
+    AddVectoredExceptionHandler(1, fm_veh);
+}
+
+#else
+static struct sigaction old_segv;
+
+static void fm_segv(int sig, siginfo_t *si, void *ctx)
+{
+    ucontext_t *uc = ctx;
+    uintptr_t rip = uc->uc_mcontext.gregs[REG_RIP];
+
+    if (fm_fault((uintptr_t)si->si_addr, uc->uc_mcontext.gregs[REG_ERR] & 2,
+                 &rip, false)) {
+        uc->uc_mcontext.gregs[REG_RIP] = rip;
+        return;
+    }
     /* as before this handler */
     if (old_segv.sa_flags & SA_SIGINFO && old_segv.sa_sigaction) {
         old_segv.sa_sigaction(sig, si, ctx);
@@ -547,6 +782,16 @@ other:
         signal(SIGSEGV, SIG_DFL);   /* the fault repeats and ends QEMU */
     }
 }
+
+static void fm_os_handler(void)
+{
+    struct sigaction sa = { 0 };
+    sa.sa_sigaction = fm_segv;
+    sa.sa_flags = SA_SIGINFO | SA_NODEFER;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGSEGV, &sa, &old_segv);
+}
+#endif
 
 /*
  * CELERITAS_FASTMEM=check: before a direct access, the arena's page is
@@ -644,6 +889,12 @@ void fastmem_global_init(void)
     if (!fastmem_wanted()) {
         return;
     }
+    if (!fm_os_init()) {
+        if (!fm_default()) {
+            warn_report("celeritas fastmem: the host lacks what it needs; off");
+        }
+        return;
+    }
     qemu_mutex_init(&fm_lock);
     fm_ncpus = current_machine && current_machine->smp.max_cpus > 0 ?
                current_machine->smp.max_cpus : 1;
@@ -653,11 +904,7 @@ void fastmem_global_init(void)
     for (int i = 0; i < fm_ncpus; i++) {
         rmap[i] = g_hash_table_new(g_direct_hash, g_direct_equal);
     }
-    struct sigaction sa = { 0 };
-    sa.sa_sigaction = fm_segv;
-    sa.sa_flags = SA_SIGINFO | SA_NODEFER;
-    sigemptyset(&sa.sa_mask);
-    sigaction(SIGSEGV, &sa, &old_segv);
+    fm_os_handler();
     const char *e = getenv("CELERITAS_FASTMEM_STATS");
     fastmem_check = !fm_default() && !strcmp(getenv("CELERITAS_FASTMEM"), "check");
     if ((e && *e == '1') || fastmem_check) {
@@ -678,13 +925,14 @@ void fastmem_cpu_init(CPUState *cpu)
     }
     /*
      * by default only where it works as intended: guest RAM from the memfd
-     * backend (not -mem-path or a user's memory backend, which the arena
-     * cannot map a second time); asked for explicitly it runs anyway (the
-     * soft-TLB fallback covers RAM it cannot map)
+     * backend on Linux, anonymous RAM (a section, oslib-win32.c) on Windows;
+     * not -mem-path or another memory backend, which the arena cannot map a
+     * second time. Asked for explicitly it runs anyway (the soft-TLB
+     * fallback covers RAM it cannot map)
      */
     if (c == 0 && fm_default() && current_machine &&
         (!current_machine->memdev ||
-         !object_dynamic_cast(OBJECT(current_machine->memdev), TYPE_MEMORY_BACKEND_MEMFD))) {
+         !object_dynamic_cast(OBJECT(current_machine->memdev), FM_RAM_BACKEND))) {
         fastmem_on = false;
         return;
     }
@@ -698,7 +946,7 @@ void fastmem_cpu_init(CPUState *cpu)
         a->base = fm_reserve(FM_SIZE + FM_GUARD);
         a->prot = fm_zeroed(FM_PAGES);
         a->host = fm_zeroed(FM_PAGES * sizeof(uintptr_t));
-        if (!a->base || !a->prot || !a->host) {
+        if (!a->base || !a->prot || !a->host || !fm_os_arena(a)) {
             error_report("celeritas fastmem: no address space for the arenas "
                          "(CELERITAS_FASTMEM=0 turns it off)");
             exit(1);
