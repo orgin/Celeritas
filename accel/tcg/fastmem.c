@@ -414,7 +414,7 @@ static void fm_segv(int sig, siginfo_t *si, void *ctx)
     bool device = false;   /* in the TLB, but not RAM the arena can map */
     if (page < FM_SIZE) {
         CPUState *cpu = fm_cpus[c];
-        CPUTLBDescFast *f = &cpu->neg.tlb.f[m];
+        CPUTLBDescFast *f = cpu_tlb_fast(cpu, m);
         uintptr_t idx = (page >> TARGET_PAGE_BITS) & (f->mask >> CPU_TLB_ENTRY_BITS);
         CPUTLBEntry *te = &f->table[idx];
         CPUTLBEntryFull *full = &cpu->neg.tlb.d[m].fulltlb[idx];
@@ -438,7 +438,7 @@ static void fm_segv(int sig, siginfo_t *si, void *ctx)
             } else {
                 st.p_ram++;
             }
-            f = &cpu->neg.tlb.f[m];
+            f = cpu_tlb_fast(cpu, m);
             idx = (page >> TARGET_PAGE_BITS) & (f->mask >> CPU_TLB_ENTRY_BITS);
             te = &f->table[idx];
             full = &cpu->neg.tlb.d[m].fulltlb[idx];
