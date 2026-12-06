@@ -112,8 +112,12 @@ accel/tcg/fastmem.c, docs/reference.md):
   without this took 127 million slow faults in drawers (99 s instead of
   9 s; boot 121 s instead of 9 s). With it: 66 thousand slow faults in a
   boot plus drawers (1,107 sites patched; repeat faults are at most 64 per
-  site by design), boot 10.3 s, drawers 10.2 s. The VM runs had not shown
-  it (the sm501 setup has no host memory window).
+  site by design), boot 10.3 s, drawers 10.2 s. The first VM runs had not
+  shown it: they kept the sm501 as Workbench card next to the virtio-gpu, so
+  the GPU window was hardly touched (207 thousand slow faults). With the
+  virtio-gpu as the only card, as on the host (Vividus on Workbench, blob
+  active), the VM shows the same pattern: 53 thousand slow faults and 847
+  patched sites in a boot plus drawers.
 - **What empties it:** a TLB flush of an index (all of it), of a page or a
   range; the pages a guest `tlbie` names (recorded per batch, up to 16;
   more empties all indexes); a page getting translated code (read-only).
@@ -137,7 +141,12 @@ minute limit: the check makes everything 50-100 times slower), CoreMark,
 the Lua build, MP3 and the drawers script running at the same time plus an
 Odyssey page load, and the program suite on the full AmigaOS 4.1 system
 (network, SFTP/FTP/WebDAV handlers, all transfers CRC-checked and
-correct): 23 billion accesses checked, **0 mismatches**. AmigaOS 4 names
+correct): 23 billion accesses checked, **0 mismatches**. Again with the
+host's graphics setup (virtio-gpu blob as the only card, Vividus on
+Workbench) and 5a0e84d: the benchmark set for one hour (CoreMark, gcc),
+the programs running at once, and boot plus drawers on their own: 27.5
+billion accesses checked, 0 mismatches, 500-1,070 sites patched per boot
+and running their inline soft-TLB check. AmigaOS 4 names
 every page whose translation it changes in a `tlbie` (or flushes more),
 in all of these.
 
@@ -164,6 +173,32 @@ site's RAM and GPU-window accesses then always paid the call. A patched
 site now jumps to its own inline soft-TLB check instead (on a hit the
 TLB's addend replaces the arena base and the same access instruction
 runs; on a miss the helper), so it costs what main costs.
+
+**Results, VM** (the same setup in the Linux VM: virtio-gpu-gl blob 256 MB as
+the only card, Vividus 1920x1080x32; main d4d0c77 against fastmem 5a0e84d,
+3 rounds, mean ± standard deviation, 2026-12-06; a difference within the
+spread counts as equal):
+
+| Workload | main | fastmem | change |
+| --- | --- | --- | --- |
+| boot | 8.87 ±0.16 | 8.84 ±0.24 | equal |
+| CoreMark (iter/s) | 5761 ±44 | 7689 ±35 | +33.5% |
+| gcc (Lua build) | 63.31 ±3.34 | 55.41 ±0.06 | +14% |
+| gcc, again | 59.23 ±2.74 | 51.80 ±0.42 | +14% |
+| MP3 | 18.08 ±0.23 | 17.09 ±0.27 | +5.8% |
+| drawers | 13.30 ±0.31 | 13.05 ±0.10 | equal (+1.9%) |
+| drawers, again | 12.82 ±0.21 | 12.84 ±0.28 | equal |
+| Odyssey | 18.46 ±0.37 | 17.88 ±0.41 | +3.2% |
+| Odyssey, again | 17.72 ±0.52 | 16.84 ±0.86 | +5.2% |
+| kit lua-build | 55.79 ±1.12 | 51.76 ±2.33 | +7.8% |
+| kit MP3 | 17.82 ±0.09 | 17.01 ±0.15 | +4.8% |
+| kit drawers | 12.50 ±0.08 | 12.74 ±0.25 | equal (-1.9%) |
+
+The earlier VM A/B (boot -5.6%, Odyssey -3..6%) ran an older build on the
+sm501 setup: no patching of sites that keep faulting on RAM the arena cannot
+map, so those accesses took a fault plus the slow path every time. Since
+5a0e84d such a site gets its inline soft-TLB check, and with the host's
+setup both are equal or faster.
 
 Windows and macOS (not built; a known limitation for now: `CELERITAS_FASTMEM`
 is ignored there and the soft TLB is used; what a port needs):
