@@ -82,8 +82,7 @@ Platform notes:
 
 On by default on Linux x86-64 hosts for 32-bit guests since 2026-12-06 (the
 user's decision after the results below); `CELERITAS_FASTMEM=0` turns it
-off, `=check` checks it. By default it stays off with more than 4 CPUs or
-guest RAM from `-mem-path` or the user's own memory backend. gdb users:
+off, `=check` checks it. By default it stays off with guest RAM from `-mem-path` or the user's own memory backend. gdb users:
 `handle SIGSEGV nostop noprint` (the arena's faults are normal) or `=0`.
 (accel/tcg/fastmem.c, docs/reference.md):
 
@@ -224,6 +223,54 @@ is ignored there and the soft TLB is used; what a port needs):
   in `uc_mcontext->__ss.__pc`; the AArch64 backend needs the same
   arena-base load and access plus the site table. The site patch writes a
   `b` to the slow path (with the JIT write-protect switch).
+
+**Several CPUs (SMP).** AmigaOS 4 is getting SMP, so fastmem must not
+assume one CPU. There is no SMP guest yet; this is a code review, not a
+test (2026-12-06):
+
+- **Per CPU:** the arenas and the reverse map are per CPU (a block's site
+  counters are shared and counted atomically); the table has as many slots as the machine's maximum CPU count (it was a
+  fixed 4). Address space only: 4 GB + 1 MB per MMU index (22) and CPU,
+  about 88 GB per CPU of the 128 TB a Linux process has.
+- **Flushes reach every CPU:** the arena is emptied where the soft TLB is,
+  in the same calls (`tlb_flush_*`, `tlb_flush_page*`, ranges), so QEMU's
+  `*_all_cpus_synced` paths flush every CPU's arena on its own thread, as
+  they do its TLB. The per-page tlbie shortcut (and the soft TLB's class
+  flush) only run with one CPU; with more, `check_tlb_flush` falls back to
+  the full flush, which empties every CPU's arenas. Correct, but slow:
+  open below.
+- **Code pages:** `tlb_reset_dirty` runs for every CPU, so a page that gets
+  translated code turns read-only in every CPU's arena (under the fastmem
+  lock).
+- **Fault handler:** a fault arrives on the thread that took it; the arena
+  it hit names the CPU, so the handler needs no thread-local state. It
+  takes the fastmem lock only to map a page; generated code never runs with
+  the lock held.
+- **Site patching** (fixed now): the 5 patched bytes lie inside one aligned
+  8-byte word (the backend pads with up to 4 bytes of nops) and are written
+  with one atomic 8-byte store, so another vCPU running the block sees the
+  old or the new instruction, never a mix (the same guarantee goto_tb
+  patching relies on). The site's fault counter is an atomic add, so a site
+  is patched exactly once.
+
+SMP: open.
+
+- **Lock:** one fastmem lock for all CPUs; fills of different CPUs contend.
+  The reverse map is per CPU, so per-CPU locks are possible (the code-page
+  marking from another thread would then take the target CPU's lock).
+- **tlbie on SMP:** a global tlbie becomes full flushes of every CPU (the
+  soft TLB's class flush has the same one-CPU limit). A broadcast of the
+  recorded pages to every CPU (`async_run_on_cpu` + the synced barrier)
+  would keep the arenas.
+- **Statistics** counters are plain (approximate with several CPUs).
+- **CPU hotplug** after start: no slot beyond the maximum (an error).
+- **Other machines:** OS4 SMP will probably come first on the X5000 (e5500,
+  a 64-bit core) and the A1222 (P1022, e500v2), not on our AmigaOne. Fastmem
+  covers 32-bit guest addresses only (`addr_type == TCG_TYPE_I32` in the
+  backend), so a 64-bit target model gets the soft TLB unless the arena
+  scheme grows (e.g. an arena per 4 GB window or a 32-bit effective-address
+  mode check), and the e500 MMU (software-loaded TLB, no hash table) needs
+  its own page walk for check mode and its own tlbie recording.
 
 ## Step 3: condition register and XER
 

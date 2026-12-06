@@ -60,7 +60,6 @@ bool (*fastmem_xlate)(CPUState *cpu, vaddr addr, int mmu_idx,
 #define FM_PAGES       (1u << (32 - FM_PAGE_BITS))
 #define FM_SIZE        ((uint64_t)1 << 32)
 #define FM_GUARD       ((size_t)1 << 20)
-#define FM_MAX_CPUS    4
 #define FM_MAX_BLOCKS  64
 #define FM_PATCH_AFTER 16    /* device faults before a site goes back to the soft TLB */
 #define FM_PATCH_SLOW 64     /* slow-path faults of any kind before the same */
@@ -78,13 +77,15 @@ typedef struct FMBlock {
     uint64_t fd_offset;
 } FMBlock;
 
-static FMArena arenas[FM_MAX_CPUS][NB_MMU_MODES];
-static CPUState *fm_cpus[FM_MAX_CPUS];
+/* per CPU (as many slots as the machine's maximum CPU count) */
+static int fm_ncpus;
+static FMArena (*arenas)[NB_MMU_MODES];
+static CPUState **fm_cpus;
 static FMBlock blocks[FM_MAX_BLOCKS];
 static int nblocks;
 static QemuMutex fm_lock;
 /* host RAM page -> arena pages mapping it ((mmu_idx << 20) | page, per CPU) */
-static GHashTable *rmap[FM_MAX_CPUS];
+static GHashTable **rmap;
 static struct {
     uint64_t maps, unmaps, fault_maps, fault_slow, patched, tlbie, flushes, ro;
     uint64_t checked, mismatches;
@@ -94,7 +95,7 @@ static struct {
 
 static int fm_cpu_index(CPUState *cpu)
 {
-    for (int i = 0; i < FM_MAX_CPUS; i++) {
+    for (int i = 0; i < fm_ncpus; i++) {
         if (fm_cpus[i] == cpu) {
             return i;
         }
@@ -366,7 +367,7 @@ static struct sigaction old_segv;
 
 static bool fm_find(uintptr_t a, int *c, int *m)
 {
-    for (int i = 0; i < FM_MAX_CPUS && fm_cpus[i]; i++) {
+    for (int i = 0; i < fm_ncpus && fm_cpus[i]; i++) {
         for (int j = 0; j < NB_MMU_MODES; j++) {
             uintptr_t b = (uintptr_t)arenas[i][j].base;
             if (b && a - b < FM_SIZE + FM_GUARD) {
@@ -485,22 +486,28 @@ static void fm_segv(int sig, siginfo_t *si, void *ctx)
      * the guest translation refuses) goes back to the soft TLB: device
      * pages after a few faults, any other reason after a few more
      */
-    if (e[3]) {
+    /* atomic: vCPUs running the same block count on the same site */
+    uint32_t inc = device ? FM_PATCH_SLOW / FM_PATCH_AFTER : 1;
+    uint32_t was = qatomic_fetch_add(&e[3], inc);
+    if (was) {
         st.repeat++;   /* this site took the slow path before */
     }
-    e[3] += device ? FM_PATCH_SLOW / FM_PATCH_AFTER : 1;
-    if (e[3] >= FM_PATCH_SLOW && e[3] < FM_PATCH_SLOW + FM_PATCH_SLOW / FM_PATCH_AFTER) {
+    if (was < FM_PATCH_SLOW && was + inc >= FM_PATCH_SLOW) {
         /*
-         * the arena base load before the access (at least 5 bytes) becomes
-         * a jmp rel32 to the site's soft-TLB check, which runs the access
-         * with the TLB's addend on a hit and the helper on a miss
+         * the arena base load before the access (at least 5 bytes, inside
+         * one aligned 8-byte word: tcg-target.c.inc) becomes a jmp rel32 to
+         * the site's soft-TLB check, which runs the access with the TLB's
+         * addend on a hit and the helper on a miss. One aligned 8-byte
+         * store, so another vCPU running this block sees the old or the
+         * new instruction, never a mix (as goto_tb patching relies on).
          */
         uintptr_t at = start + e[4];
-        uint8_t *p = (uint8_t *)tcg_splitwx_to_rw((void *)at);
+        uint64_t *w = (uint64_t *)tcg_splitwx_to_rw((void *)(at & ~(uintptr_t)7));
+        int sh = (at & 7) * 8;
         int32_t rel = (int32_t)((start + e[5]) - (at + 5));
-        uint8_t j[5] = { 0xe9 };
-        memcpy(j + 1, &rel, 4);
-        memcpy(p, j, 5);
+        uint64_t j = 0xe9 | ((uint64_t)(uint32_t)rel << 8);
+        uint64_t mask = 0xffffffffffull << sh;
+        qatomic_set(w, (qatomic_read(w) & ~mask) | (j << sh));
         st.patched++;
     }
     return;
@@ -638,7 +645,12 @@ void fastmem_global_init(void)
         return;
     }
     qemu_mutex_init(&fm_lock);
-    for (int i = 0; i < FM_MAX_CPUS; i++) {
+    fm_ncpus = current_machine && current_machine->smp.max_cpus > 0 ?
+               current_machine->smp.max_cpus : 1;
+    arenas = g_malloc0(sizeof(*arenas) * fm_ncpus);
+    fm_cpus = g_new0(CPUState *, fm_ncpus);
+    rmap = g_new0(GHashTable *, fm_ncpus);
+    for (int i = 0; i < fm_ncpus; i++) {
         rmap[i] = g_hash_table_new(g_direct_hash, g_direct_equal);
     }
     struct sigaction sa = { 0 };
@@ -661,32 +673,34 @@ void fastmem_cpu_init(CPUState *cpu)
         return;
     }
     int c = 0;
-    while (c < FM_MAX_CPUS && fm_cpus[c]) {
+    while (c < fm_ncpus && fm_cpus[c]) {
         c++;
     }
     /*
      * by default only where it works as intended: guest RAM from the memfd
      * backend (not -mem-path or a user's memory backend, which the arena
-     * cannot map a second time) and at most FM_MAX_CPUS CPUs; asked for
-     * explicitly it runs anyway (the soft-TLB fallback covers unmappable RAM)
+     * cannot map a second time); asked for explicitly it runs anyway (the
+     * soft-TLB fallback covers RAM it cannot map)
      */
     if (c == 0 && fm_default() && current_machine &&
-        (current_machine->smp.max_cpus > FM_MAX_CPUS || !current_machine->memdev ||
+        (!current_machine->memdev ||
          !object_dynamic_cast(OBJECT(current_machine->memdev), TYPE_MEMORY_BACKEND_MEMFD))) {
         fastmem_on = false;
         return;
     }
-    if (c == FM_MAX_CPUS) {
-        error_report("celeritas fastmem: more than %d CPUs", FM_MAX_CPUS);
+    if (c == fm_ncpus) {
+        error_report("celeritas fastmem: more CPUs than the machine's maximum (%d)", fm_ncpus);
         exit(1);
     }
+    /* address space only: 4 GB per MMU index and CPU, reserved, no memory */
     for (int m = 0; m < NB_MMU_MODES; m++) {
         FMArena *a = &arenas[c][m];
         a->base = fm_reserve(FM_SIZE + FM_GUARD);
         a->prot = fm_zeroed(FM_PAGES);
         a->host = fm_zeroed(FM_PAGES * sizeof(uintptr_t));
         if (!a->base || !a->prot || !a->host) {
-            error_report("celeritas fastmem: no address space for the arenas");
+            error_report("celeritas fastmem: no address space for the arenas "
+                         "(CELERITAS_FASTMEM=0 turns it off)");
             exit(1);
         }
         cpu->neg.fm_base[m] = (uintptr_t)a->base;

@@ -2018,6 +2018,14 @@ static TCGLabelQemuLdst *prepare_host_addr(TCGContext *s, HostAddress *h,
          */
         ldst->addr_reg = TCG_REG_L1;
         tcg_out_mov(s, TCG_TYPE_I32, TCG_REG_L1, addr);   /* zero-extends */
+        /*
+         * the patch point's first 5 bytes inside one aligned 8-byte word,
+         * so fastmem.c can patch it with one atomic store while other
+         * vCPUs may run this code
+         */
+        if (((uintptr_t)s->code_ptr & 7) > 3) {
+            tcg_out_nopn(s, 8 - ((uintptr_t)s->code_ptr & 7));
+        }
         ldst->fm_ld = s->code_ptr;
         tcg_out_ld(s, TCG_TYPE_PTR, TCG_REG_L0, TCG_AREG0,
                    (int)(offsetof(CPUNegativeOffsetState, fm_base[mem_index]) -
