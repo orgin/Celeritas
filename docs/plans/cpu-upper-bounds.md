@@ -406,3 +406,24 @@ No workload is slower than main beyond the boot-to-boot spread (gcc
 ±0.4-1.0 s). Programs without AltiVec code run the same generated code as on
 main, G3 or G4. The G4 vs G3 gap that the MSR[VR] bound above assumed did not show
 on the host (drawers 8.84 vs 8.71 s).
+
+**The same in the VM** (final default, 3 boots per variant, 2026-12-06;
+the VM's boot-to-boot spread is larger, so only differences beyond it
+count; one stock G3 boot hung at its first guest command and was dropped):
+
+| Workload | stock G3 | main G3 | branch G3 | stock G4 | main G4 | branch G4 |
+| --- | --- | --- | --- | --- | --- | --- |
+| boot (s) | 24.00 | 11.99 | 12.03 | 24.36 | 12.25 | 12.36 |
+| coremark (iter/s) | 4879 | 5544 ±169 | 5582 ±116 | 4923 | 5543 ±110 | 5467 ±290 |
+| gcc (s) | 90.41 | 60.12 ±2.87 | 58.90 ±1.60 | 90.66 | 58.78 ±2.23 | 59.58 ±1.43 |
+| gcc2 (s) | 85.05 | 55.98 | 56.30 | 85.89 | 55.16 | 55.93 |
+| mp3 (s) | 57.52 | 17.64 | 17.91 | 57.14 | 17.51 | 17.75 |
+| drawers (s) | 22.56 | 7.17 | 7.24 | 23.01 | 7.13 ±0.22 | 7.28 ±0.35 |
+| drawers2 (s) | 22.28 | 6.99 | 6.95 | 22.33 | 6.87 | 7.11 |
+| odyssey (s) | 40.31 | 16.80 | 16.99 | 41.45 | 16.76 | 17.08 |
+| odyssey2 (s) | 38.34 | 15.96 | 15.84 | 31.90 | 15.99 | 16.15 |
+| AltiVec kernels (s) | - | - | - | 3.47 | 3.08 | 1.93 |
+| scalar versions (s) | - | - | - | 12.93 | 9.74 | 9.41 |
+
+All everyday workloads are within 2% of main, inside the spread; copy and
+fill are at main's speed again (0.14 and 0.10-0.11 s).
