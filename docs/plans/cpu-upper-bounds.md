@@ -133,6 +133,58 @@ loads are part of the compare/branch shares and listed separately.
 - **CA**: producers 0.3-1.9% of instructions; the CA part of their host
   code is 0.0-0.4% of the time. Not worth a step of its own.
 
+### Step 3 built (branch cr-fuse)
+
+Two exact changes, each with a switch (docs/reference.md):
+
+- **Compare and branch fused** (`CELERITAS_CR_FUSE`): a compare or record
+  form directly followed by a conditional branch on a bit of its CR field
+  (`bc`, `bclr`, `bcctr` without CTR decrement, not the SO bit) is one
+  host comparison and jump; the branch then writes the CR field on each
+  path from what the outcome says (one bit is known, the other two need one
+  more comparison on one path), so the field in env is what the compare
+  would have written. The compare's ~13 host instructions are gone; the
+  branch adds a constant store on one path and a `cmov` on the other.
+  When the branch does not follow in the same block (block end, single
+  step, page end) the compare computes the field as before.
+- **XER[SO] known per block** (`CELERITAS_SO_FLAG`): SO is part of the
+  block key (cs_base), so every compare and record form ORs a constant
+  instead of loading XER; instructions that can change SO end their block.
+
+Checks: `amigaos/tests/crtest` (5.4 million compare/record-form + branch
+cases on all fields, both paths, SO clear and set, `bclr`/`bcctr`, SO
+changed inside a block) gives the same hashes on standard QEMU 11.0.1 and
+on cr-fuse with the switches on, off, and with one instruction per block
+(`-accel tcg,one-insn-per-tb=on`, which splits every pair); the program
+suite on the full AmigaOS 4.1 system (wget HTTP/HTTPS, FTP, SFTP, FTP and
+WebDAV handlers, MCPd; transfers checked by CRC) passes as on main.
+
+Results (3 alternating rounds, cold and warm runs, the testers' kit;
+`off` is the same binary with both switches off):
+
+| Workload | host: main | host: cr-fuse | host: off | VM: main | VM: cr-fuse | VM: off |
+| --- | --- | --- | --- | --- | --- | --- |
+| coremark (iter/s) | 5595 | 5992 (+7.1%) | 5646 | 5524 | 5703 (+3.2%) | 5545 |
+| gcc (s) | 56.39 | 54.46 (+3.5%) | 56.61 | 60.63 | 58.70 (+3.3%) | 59.87 |
+| gcc, 2nd run (s) | 52.67 | 52.05 (+1.2%) | 52.57 | 57.96 | 54.87 (+5.6%) | 56.12 |
+| mp3 (s) | 17.58 | 17.20 (+2.2%) | 17.30 | 17.96 | 17.68 (+1.6%) | 17.73 |
+| drawers (s) | 9.39 | 9.11 (+3.0%) | 9.07 | 7.42 | 7.03 (+5.6%) | 7.10 |
+| drawers, 2nd run (s) | 9.17 | 8.75 (+4.8%) | 8.85 | 7.27 | 7.30 (-0.4%) | 6.94 |
+| kit-gcc (s) | 52.42 | 50.80 (+3.2%) | 53.27 | 55.81 | 54.14 (+3.1%) | 55.52 |
+| kit-mp3 (s) | 17.12 | 17.07 (+0.3%) | 17.76 | 17.93 | 17.43 (+2.8%) | 17.59 |
+| kit-drawers (s) | 8.95 | 8.47 (+5.7%) | 9.02 | 6.81 | 6.96 (-2.2%) | 7.00 |
+| boot (s) | 9.16 | 9.09 | 9.29 | 12.12 | 12.19 | 12.12 |
+
+(VM main: 2 boots; its first boot ran while another session's guest used
+the VM and is left out. Odyssey is not in the table: on the host single
+runs ranged from 11.4 to 22 s in every variant, in the VM all three were
+within 1-5% of each other, inside that spread.)
+
+The gain is CoreMark +3..7%, gcc +3..6%, drawers and the kit scripts up
+to +6%, MP3 +1..2%: about half of the estimate above. The VM numbers move
+by ±3% between boots of the same binary (the switched-off build is within
+that of main).
+
 ## Point 5: register spills vs memory checks in generated code
 
 Share of the samples in mapped generated code by host instruction kind:
@@ -205,6 +257,16 @@ gain nothing measurable on these workloads. AltiVec-enabled builds of
 players/decoders (newer mpg123 with its AltiVec synth, ffmpeg-based
 players) would have to be installed and measured before this step can
 pay.
+
+**AltiVec builds of the same software:** none found for MP3 (checked
+2026-12-05): Aminet's `mpg123.library` 52.3 (libmpg123 1.19.0 for
+ppc-amigaos) carries libmpg123's decoder name table, AltiVec included, but
+its code contains no AltiVec instruction (no `lvx`, `vmaddfp`, `vperm`), so
+it was built without the AltiVec synth; AmigaAMP's OS4 decoding engine 2.24
+has none either. The one AltiVec user known in the guest software is AmiSSL
+(AES with `vperm`, vpaes): on the full test system HTTPS took 3.8 s on a G4
+against 3.1 s on a G3 after `vperm` was sped up (16.8 s before), so even
+there the G4 path is slower than the scalar G3 path. Step 6 stays parked.
 
 **G3 vs G4 speed (VM, Celeritas main, G3 3 boots, G4 2 valid boots):**
 
