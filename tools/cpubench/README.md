@@ -56,6 +56,7 @@ The machine-specific parts are shell hooks in the INI file:
 - `setup`: optional; one line describing the machine (load, which QEMU runs
   the guest, ...), logged before and after the run. A setup that changed
   in between makes the run invalid.
+- `steal` and `steal_limit`: host interference (below).
 - `native`: the native host numbers for the table (below).
 - `kit_drawer` and `kit`: optional, the real-hardware testers' own ARexx
   scripts, run in the same boot after the other workloads and shown as
@@ -71,6 +72,28 @@ The machine-specific parts are shell hooks in the INI file:
 The guest needs gcc 8.3.0 with the SDK, mpg123 and Odyssey 4.1 installed, and
 the page served at the URL (10.0.2.2 is the host in QEMU's user-mode network;
 `python3 -m http.server 8180` in the saved page's directory serves it).
+
+## Host interference (steal)
+
+On a virtual machine, other load on its host takes CPU time from the
+vCPUs: the guest's numbers vary with it. Every workload runs as its own
+guest command, and the harness reads the steal time of the machine that
+runs QEMU around it (`steal = local`: this machine's `/proc/stat`, the
+default; a shell command for another machine; `off` on bare metal). Each
+counted result gets a `STEAL round variant workload percent` line in the
+results file (percent of one CPU, all CPUs summed), and the table shows the
+highest one per cell (`st≤1.2%`).
+
+A workload whose steal was above `steal_limit` (default 2.5%) is not
+counted (a `# ... not counted, rerun` line). After the rounds, the variant
+boots once more for just those workloads (with the first run in front
+of a repeat: gcc before gcc2), and that result counts whatever its steal.
+Boot times are reported only. `--steal-limit 0` turns the reruns off for
+one run; steal is still recorded.
+
+Steal shows CPU time taken by the host, not every kind of interference (a
+busy host can also lower the clock or evict caches), so a quiet host is
+still the better fix.
 
 ## Native numbers
 
