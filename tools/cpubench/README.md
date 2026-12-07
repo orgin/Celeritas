@@ -11,6 +11,7 @@ changes (and real machines):
 | mp3 | mpg123 `-t` decoding `bench.mp3` (240 s of generated sound, 192 kbit/s CBR, CC0) | seconds |
 | drawers | ARexx: Workbench opens and closes ten drawers ten times, until drawn | seconds |
 | odyssey | Odyssey 4.1 loading a saved Wikipedia page from a local web server, until drawn | seconds |
+| altivec | `avbench bench` (`amigaos/bench/altivec`): 25 AltiVec kernels, each best of 3; G4 guests only (`altivec-scalar`: their scalar versions, `av-*`: each kernel) | seconds |
 
 `gcc2`, `drawers2` and `odyssey2` repeat the workload right after the first
 run in the same boot: the first run includes translating the guest code

@@ -21,7 +21,10 @@ import argparse, configparser, datetime, os, re, signal, statistics, subprocess,
 
 # gcc2, drawers2, odyssey2: the same work again in the same boot (the repeat:
 # translations made, steady state) next to the first run (translation-heavy)
-WORKLOADS = ["boot", "coremark", "gcc", "gcc2", "mp3", "drawers", "drawers2", "odyssey", "odyssey2"]
+WORKLOADS = ["boot", "coremark", "gcc", "gcc2", "mp3", "drawers", "drawers2", "altivec", "odyssey", "odyssey2"]
+# results that come with a workload: avbench (altivec, G4 guests only) also
+# gives its scalar versions' time and each kernel's time (av-*)
+EXTRA = ["altivec-scalar"]
 # the real-hardware kit's own scripts (config "kit"), shown next to the harness's numbers
 KIT = ["kit-gcc", "kit-mp3", "kit-drawers"]
 HIGHER_BETTER = {"coremark"}
@@ -187,7 +190,8 @@ def table(results, variants, native):
     head = "| Workload | " + " | ".join(names) + " | native | " + " | ".join(
         f"{n} vs native" for n in names[-1:]) + " |"
     rows = [head, "|" + " --- |" * (len(names) + 3)]
-    for w in WORKLOADS + KIT:
+    kernels = sorted({w for (_, w) in data if w.startswith("av-")})
+    for w in WORKLOADS + EXTRA + KIT + kernels:
         if not any((v, w) in data for v in names):
             continue
         unit = UNITS.get(w, "s")

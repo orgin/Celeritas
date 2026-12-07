@@ -414,7 +414,7 @@ static void gen_mfvsrwz(DisasContext *ctx)
             return;
         }
     } else {
-        if (unlikely(!ctx->altivec_enabled)) {
+        if (unlikely(!altivec_ok(ctx))) {
             gen_exception(ctx, POWERPC_EXCP_VPU);
             return;
         }
@@ -434,7 +434,7 @@ static void gen_mtvsrwa(DisasContext *ctx)
             return;
         }
     } else {
-        if (unlikely(!ctx->altivec_enabled)) {
+        if (unlikely(!altivec_ok(ctx))) {
             gen_exception(ctx, POWERPC_EXCP_VPU);
             return;
         }
@@ -454,7 +454,7 @@ static void gen_mtvsrwz(DisasContext *ctx)
             return;
         }
     } else {
-        if (unlikely(!ctx->altivec_enabled)) {
+        if (unlikely(!altivec_ok(ctx))) {
             gen_exception(ctx, POWERPC_EXCP_VPU);
             return;
         }
@@ -476,7 +476,7 @@ static void gen_mfvsrd(DisasContext *ctx)
             return;
         }
     } else {
-        if (unlikely(!ctx->altivec_enabled)) {
+        if (unlikely(!altivec_ok(ctx))) {
             gen_exception(ctx, POWERPC_EXCP_VPU);
             return;
         }
@@ -495,7 +495,7 @@ static void gen_mtvsrd(DisasContext *ctx)
             return;
         }
     } else {
-        if (unlikely(!ctx->altivec_enabled)) {
+        if (unlikely(!altivec_ok(ctx))) {
             gen_exception(ctx, POWERPC_EXCP_VPU);
             return;
         }
@@ -514,7 +514,7 @@ static void gen_mfvsrld(DisasContext *ctx)
             return;
         }
     } else {
-        if (unlikely(!ctx->altivec_enabled)) {
+        if (unlikely(!altivec_ok(ctx))) {
             gen_exception(ctx, POWERPC_EXCP_VPU);
             return;
         }
@@ -533,7 +533,7 @@ static void gen_mtvsrdd(DisasContext *ctx)
             return;
         }
     } else {
-        if (unlikely(!ctx->altivec_enabled)) {
+        if (unlikely(!altivec_ok(ctx))) {
             gen_exception(ctx, POWERPC_EXCP_VPU);
             return;
         }
@@ -560,7 +560,7 @@ static void gen_mtvsrws(DisasContext *ctx)
             return;
         }
     } else {
-        if (unlikely(!ctx->altivec_enabled)) {
+        if (unlikely(!altivec_ok(ctx))) {
             gen_exception(ctx, POWERPC_EXCP_VPU);
             return;
         }
