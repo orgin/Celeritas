@@ -171,6 +171,7 @@ diagnosis.
 | `CELERITAS_TB_SITES=0` | all jump site caches |
 | `CELERITAS_TB_SITES_DIRECT=0` | the caches on direct branches to another page |
 | `CELERITAS_TB_TABLE=0` | the shared jump table |
+| `CELERITAS_TB_REVALIDATE=0` | reusing a known block after a tlbie of its TLB class without the hash table lookup (`=check`: both, differences counted at exit) |
 | `CELERITAS_FUNCS=0` | routine recognition |
 | `CELERITAS_VIRTIO_FASTNOTIFY=0` | virtio notifications without the global lock |
 | `CELERITAS_IMAGE=0` | picture decoding (`celeritas-accel` reports none) |
