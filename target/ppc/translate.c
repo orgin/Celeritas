@@ -200,6 +200,10 @@ struct DisasContext {
 #endif
     bool fpu_enabled;
     bool altivec_enabled;
+    bool vr_runtime; /* Celeritas: MSR[VR] checked at run time, not in the TB flags */
+    bool vr_checked; /* this TB has checked it already */
+    TCGLabel *vr_exc; /* its exception path, emitted after the TB's end */
+    target_ulong vr_exc_cia;
     bool vsx_enabled;
     bool spe_enabled;
     bool tm_enabled;
@@ -383,6 +387,42 @@ static inline void gen_exception(DisasContext *ctx, uint32_t excp)
      * faulting instruction
      */
     gen_exception_nip(ctx, excp, ctx->cia);
+}
+
+/*
+ * Celeritas: may this vector instruction be translated? Standard QEMU
+ * keeps MSR[VR] in the TB flags and raises the vector unavailable
+ * exception at translation time; AmigaOS switches MSR[VR] per task, so
+ * every block was translated (and looked up) once per value. With
+ * vr_runtime (CELERITAS_VR_RUNTIME, see helper_regs.c) MSR[VR] is not in the
+ * flags: the check is emitted at the same place instead, and raises the
+ * same exception at the same address when MSR[VR] is 0 at run time.
+ * Only the first vector instruction of a TB checks: every instruction
+ * that writes MSR (mtmsr, rfi, sc, any exception) ends the TB, so MSR[VR]
+ * cannot change between it and the later ones, which standard QEMU would
+ * have translated with the same flag. (A check per instruction ends a TCG
+ * basic block each time, which costs more than the vector work.) The
+ * branch is taken only when MSR[VR] is 0, to an exception path after the
+ * end of the TB (ppc_tr_tb_stop), so the normal path keeps its registers.
+ */
+static bool altivec_ok(DisasContext *ctx)
+{
+    TCGv t;
+
+    if (!ctx->vr_runtime) {
+        return ctx->altivec_enabled;
+    }
+    if (ctx->vr_checked) {
+        return true;
+    }
+    ctx->vr_checked = true;
+    ctx->vr_exc = gen_new_label();
+    ctx->vr_exc_cia = ctx->cia;
+    t = tcg_temp_new();
+    tcg_gen_ld_tl(t, tcg_env, offsetof(CPUPPCState, msr));
+    tcg_gen_andi_tl(t, t, 1ull << MSR_VR);
+    tcg_gen_brcondi_tl(TCG_COND_EQ, t, 0, ctx->vr_exc);
+    return true;
 }
 
 #if !defined(CONFIG_USER_ONLY)
@@ -5988,7 +6028,7 @@ static int64_t dw_compose_ea(DisasContext *ctx, int x)
 
 #define REQUIRE_VECTOR(CTX)                             \
     do {                                                \
-        if (unlikely(!(CTX)->altivec_enabled)) {        \
+        if (unlikely(!altivec_ok(CTX))) {               \
             gen_exception((CTX), POWERPC_EXCP_VPU);     \
             return true;                                \
         }                                               \
@@ -6894,6 +6934,9 @@ static void ppc_tr_init_disas_context(DisasContextBase *dcbase, CPUState *cs)
     ctx->fpu_enabled = (hflags >> HFLAGS_FP) & 1;
     ctx->spe_enabled = (hflags >> HFLAGS_SPE) & 1;
     ctx->altivec_enabled = (hflags >> HFLAGS_VR) & 1;
+    ctx->vr_runtime = celeritas_vr_runtime(env);
+    ctx->vr_checked = false;
+    ctx->vr_exc = NULL;
     ctx->vsx_enabled = (hflags >> HFLAGS_VSX) & 1;
     ctx->tm_enabled = (hflags >> HFLAGS_TM) & 1;
     ctx->gtse = (hflags >> HFLAGS_GTSE) & 1;
@@ -7008,7 +7051,22 @@ static void ppc_tr_translate_insn(DisasContextBase *dcbase, CPUState *cs)
     }
 }
 
+static void ppc_tr_tb_stop_main(DisasContextBase *dcbase, CPUState *cs);
+
 static void ppc_tr_tb_stop(DisasContextBase *dcbase, CPUState *cs)
+{
+    DisasContext *ctx = container_of(dcbase, DisasContext, base);
+
+    ppc_tr_tb_stop_main(dcbase, cs);
+    /* Celeritas: the vector unavailable exception of altivec_ok */
+    if (ctx->vr_exc) {
+        gen_set_label(ctx->vr_exc);
+        gen_update_nip(ctx, ctx->vr_exc_cia);
+        gen_helper_raise_exception(tcg_env, tcg_constant_i32(POWERPC_EXCP_VPU));
+    }
+}
+
+static void ppc_tr_tb_stop_main(DisasContextBase *dcbase, CPUState *cs)
 {
     DisasContext *ctx = container_of(dcbase, DisasContext, base);
     DisasJumpType is_jmp = ctx->base.is_jmp;

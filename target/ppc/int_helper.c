@@ -504,9 +504,11 @@ void helper_VPRTYBQ(ppc_avr_t *r, ppc_avr_t *b, uint32_t v)
     r->VsrD(0) = 0;
 }
 
+/* Celeritas: the float helpers below are the standard softfloat versions
+ * (vsoft_*); helper_* in vmx_hostfp.c.inc tries the host FPU first. */
 #define VARITHFP(suffix, func)                                          \
-    void helper_v##suffix(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a, \
-                          ppc_avr_t *b)                                 \
+    static void vsoft_v##suffix(CPUPPCState *env, ppc_avr_t *r,          \
+                                ppc_avr_t *a, ppc_avr_t *b)             \
     {                                                                   \
         int i;                                                          \
                                                                         \
@@ -521,8 +523,8 @@ VARITHFP(maxfp, float32_max)
 #undef VARITHFP
 
 #define VARITHFPFMA(suffix, type)                                       \
-    void helper_v##suffix(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a, \
-                           ppc_avr_t *b, ppc_avr_t *c)                  \
+    static void vsoft_v##suffix(CPUPPCState *env, ppc_avr_t *r,          \
+                                ppc_avr_t *a, ppc_avr_t *b, ppc_avr_t *c) \
     {                                                                   \
         int i;                                                          \
         for (i = 0; i < ARRAY_SIZE(r->f32); i++) {                      \
@@ -571,8 +573,11 @@ VARITHSAT_UNSIGNED(W, u32, uint64_t, cvtsduw)
 #undef VARITHSAT_SIGNED
 #undef VARITHSAT_UNSIGNED
 
+/* Celeritas: VAVG, VMUL, VMRG, VPK, vpkpx, VMHADDSHS, VMHRADDSHS, VMLADDUHM and
+ * VMSUMSHM below are the standard versions (vsoft_*); vmx_hostint.c.inc */
 #define VAVG(name, element, etype)                                          \
-    void helper_##name(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, uint32_t v)\
+    static void vsoft_##name(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b,      \
+                             uint32_t v)                                    \
     {                                                                       \
         int i;                                                              \
                                                                             \
@@ -613,7 +618,7 @@ VABSDU(VABSDUW, u32)
 #undef VABSDU
 
 #define VCF(suffix, cvt, element)                                       \
-    void helper_vcf##suffix(CPUPPCState *env, ppc_avr_t *r,             \
+    static void vsoft_vcf##suffix(CPUPPCState *env, ppc_avr_t *r,       \
                             ppc_avr_t *b, uint32_t uim)                 \
     {                                                                   \
         int i;                                                          \
@@ -641,7 +646,7 @@ VCMPNEZ(VCMPNEZW, u32)
 #undef VCMPNEZ
 
 #define VCMPFP_DO(suffix, compare, order, record)                       \
-    void helper_vcmp##suffix(CPUPPCState *env, ppc_avr_t *r,            \
+    static void vsoft_vcmp##suffix(CPUPPCState *env, ppc_avr_t *r,      \
                              ppc_avr_t *a, ppc_avr_t *b)                \
     {                                                                   \
         uint32_t ones = (uint32_t)-1;                                   \
@@ -706,19 +711,20 @@ static inline void vcmpbfp_internal(CPUPPCState *env, ppc_avr_t *r,
     }
 }
 
-void helper_vcmpbfp(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
+static void vsoft_vcmpbfp(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a,
+                          ppc_avr_t *b)
 {
     vcmpbfp_internal(env, r, a, b, 0);
 }
 
-void helper_vcmpbfp_dot(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a,
-                        ppc_avr_t *b)
+static void vsoft_vcmpbfp_dot(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a,
+                              ppc_avr_t *b)
 {
     vcmpbfp_internal(env, r, a, b, 1);
 }
 
 #define VCT(suffix, satcvt, element)                                    \
-    void helper_vct##suffix(CPUPPCState *env, ppc_avr_t *r,             \
+    static void vsoft_vct##suffix(CPUPPCState *env, ppc_avr_t *r,       \
                             ppc_avr_t *b, uint32_t uim)                 \
     {                                                                   \
         int i;                                                          \
@@ -903,8 +909,8 @@ target_ulong helper_vctzlsbb(ppc_avr_t *r)
     return count;
 }
 
-void helper_VMHADDSHS(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a,
-                      ppc_avr_t *b, ppc_avr_t *c)
+static void vsoft_VMHADDSHS(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a,
+                            ppc_avr_t *b, ppc_avr_t *c)
 {
     int sat = 0;
     int i;
@@ -921,8 +927,8 @@ void helper_VMHADDSHS(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a,
     }
 }
 
-void helper_VMHRADDSHS(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a,
-                       ppc_avr_t *b, ppc_avr_t *c)
+static void vsoft_VMHRADDSHS(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a,
+                             ppc_avr_t *b, ppc_avr_t *c)
 {
     int sat = 0;
     int i;
@@ -938,8 +944,8 @@ void helper_VMHRADDSHS(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a,
     }
 }
 
-void helper_VMLADDUHM(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, ppc_avr_t *c,
-                      uint32_t v)
+static void vsoft_VMLADDUHM(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b,
+                            ppc_avr_t *c, uint32_t v)
 {
     int i;
 
@@ -950,7 +956,7 @@ void helper_VMLADDUHM(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, ppc_avr_t *c,
 }
 
 #define VMRG_DO(name, element, access, ofs)                                  \
-    void helper_v##name(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)            \
+    static void vsoft_v##name(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)      \
     {                                                                        \
         ppc_avr_t result;                                                    \
         int i, half = ARRAY_SIZE(r->element) / 2;                            \
@@ -986,7 +992,8 @@ void helper_VMSUMMBM(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, ppc_avr_t *c)
     }
 }
 
-void helper_VMSUMSHM(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, ppc_avr_t *c)
+static void vsoft_VMSUMSHM(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b,
+                           ppc_avr_t *c)
 {
     int32_t prod[8];
     int i;
@@ -1074,7 +1081,7 @@ void helper_VMSUMUHS(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a,
 }
 
 #define VMUL_DO_EVN(name, mul_element, mul_access, prod_access, cast)   \
-    void helper_V##name(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)       \
+    static void vsoft_V##name(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b) \
     {                                                                   \
         int i;                                                          \
                                                                         \
@@ -1085,7 +1092,7 @@ void helper_VMSUMUHS(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a,
     }
 
 #define VMUL_DO_ODD(name, mul_element, mul_access, prod_access, cast)   \
-    void helper_V##name(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)       \
+    static void vsoft_V##name(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b) \
     {                                                                   \
         int i;                                                          \
                                                                         \
@@ -1522,7 +1529,7 @@ void helper_VPMSUMD(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
 #else
 #define PKBIG 0
 #endif
-void helper_vpkpx(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
+static void vsoft_vpkpx(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
 {
     int i, j;
     ppc_avr_t result;
@@ -1545,7 +1552,7 @@ void helper_vpkpx(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
 }
 
 #define VPK(suffix, from, to, cvt, dosat)                               \
-    void helper_vpk##suffix(CPUPPCState *env, ppc_avr_t *r,             \
+    static void vsoft_vpk##suffix(CPUPPCState *env, ppc_avr_t *r,       \
                             ppc_avr_t *a, ppc_avr_t *b)                 \
     {                                                                   \
         int i;                                                          \
@@ -1580,7 +1587,7 @@ VPK(udum, u64, u32, I, 0)
 #undef VPK
 #undef PKBIG
 
-void helper_vrefp(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *b)
+static void vsoft_vrefp(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *b)
 {
     int i;
 
@@ -1590,7 +1597,7 @@ void helper_vrefp(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *b)
 }
 
 #define VRFI(suffix, rounding)                                  \
-    void helper_vrfi##suffix(CPUPPCState *env, ppc_avr_t *r,    \
+    static void vsoft_vrfi##suffix(CPUPPCState *env, ppc_avr_t *r, \
                              ppc_avr_t *b)                      \
     {                                                           \
         int i;                                                  \
@@ -1607,7 +1614,7 @@ VRFI(p, float_round_up)
 VRFI(z, float_round_to_zero)
 #undef VRFI
 
-void helper_vrsqrtefp(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *b)
+static void vsoft_vrsqrtefp(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *b)
 {
     int i;
 
@@ -3169,3 +3176,6 @@ target_ulong helper_dlmzb(CPUPPCState *env, target_ulong high,
     }
     return i;
 }
+
+#include "vmx_hostfp.c.inc"
+#include "vmx_hostint.c.inc"

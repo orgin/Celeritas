@@ -141,7 +141,7 @@ static void gen_mfvscr(DisasContext *ctx)
 {
     TCGv_i32 t;
     TCGv_i64 avr;
-    if (unlikely(!ctx->altivec_enabled)) {
+    if (unlikely(!altivec_ok(ctx))) {
         gen_exception(ctx, POWERPC_EXCP_VPU);
         return;
     }
@@ -159,7 +159,7 @@ static void gen_mtvscr(DisasContext *ctx)
     TCGv_i32 val;
     int bofs;
 
-    if (unlikely(!ctx->altivec_enabled)) {
+    if (unlikely(!altivec_ok(ctx))) {
         gen_exception(ctx, POWERPC_EXCP_VPU);
         return;
     }
@@ -182,7 +182,7 @@ static void gen_vx_vmul10(DisasContext *ctx, bool add_cin, bool ret_carry)
     TCGv_i64 avr;
     TCGv_i64 ten, z;
 
-    if (unlikely(!ctx->altivec_enabled)) {
+    if (unlikely(!altivec_ok(ctx))) {
         gen_exception(ctx, POWERPC_EXCP_VPU);
         return;
     }
@@ -233,7 +233,7 @@ GEN_VX_VMUL10(vmul10ecuq, 1, 1);
 #define GEN_VXFORM_V(name, vece, tcg_op, opc2, opc3)                    \
 static void glue(gen_, name)(DisasContext *ctx)                         \
 {                                                                       \
-    if (unlikely(!ctx->altivec_enabled)) {                              \
+    if (unlikely(!altivec_ok(ctx))) {                              \
         gen_exception(ctx, POWERPC_EXCP_VPU);                           \
         return;                                                         \
     }                                                                   \
@@ -249,7 +249,7 @@ static void glue(gen_, name)(DisasContext *ctx)                         \
 static void glue(gen_, name)(DisasContext *ctx)                         \
 {                                                                       \
     TCGv_ptr ra, rb, rd;                                                \
-    if (unlikely(!ctx->altivec_enabled)) {                              \
+    if (unlikely(!altivec_ok(ctx))) {                              \
         gen_exception(ctx, POWERPC_EXCP_VPU);                           \
         return;                                                         \
     }                                                                   \
@@ -262,7 +262,7 @@ static void glue(gen_, name)(DisasContext *ctx)                         \
 #define GEN_VXFORM_TRANS(name, opc2, opc3)                              \
 static void glue(gen_, name)(DisasContext *ctx)                         \
 {                                                                       \
-    if (unlikely(!ctx->altivec_enabled)) {                              \
+    if (unlikely(!altivec_ok(ctx))) {                              \
         gen_exception(ctx, POWERPC_EXCP_VPU);                           \
         return;                                                         \
     }                                                                   \
@@ -273,7 +273,7 @@ static void glue(gen_, name)(DisasContext *ctx)                         \
 static void glue(gen_, name)(DisasContext *ctx)                         \
 {                                                                       \
     TCGv_ptr ra, rb, rd;                                                \
-    if (unlikely(!ctx->altivec_enabled)) {                              \
+    if (unlikely(!altivec_ok(ctx))) {                              \
         gen_exception(ctx, POWERPC_EXCP_VPU);                           \
         return;                                                         \
     }                                                                   \
@@ -287,7 +287,7 @@ static void glue(gen_, name)(DisasContext *ctx)                         \
 static void glue(gen_, name)(DisasContext *ctx)                         \
 {                                                                       \
     TCGv_ptr ra, rb, rc, rd;                                            \
-    if (unlikely(!ctx->altivec_enabled)) {                              \
+    if (unlikely(!altivec_ok(ctx))) {                              \
         gen_exception(ctx, POWERPC_EXCP_VPU);                           \
         return;                                                         \
     }                                                                   \
@@ -327,7 +327,7 @@ static void glue(gen_, name0##_##name1)(DisasContext *ctx)             \
 {                                                                      \
     if ((Rc(ctx->opcode) == 0) &&                                      \
         ((ctx->insns_flags & flg0) || (ctx->insns_flags2 & flg2_0))) { \
-        if (unlikely(!ctx->altivec_enabled)) {                         \
+        if (unlikely(!altivec_ok(ctx))) {                         \
             gen_exception(ctx, POWERPC_EXCP_VPU);                      \
             return;                                                    \
         }                                                              \
@@ -362,7 +362,7 @@ static void glue(gen_, name0##_##name1)(DisasContext *ctx)              \
 static void glue(gen_, name)(DisasContext *ctx)                         \
 {                                                                       \
     TCGv_ptr rb;                                                        \
-    if (unlikely(!ctx->altivec_enabled)) {                              \
+    if (unlikely(!altivec_ok(ctx))) {                              \
         gen_exception(ctx, POWERPC_EXCP_VPU);                           \
         return;                                                         \
     }                                                                   \
@@ -1126,7 +1126,7 @@ GEN_VXFORM_TRANS_DUAL(vmrgew, PPC_NONE, PPC2_ALTIVEC_207,
 static void glue(gen_, name)(DisasContext *ctx)                         \
     {                                                                   \
         TCGv_ptr ra, rb, rd;                                            \
-        if (unlikely(!ctx->altivec_enabled)) {                          \
+        if (unlikely(!altivec_ok(ctx))) {                          \
             gen_exception(ctx, POWERPC_EXCP_VPU);                       \
             return;                                                     \
         }                                                               \
@@ -1397,7 +1397,7 @@ static void gen_vsplti(DisasContext *ctx, int vece)
 {
     int simm;
 
-    if (unlikely(!ctx->altivec_enabled)) {
+    if (unlikely(!altivec_ok(ctx))) {
         gen_exception(ctx, POWERPC_EXCP_VPU);
         return;
     }
@@ -1417,7 +1417,7 @@ GEN_VXFORM_VSPLTI(vspltisw, MO_32, 6, 14);
 static void glue(gen_, name)(DisasContext *ctx)                         \
     {                                                                   \
         TCGv_ptr rb, rd;                                                \
-        if (unlikely(!ctx->altivec_enabled)) {                          \
+        if (unlikely(!altivec_ok(ctx))) {                          \
             gen_exception(ctx, POWERPC_EXCP_VPU);                       \
             return;                                                     \
         }                                                               \
@@ -1431,7 +1431,7 @@ static void glue(gen_, name)(DisasContext *ctx)                         \
     {                                                                   \
         TCGv_ptr rb, rd;                                                \
                                                                         \
-        if (unlikely(!ctx->altivec_enabled)) {                          \
+        if (unlikely(!altivec_ok(ctx))) {                          \
             gen_exception(ctx, POWERPC_EXCP_VPU);                       \
             return;                                                     \
         }                                                               \
@@ -1444,7 +1444,7 @@ static void glue(gen_, name)(DisasContext *ctx)                         \
 static void glue(gen_, name)(DisasContext *ctx)                         \
     {                                                                   \
         TCGv_ptr rb, rd;                                                \
-        if (unlikely(!ctx->altivec_enabled)) {                          \
+        if (unlikely(!altivec_ok(ctx))) {                          \
             gen_exception(ctx, POWERPC_EXCP_VPU);                       \
             return;                                                     \
         }                                                               \
@@ -1457,7 +1457,7 @@ static void glue(gen_, name)(DisasContext *ctx)                         \
 static void glue(gen_, name)(DisasContext *ctx)                         \
     {                                                                   \
         TCGv_ptr rb;                                                    \
-        if (unlikely(!ctx->altivec_enabled)) {                          \
+        if (unlikely(!altivec_ok(ctx))) {                          \
             gen_exception(ctx, POWERPC_EXCP_VPU);                       \
             return;                                                     \
         }                                                               \
@@ -1549,7 +1549,7 @@ static void gen_vsplt(DisasContext *ctx, int vece)
 {
     int uimm, dofs, bofs;
 
-    if (unlikely(!ctx->altivec_enabled)) {
+    if (unlikely(!altivec_ok(ctx))) {
         gen_exception(ctx, POWERPC_EXCP_VPU);
         return;
     }
@@ -1577,7 +1577,7 @@ static void glue(gen_, name)(DisasContext *ctx)                         \
         TCGv_ptr rb, rd;                                                \
         TCGv_i32 uimm;                                                  \
                                                                         \
-        if (unlikely(!ctx->altivec_enabled)) {                          \
+        if (unlikely(!altivec_ok(ctx))) {                          \
             gen_exception(ctx, POWERPC_EXCP_VPU);                       \
             return;                                                     \
         }                                                               \
@@ -1593,7 +1593,7 @@ static void glue(gen_, name)(DisasContext *ctx)                         \
         TCGv_ptr rb, rd;                                                \
         uint8_t uimm = UIMM4(ctx->opcode);                              \
         TCGv_i32 t0;                                                    \
-        if (unlikely(!ctx->altivec_enabled)) {                          \
+        if (unlikely(!altivec_ok(ctx))) {                          \
             gen_exception(ctx, POWERPC_EXCP_VPU);                       \
             return;                                                     \
         }                                                               \
@@ -1915,8 +1915,32 @@ static void gen_vsldoi(DisasContext *ctx)
 {
     TCGv_ptr ra, rb, rd;
     TCGv_i32 sh;
-    if (unlikely(!ctx->altivec_enabled)) {
+    if (unlikely(!altivec_ok(ctx))) {
         gen_exception(ctx, POWERPC_EXCP_VPU);
+        return;
+    }
+    if (celeritas_vmx_inline()) {
+        /*
+         * Celeritas: inline. The result is bytes sh..sh+15 of the 32 bytes
+         * a:b, so each result doubleword is a funnel shift of two adjacent
+         * source doublewords (a.hi a.lo b.hi b.lo, big-endian order).
+         */
+        int shb = VSH(ctx->opcode) & 0xf, q = shb >> 3, bits = (shb & 7) * 8;
+        TCGv_i64 w[4], hi = tcg_temp_new_i64(), lo = tcg_temp_new_i64();
+
+        for (int i = 0; i < 4; i++) {
+            w[i] = tcg_temp_new_i64();
+            get_avr64(w[i], i < 2 ? rA(ctx->opcode) : rB(ctx->opcode), !(i & 1));
+        }
+        if (bits) {
+            tcg_gen_extract2_i64(hi, w[q + 1], w[q], 64 - bits);
+            tcg_gen_extract2_i64(lo, w[q + 2], w[q + 1], 64 - bits);
+        } else {
+            tcg_gen_mov_i64(hi, w[q]);
+            tcg_gen_mov_i64(lo, w[q + 1]);
+        }
+        set_avr64(rD(ctx->opcode), hi, true);
+        set_avr64(rD(ctx->opcode), lo, false);
         return;
     }
     ra = gen_avr_ptr(rA(ctx->opcode));
@@ -2299,7 +2323,7 @@ TRANS(VCLRRB, do_vclrb, true)
 static void glue(gen_, name0##_##name1)(DisasContext *ctx)              \
     {                                                                   \
         TCGv_ptr ra, rb, rc, rd;                                        \
-        if (unlikely(!ctx->altivec_enabled)) {                          \
+        if (unlikely(!altivec_ok(ctx))) {                          \
             gen_exception(ctx, POWERPC_EXCP_VPU);                       \
             return;                                                     \
         }                                                               \
@@ -2523,7 +2547,7 @@ static void gen_##op(DisasContext *ctx)             \
     TCGv_ptr ra, rb, rd;                            \
     TCGv_i32 ps;                                    \
                                                     \
-    if (unlikely(!ctx->altivec_enabled)) {          \
+    if (unlikely(!altivec_ok(ctx))) {          \
         gen_exception(ctx, POWERPC_EXCP_VPU);       \
         return;                                     \
     }                                               \
@@ -2543,7 +2567,7 @@ static void gen_##op(DisasContext *ctx)             \
     TCGv_ptr rd, rb;                                \
     TCGv_i32 ps;                                    \
                                                     \
-    if (unlikely(!ctx->altivec_enabled)) {          \
+    if (unlikely(!altivec_ok(ctx))) {          \
         gen_exception(ctx, POWERPC_EXCP_VPU);       \
         return;                                     \
     }                                               \
@@ -2641,7 +2665,7 @@ GEN_VXFORM_DUAL(vsubuwm, PPC_ALTIVEC, PPC_NONE, \
 static void gen_vsbox(DisasContext *ctx)
 {
     TCGv_ptr ra, rd;
-    if (unlikely(!ctx->altivec_enabled)) {
+    if (unlikely(!altivec_ok(ctx))) {
         gen_exception(ctx, POWERPC_EXCP_VPU);
         return;
     }
@@ -2665,7 +2689,7 @@ static void gen_##op(DisasContext *ctx)       \
 {                                             \
     TCGv_ptr ra, rd;                          \
     TCGv_i32 st_six;                          \
-    if (unlikely(!ctx->altivec_enabled)) {    \
+    if (unlikely(!altivec_ok(ctx))) {    \
         gen_exception(ctx, POWERPC_EXCP_VPU); \
         return;                               \
     }                                         \
