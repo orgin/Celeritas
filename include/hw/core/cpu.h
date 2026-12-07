@@ -294,6 +294,12 @@ typedef struct CPUTLBDesc {
     /* maximum number of entries observed in the window */
     size_t window_max_entries;
     size_t n_used_entries;
+    /*
+     * Celeritas: the tlbie congruence classes (table index mod 64) that may
+     * hold entries, in the table or the victim table: set by every fill,
+     * cleared by a flush of the class or of the whole index
+     */
+    uint64_t cel_class_mask;
     /* The next index to use in the tlb victim table.  */
     size_t vindex;
     /* The tlb victim table, in two parts.  */
