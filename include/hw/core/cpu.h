@@ -367,6 +367,12 @@ typedef union IcountDecr {
  * @plugin_mem_value_high: 64 higher bits of latest accessed mem value.
  */
 typedef struct CPUNegativeOffsetState {
+    /*
+     * Celeritas fastmem (accel/tcg/fastmem.c): host base of each MMU index's
+     * arena, read by generated code (first, so the TLB offsets stay as they
+     * are); 0 while fastmem is off
+     */
+    uintptr_t fm_base[NB_MMU_MODES];
     CPUTLB tlb;
 #ifdef CONFIG_PLUGIN
     /*

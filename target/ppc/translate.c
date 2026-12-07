@@ -19,6 +19,7 @@
  */
 
 #include "qemu/osdep.h"
+#include "exec/fastmem.h"
 #include "cpu.h"
 #include "internal.h"
 #include "exec/target_page.h"
@@ -88,6 +89,20 @@ static bool cel_cr_fuse = true;
 bool ppc_cel_so_flag = true;
 /* the block being translated (gen_op_cmp and gen_set_xer have no ctx) */
 static __thread DisasContext *cel_ctx;
+/* Celeritas fastmem check: the page-table walk without side effects */
+static bool ppc_fastmem_xlate(CPUState *cs, vaddr addr, int mmu_idx,
+                              uint64_t *phys, int *prot)
+{
+    hwaddr raddr;
+    int psize;
+
+    if (!ppc_xlate(POWERPC_CPU(cs), addr, MMU_DATA_LOAD, &raddr, &psize, prot,
+                   mmu_idx, false)) {
+        return false;
+    }
+    *phys = raddr & ~(hwaddr)(TARGET_PAGE_SIZE - 1);
+    return true;
+}
 
 void ppc_translate_init(void)
 {
@@ -96,6 +111,7 @@ void ppc_translate_init(void)
     size_t cpu_reg_names_size;
     const char *e;
 
+    fastmem_xlate = ppc_fastmem_xlate;
     e = getenv("CELERITAS_CR_FUSE");
     cel_cr_fuse = !(e && *e == '0');
     e = getenv("CELERITAS_SO_FLAG");

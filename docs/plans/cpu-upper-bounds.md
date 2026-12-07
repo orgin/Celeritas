@@ -78,6 +78,200 @@ Platform notes:
   needs `MAP_JIT` and the per-thread write/execute switch (QEMU already
   handles that for its code buffer).
 
+### Step 2 built (branch fastmem, on by default)
+
+On by default on Linux x86-64 hosts for 32-bit guests since 2026-12-06 (the
+user's decision after the results below); `CELERITAS_FASTMEM=0` turns it
+off, `=check` checks it. By default it stays off with guest RAM from `-mem-path` or the user's own memory backend. gdb users:
+`handle SIGSEGV nostop noprint` (the arena's faults are normal) or `=0`.
+(accel/tcg/fastmem.c, docs/reference.md):
+
+- **Arena:** a 4 GB host range per CPU and MMU index (reserved, no
+  memory). Guest RAM and the other RAM blocks are memfd-backed then, so a
+  RAM page can be mapped a second time, at the guest's virtual address in
+  the arena, with the rights its soft-TLB entry gives (read; write only for
+  plain writable RAM: a page with translated code stays read-only).
+- **Generated code:** a load or store of 1-8 bytes without an alignment
+  requirement is `movl addr,%esi; mov fm_base[idx](env),%rdi;` and the
+  access through `(%rdi,%rsi)`, instead of the 9-instruction TLB check and
+  the addend load. Aligned accesses (`lwarx`, ...), 128-bit accesses and
+  the atomic helpers keep the soft TLB.
+- **Faults:** a block's direct accesses are listed after its code (start,
+  end, slow path). The SIGSEGV handler maps the page when its TLB entry
+  allows the access and retries; otherwise it continues at the access's own
+  slow path (TLB fill, which maps the page; MMIO; guest exceptions), with
+  the address taken from the copy in %esi. A site whose faults keep
+  hitting device memory becomes a jump to its slow path after 16 faults.
+  Faults on unmapped RAM or on read-only code pages never count. When the
+  page is not in the soft TLB at all, the handler first looks it up with
+  `probe_access_full` (non-faulting: no guest exception, a RAM fill maps
+  it in the arena), so a device page is recognised even when its TLB entry
+  is gone again by the next access (the first build did not, and drawers,
+  which polls I/O ports at 0xfe000000, was 2.4 times slower). Any other
+  reason a site keeps taking the slow path counts too, and the site is
+  patched after 64 such faults: on the host guest's standard setup
+  (virtio-gpu with blob resources) the GPU's host memory window is RAM
+  without a file descriptor, which the arena cannot map, and the build
+  without this took 127 million slow faults in drawers (99 s instead of
+  9 s; boot 121 s instead of 9 s). With it: 66 thousand slow faults in a
+  boot plus drawers (1,107 sites patched; repeat faults are at most 64 per
+  site by design), boot 10.3 s, drawers 10.2 s. The first VM runs had not
+  shown it: they kept the sm501 as Workbench card next to the virtio-gpu, so
+  the GPU window was hardly touched (207 thousand slow faults). With the
+  virtio-gpu as the only card, as on the host (Vividus on Workbench, blob
+  active), the VM shows the same pattern: 53 thousand slow faults and 847
+  patched sites in a boot plus drawers.
+- **What empties it:** a TLB flush of an index (all of it), of a page or a
+  range; the pages a guest `tlbie` names (recorded per batch, up to 16;
+  more empties all indexes); a page getting translated code (read-only).
+  The soft TLB keeps its class flushes (see below why the arena does not).
+
+Why not follow the class flushes: AmigaOS 4 issues 1,000-8,000 tlbie
+batches a second in these workloads (gcc 6,300/s, drawers 8,300/s,
+Odyssey 5,000/s, CoreMark 1,150/s) and the soft TLB refills 36,000-57,000
+entries a second after them. The pages named are the same few over and
+over (runs of 4-16 pages, each flushed 250-2,500 times in a run, most
+likely task-private memory on task switches). Unmapping a whole class
+(1/64 of all mapped pages) per batch would be hundreds of thousands of
+syscalls a second.
+
+**Check mode** (`CELERITAS_FASTMEM=check`): before every direct access a
+helper walks the guest's page tables (BATs and hash table, no exception,
+no changed-bit update) and compares physical page and rights with what the
+arena maps; a mismatch is reported with the guest PC and the page unmapped.
+Run over a boot, the benchmark set (one round, until the harness's 30
+minute limit: the check makes everything 50-100 times slower), CoreMark,
+the Lua build, MP3 and the drawers script running at the same time plus an
+Odyssey page load, and the program suite on the full AmigaOS 4.1 system
+(network, SFTP/FTP/WebDAV handlers, all transfers CRC-checked and
+correct): 23 billion accesses checked, **0 mismatches**. Again with the
+host's graphics setup (virtio-gpu blob as the only card, Vividus on
+Workbench) and 5a0e84d: the benchmark set for one hour (CoreMark, gcc),
+the programs running at once, and boot plus drawers on their own: 27.5
+billion accesses checked, 0 mismatches, 500-1,070 sites patched per boot
+and running their inline soft-TLB check. AmigaOS 4 names
+every page whose translation it changes in a `tlbie` (or flushes more),
+in all of these.
+
+**Results, host guest** (the user's standard setup: virtio-gpu blob 256 MB,
+Vividus 1920x1080x32 composited; cpubench, main d4d0c77 against fastmem
+5a0e84d, 2 rounds each, 2026-12-06; seconds unless noted):
+
+| Workload | main | fastmem | change |
+| --- | --- | --- | --- |
+| boot | 9.01 | 8.91 | +1% |
+| CoreMark (iter/s) | 5753 | 7616 | +32% |
+| gcc (Lua build) | 56.60 | 50.56 | +11% |
+| gcc, again | 53.57 | 47.21 | +12% |
+| MP3 | 17.98 | 17.00 | +5.5% |
+| drawers | 9.18 | 8.68 | +5.5% |
+| drawers, again | 9.05 | 8.32 | +8% |
+| Odyssey | 19.77 | 18.54 | +6% |
+| Odyssey, again | 18.58 | 17.88 | +4% |
+| kit lua-build | 52.77 | 45.72 | +13% |
+
+The build before 5a0e84d (patched sites jumped straight to the helper
+call, 3 rounds) had boot 14% and drawers 10% slower than main: a patched
+site's RAM and GPU-window accesses then always paid the call. A patched
+site now jumps to its own inline soft-TLB check instead (on a hit the
+TLB's addend replaces the arena base and the same access instruction
+runs; on a miss the helper), so it costs what main costs.
+
+**Results, VM** (the same setup in the Linux VM: virtio-gpu-gl blob 256 MB as
+the only card, Vividus 1920x1080x32; main d4d0c77 against fastmem 5a0e84d,
+3 rounds, mean ± standard deviation, 2026-12-06; a difference within the
+spread counts as equal):
+
+| Workload | main | fastmem | change |
+| --- | --- | --- | --- |
+| boot | 8.87 ±0.16 | 8.84 ±0.24 | equal |
+| CoreMark (iter/s) | 5761 ±44 | 7689 ±35 | +33.5% |
+| gcc (Lua build) | 63.31 ±3.34 | 55.41 ±0.06 | +14% |
+| gcc, again | 59.23 ±2.74 | 51.80 ±0.42 | +14% |
+| MP3 | 18.08 ±0.23 | 17.09 ±0.27 | +5.8% |
+| drawers | 13.30 ±0.31 | 13.05 ±0.10 | equal (+1.9%) |
+| drawers, again | 12.82 ±0.21 | 12.84 ±0.28 | equal |
+| Odyssey | 18.46 ±0.37 | 17.88 ±0.41 | +3.2% |
+| Odyssey, again | 17.72 ±0.52 | 16.84 ±0.86 | +5.2% |
+| kit lua-build | 55.79 ±1.12 | 51.76 ±2.33 | +7.8% |
+| kit MP3 | 17.82 ±0.09 | 17.01 ±0.15 | +4.8% |
+| kit drawers | 12.50 ±0.08 | 12.74 ±0.25 | equal (-1.9%) |
+
+The earlier VM A/B (boot -5.6%, Odyssey -3..6%) ran an older build on the
+sm501 setup: no patching of sites that keep faulting on RAM the arena cannot
+map, so those accesses took a fault plus the slow path every time. Since
+5a0e84d such a site gets its inline soft-TLB check, and with the host's
+setup both are equal or faster.
+
+Windows and macOS (not built; a known limitation for now: `CELERITAS_FASTMEM`
+is ignored there and the soft TLB is used; what a port needs):
+
+- **Windows:** the arena as a placeholder reservation (`VirtualAlloc2`
+  with `MEM_RESERVE_PLACEHOLDER`), guest RAM as a pagefile-backed section
+  (`CreateFileMapping`), pages mapped with `MapViewOfFile3(...,
+  MEM_REPLACE_PLACEHOLDER)` and given back with `UnmapViewOfFile2(...,
+  MEM_PRESERVE_PLACEHOLDER)` (Windows 10 1803 or later); rights with
+  `VirtualProtect`. Faults through `AddVectoredExceptionHandler`
+  (`EXCEPTION_ACCESS_VIOLATION`, `ExceptionInformation[0]` = write,
+  `[1]` = address; continue by setting `ContextRecord->Rip`). The backend
+  part is the same x86-64 code.
+- **macOS arm64:** 16 KB host pages. An arena page holds four guest pages,
+  so it can be mapped only when all four translate to one 16 KB-aligned
+  RAM chunk with the same rights; otherwise it stays unmapped and those
+  accesses take the slow path. RAM from `mach_vm_allocate` remapped with
+  `mach_vm_remap` (or a shm object); faults as SIGBUS/SIGSEGV with the PC
+  in `uc_mcontext->__ss.__pc`; the AArch64 backend needs the same
+  arena-base load and access plus the site table. The site patch writes a
+  `b` to the slow path (with the JIT write-protect switch).
+
+**Several CPUs (SMP).** AmigaOS 4 is getting SMP, so fastmem must not
+assume one CPU. There is no SMP guest yet; this is a code review, not a
+test (2026-12-06):
+
+- **Per CPU:** the arenas and the reverse map are per CPU (a block's site
+  counters are shared and counted atomically); the table has as many slots as the machine's maximum CPU count (it was a
+  fixed 4). Address space only: 4 GB + 1 MB per MMU index (22) and CPU,
+  about 88 GB per CPU of the 128 TB a Linux process has.
+- **Flushes reach every CPU:** the arena is emptied where the soft TLB is,
+  in the same calls (`tlb_flush_*`, `tlb_flush_page*`, ranges), so QEMU's
+  `*_all_cpus_synced` paths flush every CPU's arena on its own thread, as
+  they do its TLB. The per-page tlbie shortcut (and the soft TLB's class
+  flush) only run with one CPU; with more, `check_tlb_flush` falls back to
+  the full flush, which empties every CPU's arenas. Correct, but slow:
+  open below.
+- **Code pages:** `tlb_reset_dirty` runs for every CPU, so a page that gets
+  translated code turns read-only in every CPU's arena (under the fastmem
+  lock).
+- **Fault handler:** a fault arrives on the thread that took it; the arena
+  it hit names the CPU, so the handler needs no thread-local state. It
+  takes the fastmem lock only to map a page; generated code never runs with
+  the lock held.
+- **Site patching** (fixed now): the 5 patched bytes lie inside one aligned
+  8-byte word (the backend pads with up to 4 bytes of nops) and are written
+  with one atomic 8-byte store, so another vCPU running the block sees the
+  old or the new instruction, never a mix (the same guarantee goto_tb
+  patching relies on). The site's fault counter is an atomic add, so a site
+  is patched exactly once.
+
+SMP: open.
+
+- **Lock:** one fastmem lock for all CPUs; fills of different CPUs contend.
+  The reverse map is per CPU, so per-CPU locks are possible (the code-page
+  marking from another thread would then take the target CPU's lock).
+- **tlbie on SMP:** a global tlbie becomes full flushes of every CPU (the
+  soft TLB's class flush has the same one-CPU limit). A broadcast of the
+  recorded pages to every CPU (`async_run_on_cpu` + the synced barrier)
+  would keep the arenas.
+- **Statistics** counters are plain (approximate with several CPUs).
+- **CPU hotplug** after start: no slot beyond the maximum (an error).
+- **Other machines:** OS4 SMP will probably come first on the X5000 (e5500,
+  a 64-bit core) and the A1222 (P1022, e500v2), not on our AmigaOne. Fastmem
+  covers 32-bit guest addresses only (`addr_type == TCG_TYPE_I32` in the
+  backend), so a 64-bit target model gets the soft TLB unless the arena
+  scheme grows (e.g. an arena per 4 GB window or a 32-bit effective-address
+  mode check), and the e500 MMU (software-loaded TLB, no hash table) needs
+  its own page walk for check mode and its own tlbie recording.
+
 ## Step 3: condition register and XER
 
 Dynamic counts (share of executed guest instructions) and the run-time CR
@@ -206,11 +400,56 @@ FPRs in mp3 another 11%). This register share is the input for step 5
 The hottest blocks show the same picture: in gcc and coremark a typical
 5-9 instruction block spends 18-31% in TLB checks and 20-38% in register
 stores. In drawers and Odyssey one block stands out: a single `bdnz` that
-branches to itself (guest 0x7f98004c, a busy-wait loop counting CTR down)
-takes 18% of drawers and 10% of Odyssey; 24% of its host code is the CTR
-store. That time is the guest waiting, not work: a faster JIT shortens
-the loop, not the wait it is calibrated for. Worth knowing who spins
-there (step 4 profiling) before optimising it.
+branches to itself (guest 0x7f98004c) takes 18% of drawers and 10% of
+Odyssey.
+
+That loop is the benchmark's own idle meter, not guest work (found
+2026-12-06 from an `-d in_asm` dump of the region): `li r9,500; mtctr r9;
+bdnz .`, then a call to the clock and `addi r30,r30,2000` is `benchtime`'s
+spinner (`for (k = 0; k < 2000; k++) count++;` unrolled by four), the
+priority -100 process that only runs when nothing else wants the CPU and
+tells benchtime when the machine has gone quiet. It costs the measured
+workloads no wall time (it is preempted as soon as anything else is
+ready, and the time benchtime reports ends where the quiet began), and
+there is nothing to skip. Its share is the guest's idle time inside the
+profiled runs (mostly benchtime's own 2-second quiet check after each
+drawer and the page load); the percentages of drawers and Odyssey in the
+tables above are therefore of a total that includes 18% resp. 10% idle,
+and their shares of the busy time are about 1.2 resp. 1.1 times higher.
+
+## Stores to pages with translated code (the `tcg-notdirty-writes` patches)
+
+Stefan Reinauer's branch `tcg-notdirty-writes` (github.com/reinauer/qemu)
+speeds up QEMU's path for a store into a page that holds translated code
+(`notdirty_write`: dirty-bitmap queries, the page lock, the TB lookup and
+invalidation). Its upper bound here is the share of vCPU time in that
+path: `notdirty_write`, `tb_invalidate_phys_*`, `page_collection_*`,
+`page_trylock_add`, `physical_memory_*dirty*`, `physical_memory_is_clean`,
+`bitmap_set_atomic` (perf, the G3 profiles above and the G4 profiles of
+step 6):
+
+| Workload | share of vCPU time |
+| --- | --- |
+| boot | 0.03% |
+| gcc | 0.06% (G4: 0.08%) |
+| mp3 | 0.00% |
+| drawers | 0.20% (G4: 0.22%) |
+| odyssey | 0.03% (G4: 0.08%) |
+
+Stores into code pages are rare in these workloads: the soft TLB marks a
+page for watching (`tlb_reset_dirty`, when code is first translated in it)
+17 times in the CoreMark run, 2,588 times in gcc (77 s), 60 in drawers,
+6,788 in Odyssey (26 s), 56 in MP3; each costs one trip through the slow
+path for the next store to that page. At most 0.22% of the time, so the
+patches are not taken (nothing to gain above 1%).
+
+For fastmem the same numbers bound the cost of mixed code/data pages: a
+watched page is read-only in the arena, so its next store faults once
+(about 3-5 µs: signal, slow path, then the page is writable again until
+code is translated in it again). That is at most 270 faults a second
+(Odyssey), about 0.1% of the time, and these faults do not count towards
+turning a site into a permanent slow path (only faults on device memory
+do).
 
 ## Point 3: Odyssey's translation time
 

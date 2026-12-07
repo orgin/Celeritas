@@ -17,7 +17,7 @@ file (one line per measurement), so --table can print the table again.
 
 SPDX-License-Identifier: GPL-2.0-or-later
 """
-import argparse, configparser, datetime, os, re, statistics, subprocess, sys
+import argparse, configparser, datetime, os, re, signal, statistics, subprocess, sys
 
 # gcc2, drawers2, odyssey2: the same work again in the same boot (the repeat:
 # translations made, steady state) next to the first run (translation-heavy)
@@ -32,11 +32,27 @@ UNITS = {"coremark": "iter/s"}
 
 
 def sh(cmd, env=None, timeout=3600):
+    """runs a hook; after timeout s the hook and everything it started
+    (its own process group) is killed and TimeoutExpired raised, so a hung
+    guest command can never hold a round"""
     e = dict(os.environ)
     e.update(env or {})
-    r = subprocess.run(["sh", "-c", cmd], env=e, stdin=subprocess.DEVNULL,
-                       capture_output=True, text=True, timeout=timeout)
-    return r.returncode, r.stdout + r.stderr
+    p = subprocess.Popen(["sh", "-c", cmd], env=e, stdin=subprocess.DEVNULL,
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                         start_new_session=True)
+    try:
+        o, _ = p.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        try:
+            p.communicate(timeout=10)
+        except subprocess.TimeoutExpired:
+            pass
+        raise subprocess.TimeoutExpired(cmd, timeout)
+    return p.returncode, o
 
 
 def log(out, line):
@@ -45,8 +61,14 @@ def log(out, line):
         f.write(line + "\n")
 
 
-def guest(cfg, cmd, timeout=1200):
-    return sh(cfg["guest_cmd"], {"CMD": cmd}, timeout)
+def guest(cfg, cmd, timeout=None):
+    """a guest command; plain commands get hook_timeout s (default 120)"""
+    return sh(cfg["guest_cmd"], {"CMD": cmd}, timeout or float(cfg.get("hook_timeout", "120")))
+
+
+def test_timeout(cfg, n=1):
+    """the hard limit for n workloads in one guest command (test_timeout s each, default 600)"""
+    return float(cfg.get("test_timeout", "600")) * n
 
 
 def put_tree(cfg, drawer):
@@ -104,13 +126,14 @@ def run_boot(cfg, out, rnd, name, qemu, workloads):
     # Odyssey stays running: it goes last, after the kit scripts
     ody = [w for w in wl if w.startswith("odyssey")]
     if [w for w in wl if w not in ody]:
-        guest(cfg, "Execute CPUBENCH:cpubench " + " ".join(w for w in wl if w not in ody), 1800)
+        rest = [w for w in wl if w not in ody]
+        guest(cfg, "Execute CPUBENCH:cpubench " + " ".join(rest), test_timeout(cfg, len(rest)))
     kit = [l.split(":", 1) for l in cfg.get("kit", "").splitlines() if ":" in l]
     for kname, kcmd in kit:
         kname = kname.strip()
         if "kit" not in workloads and kname not in workloads:
             continue
-        rc, ko = guest(cfg, kcmd.strip(), 1800)
+        rc, ko = guest(cfg, kcmd.strip(), test_timeout(cfg))
         km = re.search(r"([0-9]+\.[0-9]+) s\b", ko)
         if km and "failed" not in ko:
             runs.append(f"RUN {rnd} {name} {kname} {km.group(1)}")
@@ -118,7 +141,7 @@ def run_boot(cfg, out, rnd, name, qemu, workloads):
             log(out, f"# round {rnd} {name} {kname}: no time: {ko.strip()[-200:]}")
     if ody:
         guest(cfg, "Copy T:cpubench.log T:cpubench.log1 >NIL:")
-        guest(cfg, "Execute CPUBENCH:cpubench " + " ".join(ody), 1800)
+        guest(cfg, "Execute CPUBENCH:cpubench " + " ".join(ody), test_timeout(cfg, len(ody)))
         guest(cfg, "Join T:cpubench.log1 T:cpubench.log AS T:cpubench.log2 >NIL:")
         guest(cfg, "Copy T:cpubench.log2 T:cpubench.log >NIL:")
     # the results from the log file: a program started with Run (Odyssey)
@@ -236,15 +259,27 @@ def main():
     if cfg.get("setup"):
         log(out, "# setup before: " + setup_line(cfg))
     names = list(variants)
+
+    def one(r, n):
+        ok = False
+        try:
+            ok = run_boot(cfg, out, r, n, variants[n], workloads)
+        except subprocess.TimeoutExpired as e:
+            # a hung guest command: this boot is not counted, the next one starts fresh
+            log(out, f"# round {r} {n}: INVALID, a hook timed out after {e.timeout:.0f} s: {str(e.cmd)[-120:]}")
+        if cfg.get("stop"):
+            sh(cfg["stop"], {"QEMU": variants[n], "VARIANT": n}, 300)
+        return ok
+
+    failed = []
     for r in range(1, rounds + 1):
         for n in (names if r % 2 else names[::-1]):
-            try:
-                run_boot(cfg, out, r, n, variants[n], workloads)
-            except subprocess.TimeoutExpired as e:
-                # a hung guest command: this boot is not counted, the next one starts fresh
-                log(out, f"# round {r} {n}: INVALID, a hook timed out after {e.timeout:.0f} s: {str(e.cmd)[-120:]}")
-            if cfg.get("stop"):
-                sh(cfg["stop"], {"QEMU": variants[n], "VARIANT": n}, 300)
+            if not one(r, n):
+                failed.append((r, n))
+    # an invalid boot is run again (once), not left out: every variant gets its rounds
+    for r, n in failed:
+        log(out, f"# round {r} {n}: rerun")
+        one(r, n)
     if cfg.get("setup"):
         log(out, "# setup after: " + setup_line(cfg))
     print(table(out, list(variants), native))

@@ -11,6 +11,7 @@
  */
 
 #include "qemu/osdep.h"
+#include "exec/fastmem.h"
 #include "qemu/units.h"
 #include "qemu/accel.h"
 #include "system/replay.h"
@@ -1010,6 +1011,17 @@ static bool create_default_memdev(MachineState *ms, const char *path,
     MachineClass *mc = MACHINE_GET_CLASS(ms);
     bool r = false;
 
+#ifdef CONFIG_LINUX
+    /*
+     * Celeritas fastmem maps guest RAM a second time (into its arenas): the
+     * RAM must be a file descriptor, and so must the other RAM blocks
+     * (display memory, ROM) for direct access to them
+     */
+    if (!path && fastmem_wanted()) {
+        obj = object_new(TYPE_MEMORY_BACKEND_MEMFD);
+        ms->aux_ram_share = true;
+    } else
+#endif
     obj = object_new(path ? TYPE_MEMORY_BACKEND_FILE : TYPE_MEMORY_BACKEND_RAM);
     if (path) {
         if (!object_property_set_str(obj, "mem-path", path, errp)) {

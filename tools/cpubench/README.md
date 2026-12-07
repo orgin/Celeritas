@@ -61,6 +61,12 @@ The machine-specific parts are shell hooks in the INI file:
   scripts, run in the same boot after the other workloads and shown as
   `kit-*` rows (each prints its own time), to check that their numbers and
   the harness's agree.
+- `hook_timeout` (default 120) and `test_timeout` (default 600): hard limits
+  in seconds for a plain guest command and for each workload in one. A hook
+  that runs over is killed with everything it started (its process group),
+  the boot is INVALID, and the next boot starts fresh. Every INVALID boot
+  (timeout, failed boot, QEMU changed) is run once more at the end, so an
+  invalid round is rerun instead of being left out.
 
 The guest needs gcc 8.3.0 with the SDK, mpg123 and Odyssey 4.1 installed, and
 the page served at the URL (10.0.2.2 is the host in QEMU's user-mode network;
