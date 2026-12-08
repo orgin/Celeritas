@@ -5691,7 +5691,15 @@ DEFINE_S390_DIVIDE_TO_INTEGER(float64)
 
 static void __attribute__((constructor)) softfloat_init(void)
 {
-    union_float64 ua, ub, uc, ur;
+    /*
+     * volatile: with constant operands the compiler folds fma()/fmaf()
+     * at build time (correctly rounded), and the host's library is
+     * never tested
+     */
+    volatile union_float64 ua, ub, uc;
+    volatile union_float32 fa, fb, fc;
+    union_float64 ur;
+    union_float32 fr;
 
     if (QEMU_NO_HARDFLOAT) {
         return;
@@ -5706,6 +5714,17 @@ static void __attribute__((constructor)) softfloat_init(void)
     uc.s = 0x0020000000000000ULL;
     ur.h = fma(ua.h, ub.h, uc.h);
     if (ur.s != 0x0020000000000001ULL) {
+        force_soft_fma = true;
+    }
+    /*
+     * MinGW-w64's fmaf() is not correctly rounded: this case (a PowerPC
+     * vmaddfp lane) comes out one ulp low there
+     */
+    fa.s = 0x40972c87;
+    fb.s = 0x47630700;
+    fc.s = 0x4cbf3330;
+    fr.h = fmaf(fa.h, fb.h, fc.h);
+    if (fr.s != 0x4cbfb941) {
         force_soft_fma = true;
     }
 }
