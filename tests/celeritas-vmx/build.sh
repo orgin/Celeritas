@@ -44,9 +44,15 @@ SF_O=$(echo "$INFO" | sed -n 2p)
 CMD=$(echo "$INFO" | sed -n 3p)
 ninja -C "$B" "$INT_O" "$SF_O" libqemuutil.a > /dev/null
 cd "$B"
+# Windows: libqemuutil's own system libraries (util/meson.build: winmm, pathcch,
+# synchronization), which a static library does not carry
+case "$(uname -s)" in
+MINGW*|MSYS*) WINLIBS="-lwinmm -lpathcch -lsynchronization" ;;
+*) WINLIBS= ;;
+esac
 for t in vfptest vinttest; do
     eval "$CMD" -c -o "$T/$t.o" "$T/$t.c"
-    cc -o "$T/$t" "$T/$t.o" "$INT_O" "$SF_O" libqemuutil.a $(pkg-config --libs glib-2.0) -lm -pthread
+    cc -o "$T/$t" "$T/$t.o" "$INT_O" "$SF_O" libqemuutil.a $(pkg-config --libs glib-2.0) -lm -pthread $WINLIBS
     rm -f "$T/$t.o"
     echo "built $T/$t"
 done
