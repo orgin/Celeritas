@@ -189,6 +189,7 @@ diagnosis.
 | `CELERITAS_TB_STATS=1` | at exit: why jump site caches missed (empty, other target, invalid block, TLB flush) |
 | `CELERITAS_TB_STATS_DIR=dir` | with the above: when a file `dir/tbdump.req` exists, the jumps that miss most (guest addresses) are written to `dir/tbdump.txt` |
 | `CELERITAS_TB_TRACE_FROM=addr` | with the above: the targets of the jump at guest address `addr` (hex), first 300 misses |
+| `CELERITAS_TLB_CLASSES_CHECK=1` | at exit: class flushes skipped because the class was empty, and entries found there all the same (must be 0) |
 | `CELERITAS_FUNCS_STATS=1` | at exit: what routine recognition looked at, matched, and its time |
 | `CELERITAS_ACCEL_STATS=1` | where the time of host 2D requests goes |
 | `CELERITAS_FS_STATS=1` | at exit: `celeritas-fs` calls per operation, disk I/O and guest memory time |
