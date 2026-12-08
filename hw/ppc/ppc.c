@@ -26,6 +26,7 @@
 #include "hw/core/irq.h"
 #include "hw/ppc/ppc.h"
 #include "hw/ppc/ppc_e500.h"
+#include "hw/ppc/celeritas_tb.h"
 #include "qemu/timer.h"
 #include "exec/cpu-interrupt.h"
 #include "system/cpus.h"
@@ -502,7 +503,8 @@ void ppce500_set_mpic_proxy(bool enabled)
  */
 static uint64_t ns_to_tb(uint32_t freq, int64_t clock)
 {
-    return muldiv64(clock, freq, NANOSECONDS_PER_SECOND);
+    /* = muldiv64(clock, freq, NANOSECONDS_PER_SECOND), without __divti3 */
+    return celeritas_ns_to_tb(freq, clock);
 }
 
 /* virtual clock in TB ticks, not adjusted by TB offset */
