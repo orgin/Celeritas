@@ -26,7 +26,8 @@ For the details of every device, option and switch see
 - A PC with Linux (x86-64), where Celeritas is developed and tested. It also
   builds and runs on Windows with MSYS2 MINGW64 (tested on Windows 11 with
   `-display sdl,gl=on`, `celeritas-accel`, `celeritas-net` and
-  `celeritas-fs`); the steps below are for Linux.
+  `celeritas-fs`) and macOS on Apple Silicon (section 2, macOS part); the
+  steps below are for Linux.
 - AmigaOS 4.1 Final Edition (tested with Update 3) installed on a disk image
   for QEMU's AmigaOne machine (`-machine amigaone`), and the Kickstart zip
   you boot it with (`-kernel bboot -initrd Kickstart.zip`). If your system
@@ -60,6 +61,29 @@ make -j$(nproc)
 
 The result is `build/qemu-system-ppc`. Run it from the build directory with
 `-L <source>/pc-bios` (as in section 6), or `make install` it.
+
+### macOS (Apple Silicon)
+
+Homebrew provides the libraries. Display is Cocoa (`-display cocoa`) or SDL
+(`-display sdl`, with `gl=off`). OpenGL, virglrenderer and GTK are off: they
+need EGL/GBM, which macOS does not have. The configure flags turn off vmnet
+and VNC SASL, which Celeritas does not use; their sources are not in this
+tree. virtfs (9p) is on.
+
+```
+brew install pkg-config ninja sdl2 dtc glib pixman libslirp openssl@3 jpeg-turbo libpng
+./configure --target-list=ppc-softmmu --enable-sdl --enable-slirp --enable-vnc \
+    --disable-vnc-sasl --disable-vmnet \
+    --disable-opengl --disable-virglrenderer --disable-gtk \
+    --disable-docs --disable-rust --disable-tools --disable-guest-agent
+make -C build -j$(sysctl -n hw.ncpu)
+make -C build qemu-system-ppc
+```
+
+`make` alone builds `build/qemu-system-ppc-unsigned`; `make -C build
+qemu-system-ppc` makes the signed `build/qemu-system-ppc` the command line in
+section 6 uses. Run it with `-display cocoa` (or `-display sdl`) and the
+`-L <source>/pc-bios` option.
 
 ## 3. The parts and what each one gives
 

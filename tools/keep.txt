@@ -397,6 +397,7 @@ hw/9pfs/9p-local.h
 hw/9pfs/9p-posix-acl.c
 hw/9pfs/9p-synth.c
 hw/9pfs/9p-synth.h
+hw/9pfs/9p-util-darwin.c
 hw/9pfs/9p-util-generic.c
 hw/9pfs/9p-util.h
 hw/9pfs/9p-util-linux.c
@@ -480,6 +481,7 @@ hw/core/guest-loader.c
 hw/core/guest-loader.h
 hw/core/hotplug.c
 hw/core/irq.c
+hw/core/or-irq.c
 hw/core/Kconfig
 hw/core/loader.c
 hw/core/machine.c
@@ -1642,6 +1644,7 @@ net/stream_data.h
 net/tap.c
 net/tap_int.h
 net/tap-linux.c
+net/tap-bsd.c
 net/tap-linux.h
 net/tap-win32.c
 net/trace-events
@@ -1701,6 +1704,7 @@ pc-bios/keymaps/th
 pc-bios/keymaps/tr
 pc-bios/meson.build
 pc-bios/qemu-nsis.bmp
+pc-bios/qemu.rsrc
 pc-bios/qemu-nsis.ico
 pc-bios/README
 pc-bios/u-boot-sam460.bin
@@ -2052,6 +2056,7 @@ trace/meson.build
 trace/qmp.c
 trace/trace-hmp-cmds.c
 ui/clipboard.c
+ui/cocoa.m
 ui/console.c
 ui/console-gl.c
 ui/console-priv.h
@@ -2148,6 +2153,7 @@ util/bufferiszero.c
 util/cacheflush.c
 util/chardev_open.c
 util/compatfd.c
+util/coroutine-sigaltstack.c
 util/coroutine-ucontext.c
 util/coroutine-windows.c
 util/cpuinfo-aarch64.c

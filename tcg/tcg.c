@@ -788,7 +788,7 @@ static void tcg_out_fm_sites(TCGContext *s, int n, uint32_t (*site)[FM_SITE_WORD
         return;
     }
     while ((uintptr_t)s->code_ptr & 3) {
-        tcg_out8(s, 0);
+        *s->code_ptr++ = 0; /* only runs for 1-byte insn units (x86 hosts) */
     }
     tb->fm_sites = tcg_current_code_size(s);
     tb->fm_nsites = n;

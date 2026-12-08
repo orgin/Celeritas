@@ -109,7 +109,8 @@ bitmap, queued writes; open sockets) that cannot be saved: with either
 device, savevm and migration are refused.
 
 Host side: TCG, OpenGL with virglrenderer, SDL, GTK, VNC, egl-headless,
-user-mode networking (slirp), on Linux hosts; Windows hosts build with
+user-mode networking (slirp), on Linux hosts (macOS: see above, no OpenGL);
+Windows hosts build with
 MSYS2 MINGW64 (celeritas-net uses Winsock there; one known limit: two
 guest contexts cannot both wait on duplicates of one socket).
 
@@ -142,6 +143,84 @@ make -j$(nproc)
 
 The result is `build/qemu-system-ppc`. `make install` installs it with its
 firmware files.
+
+### macOS (Apple Silicon)
+
+Builds on macOS arm64 with Homebrew. Tested: build, install, and
+`pegasos2` boots to BBoot; `amigaone` starts. Not tested: a full guest
+session with 3D.
+
+Install the build tools and libraries:
+
+```
+brew install pkg-config ninja sdl2 dtc glib pixman libslirp openssl@3 jpeg-turbo libpng
+brew install mesa
+```
+
+OpenGL needs two upstream libraries built with small macOS patches
+(`tools/macos/patches`): libepoxy (EGL on Apple) and virglrenderer (no
+`ARB_fragment_coord_conventions` requirement for GLSL 1.50 and later). The
+script downloads the pinned upstream releases, checks their SHA-256, applies
+the patches and installs them to `~/.local/celeritas-deps`:
+
+```
+brew install meson
+python3 -m pip install --user --break-system-packages pyyaml
+tools/macos/build-deps.sh
+```
+
+Skip the OpenGL parts (`--disable-opengl --disable-virglrenderer`) if you
+only need the 2D displays. Then the script above is not needed.
+
+Configure with OpenGL (set `PKG_CONFIG_PATH` so the patched libepoxy is found
+first):
+
+```
+PKG_CONFIG_PATH=$HOME/.local/celeritas-deps/lib/pkgconfig \
+./configure --target-list=ppc-softmmu --enable-sdl --enable-slirp --enable-vnc \
+    --disable-vnc-sasl --disable-vmnet --enable-opengl --enable-virglrenderer \
+    --disable-gtk --disable-docs --disable-rust --disable-tools --disable-guest-agent
+PKG_CONFIG_PATH=$HOME/.local/celeritas-deps/lib/pkgconfig \
+make -C build -j$(sysctl -n hw.ncpu) qemu-system-ppc
+```
+
+Without OpenGL, drop `--enable-opengl --enable-virglrenderer` and the
+`PKG_CONFIG_PATH` prefix. `make -C build` then builds without the patched
+libepoxy.
+
+`make -C build qemu-system-ppc` makes the signed `build/qemu-system-ppc`.
+`make -C build` alone makes `build/qemu-system-ppc-unsigned`.
+
+Install (root, into `/usr/local`):
+
+```
+sudo make -C build install
+```
+
+Or into your home directory: reconfigure with `--prefix=$HOME/celeritas`,
+rebuild, and run `make -C build install`. The binary then finds its firmware
+in `$HOME/celeritas/share/qemu`. Without an install, pass the firmware
+directory with `-L <source>/pc-bios`.
+
+Displays on macOS:
+
+- `-display cocoa`: native window, no OpenGL (upstream has no GL support in
+  this display).
+- `-display sdl,gl=off`: 2D only, works with `virtio-gpu-pci`.
+- `-display sdl,gl=on`: the SDL window uses a macOS OpenGL 4.1 core context
+  (CGL). Use it with `-device virtio-gpu-gl-pci,addr=0x0F`. Do not add
+  `blob=true,hostmem=...`: blob resources need GL buffer storage, which CGL
+  does not provide, and virglrenderer rejects them.
+
+Known limits on macOS:
+
+- OpenGL runs through CGL 4.1 core, not Mesa. The blit shaders are rewritten
+  to desktop GLSL 1.50 at compile time (`ui/shader.c`).
+- Blob resources (`blob=true`, `hostmem`) are not supported.
+- The guest's own 3D context creation is not confirmed working yet; the
+  guest reported `MesaCreateContext failed` in testing.
+- `-display egl-headless` (EGL without a window) does not work on macOS:
+  EGL display setup is only done for Windows and GBM hosts.
 
 ## How the tree was made
 

@@ -86,6 +86,14 @@ static GLuint qemu_gl_create_compile_shader(GLenum type, const GLchar *src)
     GLuint shader;
     GLint status, length;
     char *errmsg;
+#ifdef __APPLE__
+    /* macOS desktop GL rejects GLSL ES 3.00: same code as desktop GLSL 1.50 */
+    g_auto(GStrv) parts = g_strsplit(src, "mediump ", -1);
+    g_autofree char *nomp = g_strjoinv("", parts);
+    g_autofree char *desk = g_strdup_printf("#version 150%s",
+                                            nomp + strlen("#version 300 es"));
+    src = desk;
+#endif
 
     shader = glCreateShader(type);
     glShaderSource(shader, 1, &src, 0);

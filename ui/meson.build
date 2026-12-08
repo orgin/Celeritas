@@ -27,6 +27,9 @@ system_ss.add([spice_headers, files('spice-module.c')])
 if host_os == 'linux'
   system_ss.add(files('input-linux.c', 'udmabuf.c'))
 endif
+if host_os == 'darwin'
+  system_ss.add(when: cocoa, if_true: files('cocoa.m'))
+endif
 
 vnc_ss = ss.source_set()
 vnc_ss.add(files(
