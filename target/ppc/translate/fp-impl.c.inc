@@ -721,6 +721,18 @@ static int fpconv_mode(void)
     return mode;
 }
 
+/* CELERITAS_FPCONV_SHORT=0: lfs uses the long bit formula for every value */
+static int fpconv_short(void)
+{
+    static int mode = -1;
+
+    if (mode < 0) {
+        const char *e = getenv("CELERITAS_FPCONV_SHORT");
+        mode = !(e && *e == '0');
+    }
+    return mode;
+}
+
 static void gen_todouble(TCGv_i64 dest, TCGv_i32 arg)
 {
     TCGLabel *slow = gen_new_label(), *done = gen_new_label();
@@ -785,6 +797,65 @@ static void gen_tosingle(TCGv_i32 dest, TCGv_i64 arg)
     gen_set_label(slow);
     gen_helper_tosingle(dest, arg);
     gen_set_label(done);
+}
+
+/*
+ * lfs: a normal single (exponent 1..254) becomes a double by moving the
+ * exponent and fraction up 29 bits and adding the bias difference
+ * (1023 - 127) << 52; sign extension puts the sign at bit 63 and the three
+ * bits below it, which the and clears (the sum cannot carry into the sign:
+ * 254 + 896 < 2048). Zero, Inf and NaN take gen_todouble's bit formula,
+ * denormals its helper call, out of the normal path. With rt >= 0 each path
+ * writes FPR rt itself, so no value lives across the join; with rt < 0 the
+ * result is in dest.
+ */
+static void gen_todouble_short(TCGv_i64 dest, TCGv_i32 x, int rt)
+{
+    TCGLabel *other = gen_new_label(), *done = gen_new_label();
+    TCGv_i32 t = tcg_temp_new_i32();
+
+    tcg_gen_andi_i32(t, x, 0x7f800000);
+    tcg_gen_subi_i32(t, t, 0x00800000);
+    tcg_gen_brcondi_i32(TCG_COND_GEU, t, 0x7f000000, other);
+    tcg_gen_ext_i32_i64(dest, x);
+    tcg_gen_shli_i64(dest, dest, 29);
+    tcg_gen_andi_i64(dest, dest, 0x8fffffffffffffffull);
+    tcg_gen_addi_i64(dest, dest, 0x3800000000000000ull);
+    if (rt >= 0) {
+        set_fpr(rt, dest);
+    }
+    tcg_gen_br(done);
+    gen_set_label(other);
+    gen_todouble(dest, x);
+    if (rt >= 0) {
+        set_fpr(rt, dest);
+    }
+    gen_set_label(done);
+}
+
+/* lfs/lfsx/lfsu/lfsux into FPR rt; false: the caller loads and converts */
+static bool gen_lfs_fpr(DisasContext *ctx, int rt, TCGv addr)
+{
+    TCGv_i32 x;
+    TCGv_i64 d;
+
+    if (fpconv_mode() == 0 || fpconv_short() == 0) {
+        return false;
+    }
+    x = tcg_temp_new_i32();
+    d = tcg_temp_new_i64();
+    tcg_gen_qemu_ld_i32(x, addr, ctx->mem_idx, DEF_MEMOP(MO_UL));
+    if (fpconv_mode() == 2) {
+        TCGv_i64 ref = tcg_temp_new_i64();
+        gen_todouble_short(d, x, -1);
+        gen_helper_todouble(ref, x);
+        gen_helper_fpconv_check(d, ref, tcg_constant_i32(0),
+                                tcg_constant_i32(0));
+        set_fpr(rt, d);
+    } else {
+        gen_todouble_short(d, x, rt);
+    }
+    return true;
 }
 
 static void gen_qemu_ld32fs(DisasContext *ctx, TCGv_i64 dest, TCGv addr)
@@ -1082,7 +1153,7 @@ static bool do_lsfpsd(DisasContext *ctx, int rt, int ra, TCGv displ,
         } else {
             gen_qemu_st64_i64(ctx, t0, ea);
         }
-    } else {
+    } else if (!(single && gen_lfs_fpr(ctx, rt, ea))) {
         if (single) {
             gen_qemu_ld32fs(ctx, t0, ea);
         } else {
