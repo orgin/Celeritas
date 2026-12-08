@@ -248,6 +248,7 @@ void ppc_store_fpscr(CPUPPCState *env, target_ulong val)
         val |= FP_FEX;
     }
     env->fpscr = val;
+    env->hf_lz_op = 0; /* a whole new FPSCR: no pending lazy FI/FPRF */
     env->fp_status.rebias_overflow  = (FP_OE & env->fpscr) ? true : false;
     env->fp_status.rebias_underflow = (FP_UE & env->fpscr) ? true : false;
     if (tcg_enabled()) {

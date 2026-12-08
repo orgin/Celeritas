@@ -356,6 +356,7 @@ static inline void float_inexact_excp(CPUPPCState *env)
 
 void helper_fpscr_clrbit(CPUPPCState *env, uint32_t bit)
 {
+    celeritas_fpscr_sync(env);
     uint32_t mask = 1u << bit;
     if (env->fpscr & mask) {
         ppc_store_fpscr(env, env->fpscr & ~(target_ulong)mask);
@@ -364,6 +365,7 @@ void helper_fpscr_clrbit(CPUPPCState *env, uint32_t bit)
 
 void helper_fpscr_setbit(CPUPPCState *env, uint32_t bit)
 {
+    celeritas_fpscr_sync(env);
     uint32_t mask = 1u << bit;
     if (!(env->fpscr & mask)) {
         ppc_store_fpscr(env, env->fpscr | mask);
@@ -381,6 +383,7 @@ void helper_store_fpscr(CPUPPCState *env, uint64_t val, uint32_t nibbles)
             mask |= (target_ulong) 0xf << (4 * i);
         }
     }
+    celeritas_fpscr_sync(env);
     val = (val & mask) | (env->fpscr & ~mask);
     ppc_store_fpscr(env, val);
 }
@@ -388,7 +391,10 @@ void helper_store_fpscr(CPUPPCState *env, uint64_t val, uint32_t nibbles)
 static void do_fpscr_check_status(CPUPPCState *env, uintptr_t raddr)
 {
     CPUState *cs = env_cpu(env);
-    target_ulong fpscr = env->fpscr;
+    target_ulong fpscr;
+
+    celeritas_fpscr_sync(env);
+    fpscr = env->fpscr;
     int error = 0;
 
     if ((fpscr & FP_OX) && (fpscr & FP_OE)) {
@@ -475,6 +481,9 @@ void helper_float_check_status(CPUPPCState *env)
 
 void helper_reset_fpstatus(CPUPPCState *env)
 {
+    if (unlikely(env->hf_lz_op)) {
+        celeritas_fpscr_sync(env);
+    }
     set_float_exception_flags(0, &env->fp_status);
 }
 

@@ -332,11 +332,17 @@ extern bool ppc_cel_so_flag;
 
 /* Celeritas: FP on the host FPU (fpu_hardfloat.c.inc): 0 off, 1 on, 2 check */
 int celeritas_hardfloat_mode(void);
+/* lazy FPSCR: write the pending FI/FPRF/inexact into env (vCPU thread) */
+void celeritas_fpscr_sync(CPUPPCState *env);
+/* lazy FPSCR: FPSCR as the guest would read it, without changing env */
+target_ulong celeritas_fpscr_read(CPUPPCState *env);
 /* Celeritas AltiVec (vmx_hostfp.c.inc, helper_regs.c, vmx-impl.c.inc) */
 int celeritas_vfloat_mode(void);
 bool celeritas_vr_runtime(CPUPPCState *env);
 bool celeritas_vmx_inline(void);
 extern int celeritas_hf_mode;
-extern uint64_t celeritas_hf_stat_fast[], celeritas_hf_stat_slow[];
+extern uint64_t celeritas_hf_stat_fast[], celeritas_hf_stat_slow[],
+    celeritas_hf_stat_lazy[];
+extern int celeritas_hf_lazy;
 
 #endif /* PPC_INTERNAL_H */
