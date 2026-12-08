@@ -330,8 +330,8 @@ static inline uint64_t hf_fpscr(uint64_t fpscr, uint64_t res, bool ix,
  * slow paths here and migration; gdbstub and the register dump read
  * celeritas_fpscr_read(). Record forms read only FX, FEX, VX and OX, which a
  * lazy operation never changes. A lazy operation is never taken when its
- * result is zero (the sign and exactness need the eager path) or a double
- * exactly halfway between two singles, so the eager fast path always
+ * result is zero (the sign and exactness need the eager path) or an inexact
+ * double exactly halfway between two singles, so the eager fast path always
  * succeeds on a recorded operation and gives the same result.
  */
 static inline bool hf_lz_ok(CPUPPCState *env)
@@ -344,15 +344,46 @@ static inline bool hf_lz_ok(CPUPPCState *env)
            env_cpu(env)->exception_index != POWERPC_EXCP_PROGRAM;
 }
 
-/* the result r as the eager path gives it, without knowing inexactness */
-static inline bool hf_lz_fin(double r, bool single, uint64_t *res)
+/* exactness of the double operation, asked only for a halfway double */
+enum { HF_LZ_NONE, HF_LZ_ADD, HF_LZ_MUL, HF_LZ_DIV };
+
+HF_TARGET static inline bool hf_lz_exact(int kind, double x, double y,
+                                         double r)
+{
+    double e;
+
+    switch (kind) {
+    case HF_LZ_ADD:
+        hf_two_sum(x, y, &r, &e);
+        return e == 0;
+    case HF_LZ_MUL:
+        HF_OPAQUE(r);
+        return __builtin_fma(x, y, -r) == 0;
+    case HF_LZ_DIV:
+        HF_OPAQUE(r);
+        return __builtin_fma(-r, y, x) == 0;
+    }
+    return false;
+}
+
+/*
+ * The result r of x op y as the eager path gives it, without knowing
+ * inexactness. A single-precision result that is a double exactly halfway
+ * between two singles is right only if r itself is exact: that is checked
+ * here (a sum or product of singles often lands there), else eager.
+ */
+HF_TARGET static inline bool hf_lz_fin(double r, bool single, uint64_t *res,
+                                       int kind, double x, double y)
 {
     uint64_t u = hf_u(r);
     uint64_t e = (u >> 52) & 0x7ff;
 
     if (single) {
-        /* 2^-125 <= |r| < 2^127 (no zero); no halfway double */
-        if (e - (1023 - 125) > 251 || (u & 0x1fffffff) == 0x10000000) {
+        /* 2^-125 <= |r| < 2^127 (no zero) */
+        if (e - (1023 - 125) > 251) {
+            return false;
+        }
+        if ((u & 0x1fffffff) == 0x10000000 && !hf_lz_exact(kind, x, y, r)) {
             return false;
         }
         *res = hf_u((float)r);
@@ -370,21 +401,24 @@ HF_TARGET static inline bool hf_lz_add(uint64_t a, uint64_t b, bool single,
                                        uint64_t *res)
 {
     return hf_band(a) && hf_band(b) &&
-           hf_lz_fin(hf_d(a) + hf_d(b), single, res);
+           hf_lz_fin(hf_d(a) + hf_d(b), single, res, HF_LZ_ADD, hf_d(a),
+                     hf_d(b));
 }
 
 HF_TARGET static inline bool hf_lz_mul(uint64_t a, uint64_t b, bool single,
                                        uint64_t *res)
 {
     return hf_band(a) && hf_band(b) &&
-           hf_lz_fin(hf_d(a) * hf_d(b), single, res);
+           hf_lz_fin(hf_d(a) * hf_d(b), single, res, HF_LZ_MUL, hf_d(a),
+                     hf_d(b));
 }
 
 HF_TARGET static inline bool hf_lz_div(uint64_t a, uint64_t b, bool single,
                                        uint64_t *res)
 {
     return hf_band(a) && hf_band(b) && (b << 1) &&
-           hf_lz_fin(hf_d(a) / hf_d(b), single, res);
+           hf_lz_fin(hf_d(a) / hf_d(b), single, res, HF_LZ_DIV, hf_d(a),
+                     hf_d(b));
 }
 
 HF_TARGET static inline bool hf_lz_madd(uint64_t a, uint64_t b, uint64_t c,
@@ -396,7 +430,7 @@ HF_TARGET static inline bool hf_lz_madd(uint64_t a, uint64_t b, uint64_t c,
         return false;
     }
     r = __builtin_fma(hf_d(a), hf_d(b), hf_d(c));
-    return hf_lz_fin(negr ? -r : r, single, res);
+    return hf_lz_fin(negr ? -r : r, single, res, HF_LZ_NONE, 0, 0);
 }
 
 /* the eager fast path of a recorded operation (same operand order) */
