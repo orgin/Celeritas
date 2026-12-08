@@ -513,22 +513,13 @@ static void hf_mismatch(CPUPPCState *env, int op, const uint64_t *in, int n,
  * One helper per instruction. FAST computes (res, ix) and is false when
  * softfloat must do it; SLOW is the standard softfloat operation.
  */
-#define HF_ARITH(NAME, OPN, PARAMS, INS, NIN, LAZY, FAST, SLOW)            \
-HF_TARGET void helper_HF_##NAME(CPUPPCState *env, PARAMS, uint32_t frt)    \
+#define HF_ARITH(NAME, OPN, PARAMS, ARGS, INS, NIN, LAZY, FAST, SLOW)      \
+HF_TARGET static void __attribute__((noinline))                            \
+hf_full_##NAME(CPUPPCState *env, PARAMS, uint32_t frt, uintptr_t ra)       \
 {                                                                          \
-    uintptr_t ra = GETPC();                                                \
     uint64_t res, fres = 0, lres = 0;                                      \
     bool ix = false, fast = false, lazy = false;                           \
                                                                            \
-    if (likely(celeritas_hf_mode == 1) && celeritas_hf_lazy &&             \
-        hf_lz_ok(env) && (LAZY)) {                                         \
-        uint64_t in_[3] = INS;                                             \
-        *cpu_fpr_ptr(env, frt) = lres;                                     \
-        env->hf_lz_op = OPN + 1;                                           \
-        memcpy(env->hf_lz_in, in_, sizeof(in_));                           \
-        env->hf_lz_res = lres;                                             \
-        return;                                                            \
-    }                                                                      \
     if (hf_env_ok(env) && (FAST)) {                                        \
         if (likely(celeritas_hf_mode == 1)) {                              \
             hf_lz_resolve(env);                                            \
@@ -580,39 +571,64 @@ HF_TARGET void helper_HF_##NAME(CPUPPCState *env, PARAMS, uint32_t frt)    \
         return;                                                            \
     }                                                                      \
     HF_SLOW_BODY(SLOW);                                                    \
+}                                                                          \
+                                                                           \
+/* the lazy fast path alone, so it needs few registers and no frame */     \
+HF_TARGET void helper_HF_##NAME(CPUPPCState *env, PARAMS, uint32_t frt)    \
+{                                                                          \
+    uint64_t lres;                                                         \
+                                                                           \
+    if (likely(celeritas_hf_mode == 1) && celeritas_hf_lazy &&             \
+        hf_lz_ok(env) && (LAZY)) {                                         \
+        *cpu_fpr_ptr(env, frt) = lres;                                     \
+        HF_LZ_STORE(env, OPN, INS);                                        \
+        env->hf_lz_res = lres;                                             \
+        return;                                                            \
+    }                                                                      \
+    hf_full_##NAME(env, ARGS, frt, GETPC());                               \
 }
 
 #define HF_P2 uint64_t a, uint64_t b
 #define HF_P3 uint64_t a, uint64_t b, uint64_t c
+#define HF_A2 a, b
+#define HF_A3 a, b, c
 #define HF_I2 { a, b, 0 }
 #define HF_I3 { a, b, c }
+/* the record, as separate stores (a copy of an array costs a stall) */
+#define HF_LZ_STORE(env, OPN, ...) do {                                    \
+    uint64_t in_[3] = __VA_ARGS__;                                         \
+    (env)->hf_lz_op = (OPN) + 1;                                           \
+    (env)->hf_lz_in[0] = in_[0];                                           \
+    (env)->hf_lz_in[1] = in_[1];                                           \
+    (env)->hf_lz_in[2] = in_[2];                                           \
+} while (0)
 #define HF_NEG(x) ((x) ^ (1ull << 63))
 
-HF_ARITH(FADD, HF_FADD, HF_P2, HF_I2, 2, hf_lz_add(a, b, false, &lres),
+HF_ARITH(FADD, HF_FADD, HF_P2, HF_A2, HF_I2, 2, hf_lz_add(a, b, false, &lres),
          hf_add(a, b, false, &fres, &ix), do_FADD(env, a, b, ra))
-HF_ARITH(FADDS, HF_FADDS, HF_P2, HF_I2, 2, hf_lz_add(a, b, true, &lres),
+HF_ARITH(FADDS, HF_FADDS, HF_P2, HF_A2, HF_I2, 2, hf_lz_add(a, b, true, &lres),
          hf_add(a, b, true, &fres, &ix), do_FADDS(env, a, b, ra))
-HF_ARITH(FSUB, HF_FSUB, HF_P2, HF_I2, 2,
+HF_ARITH(FSUB, HF_FSUB, HF_P2, HF_A2, HF_I2, 2,
          hf_lz_add(a, HF_NEG(b), false, &lres),
          hf_add(a, HF_NEG(b), false, &fres, &ix), do_FSUB(env, a, b, ra))
-HF_ARITH(FSUBS, HF_FSUBS, HF_P2, HF_I2, 2,
+HF_ARITH(FSUBS, HF_FSUBS, HF_P2, HF_A2, HF_I2, 2,
          hf_lz_add(a, HF_NEG(b), true, &lres),
          hf_add(a, HF_NEG(b), true, &fres, &ix), do_FSUBS(env, a, b, ra))
-HF_ARITH(FMUL, HF_FMUL, HF_P2, HF_I2, 2, hf_lz_mul(a, b, false, &lres),
+HF_ARITH(FMUL, HF_FMUL, HF_P2, HF_A2, HF_I2, 2, hf_lz_mul(a, b, false, &lres),
          hf_mul(a, b, false, &fres, &ix), do_FMUL(env, a, b, ra))
-HF_ARITH(FMULS, HF_FMULS, HF_P2, HF_I2, 2, hf_lz_mul(a, b, true, &lres),
+HF_ARITH(FMULS, HF_FMULS, HF_P2, HF_A2, HF_I2, 2, hf_lz_mul(a, b, true, &lres),
          hf_mul(a, b, true, &fres, &ix), do_FMULS(env, a, b, ra))
-HF_ARITH(FDIV, HF_FDIV, HF_P2, HF_I2, 2, hf_lz_div(a, b, false, &lres),
+HF_ARITH(FDIV, HF_FDIV, HF_P2, HF_A2, HF_I2, 2, hf_lz_div(a, b, false, &lres),
          hf_div(a, b, false, &fres, &ix), do_FDIV(env, a, b, ra))
-HF_ARITH(FDIVS, HF_FDIVS, HF_P2, HF_I2, 2, hf_lz_div(a, b, true, &lres),
+HF_ARITH(FDIVS, HF_FDIVS, HF_P2, HF_A2, HF_I2, 2, hf_lz_div(a, b, true, &lres),
          hf_div(a, b, true, &fres, &ix), do_FDIVS(env, a, b, ra))
 
 #define HF_MADD(NAME, OPN, NEGC, NEGR, FLGS)                               \
-HF_ARITH(NAME, OPN, HF_P3, HF_I3, 3,                                       \
+HF_ARITH(NAME, OPN, HF_P3, HF_A3, HF_I3, 3,                                       \
          hf_lz_madd(a, b, NEGC ? HF_NEG(c) : c, NEGR, false, &lres),       \
          hf_madd(a, b, NEGC ? HF_NEG(c) : c, NEGR, false, &fres, &ix),     \
          do_fmadd(env, a, b, c, FLGS, ra))                                 \
-HF_ARITH(NAME##S, OPN##S, HF_P3, HF_I3, 3,                                 \
+HF_ARITH(NAME##S, OPN##S, HF_P3, HF_A3, HF_I3, 3,                                 \
          hf_lz_madd(a, b, NEGC ? HF_NEG(c) : c, NEGR, true, &lres),        \
          hf_madd(a, b, NEGC ? HF_NEG(c) : c, NEGR, true, &fres, &ix),      \
          do_fmadds(env, a, b, c, FLGS, ra))
