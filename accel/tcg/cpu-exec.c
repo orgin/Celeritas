@@ -211,6 +211,55 @@ static TranslationBlock *tb_htable_lookup(CPUState *cpu, TCGTBCPUState s)
     return qht_lookup_custom(&tb_ctx.htable, &desc, h, tb_lookup_cmp);
 }
 
+/*
+ * Celeritas: a block found before (jump cache, a jump site) whose page's TLB
+ * class generation has moved on since: a tlbie of any page of that class,
+ * which is usually not this one. It is still the block the hash table
+ * would give when its pages translate as they did: the hash table's own
+ * comparison (tb_lookup_cmp) on it decides, and the table lookup is saved
+ * (in gcc 41% of the jump sites' misses, every one of them the same block
+ * again). The table holds at most one block per key, and an invalidated
+ * block fails the cflags check. CELERITAS_TB_REVALIDATE=0: off; =check: the
+ * table lookup too, differences counted (printed at exit; must be 0).
+ */
+static struct {
+    int mode; /* -1 unset, 0 off, 1 on, 2 check */
+    uint64_t tried, kept, differ;
+} reval = { -1 };
+
+static void reval_dump(void)
+{
+    fprintf(stderr, "celeritas revalidate: %" PRIu64 " tried, %" PRIu64 " kept, %" PRIu64
+            " differ from the table\n", reval.tried, reval.kept, reval.differ);
+}
+
+static bool tb_revalidate(CPUState *cpu, TranslationBlock *tb, TCGTBCPUState s)
+{
+    if (unlikely(reval.mode < 0)) {
+        const char *e = getenv("CELERITAS_TB_REVALIDATE");
+        reval.mode = !e ? 1 : !strcmp(e, "check") ? 2 : *e != '0';
+        if (reval.mode == 2) {
+            atexit(reval_dump);
+        }
+    }
+    if (!reval.mode) {
+        return false;
+    }
+    struct tb_desc desc;
+    desc.s = s;
+    desc.env = cpu_env(cpu);
+    desc.page_addr0 = get_page_addr_code(desc.env, s.pc);
+    bool ok = desc.page_addr0 != -1 && tb_lookup_cmp(tb, &desc);
+    if (reval.mode == 2) {
+        reval.tried++;
+        reval.kept += ok;
+        if (ok && tb_htable_lookup(cpu, s) != tb) {
+            reval.differ++;
+        }
+    }
+    return ok;
+}
+
 /**
  * tb_lookup:
  * @cpu: CPU that will execute the returned translation block
@@ -240,12 +289,18 @@ static inline TranslationBlock *tb_lookup(CPUState *cpu, TCGTBCPUState s)
     tb = qatomic_read(&jc->array[hash].tb);
     if (likely(tb &&
                jc->array[hash].pc == s.pc &&
-               jc->array[hash].gen ==
-                   jc->class_gen[(s.pc >> TARGET_PAGE_BITS) & (TB_JMP_CLASSES - 1)] &&
                tb->cs_base == s.cs_base &&
                tb->flags == s.flags &&
                tb_cflags(tb) == s.cflags)) {
-        goto hit;
+        uint64_t gen = jc->class_gen[(s.pc >> TARGET_PAGE_BITS) & (TB_JMP_CLASSES - 1)];
+        if (likely(jc->array[hash].gen == gen)) {
+            goto hit;
+        }
+        /* only the class generation moved (see tb_revalidate) */
+        if (tb_revalidate(cpu, tb, s)) {
+            jc->array[hash].gen = gen;
+            goto hit;
+        }
     }
 
     tb = tb_htable_lookup(cpu, s);
@@ -565,7 +620,16 @@ const void *HELPER(lookup_tb_site)(CPUArchState *env, void *ptr)
             old_tb = site->pc == s.pc ? site->tb : site->tb2;
         }
     }
-    tb = tb_lookup(cpu, s);
+    /* the site's own block for this pc first, else the shared table's (see tb_revalidate) */
+    TBEntry *te0 = &tb_table[(s.pc >> 2) & ((1 << TB_TABLE_BITS) - 1)];
+    TranslationBlock *mine = site->pc == s.pc ? site->tb : site->pc2 == s.pc ? site->tb2 :
+                             te0->pc == s.pc ? te0->tb : NULL;
+    if (mine && !(tb_cflags(mine) & CF_PCREL) && mine->cs_base == s.cs_base && mine->flags == s.flags &&
+        tb_cflags(mine) == s.cflags && tb_revalidate(cpu, mine, s)) {
+        tb = mine;
+    } else {
+        tb = tb_lookup(cpu, s);
+    }
     if (tb == NULL) {
         return tcg_code_gen_epilogue;
     }
