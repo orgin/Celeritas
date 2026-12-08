@@ -1,7 +1,7 @@
 # CPU-speed plan: upper bounds before building
 
 Measured 2026-12-05 on Celeritas main (39af964), G3 guest (`-cpu g3`),
-the workloads of `tools/cpubench` in the Linux VM. Nothing here is built
+the workloads of `bench/cpubench` in the Linux VM. Nothing here is built
 into Celeritas; these numbers say how much each planned step could gain
 at most, so the order of the steps follows the gain.
 
@@ -13,7 +13,7 @@ Two independent measurements:
    disassembler runs each workload with `-d in_asm,out_asm` (every
    translated block: guest instructions, and the host code for each guest
    instruction) while `perf record` samples the vCPU thread at 2 kHz.
-   `tools/cpubench/jitprof.py` maps every sample in generated code to the
+   `bench/cpubench/jitprof.py` maps every sample in generated code to the
    host instruction and to the guest instruction it was generated for, and
    classifies:
    - host instructions: the inline softmmu TLB check (the 9-instruction
@@ -31,7 +31,7 @@ Two independent measurements:
    for boot and Odyssey), so ranges are given: mapped samples only, and
    the same shares applied to the unmapped ones.
 2. **What runs (instruction counts):** a TCG plugin
-   (`tools/cpubench/crpair.c`) counts every executed guest instruction by
+   (`bench/cpubench/crpair.c`) counts every executed guest instruction by
    class, and follows each CR field at run time: after a compare (or a
    record form) that is directly followed by a conditional branch on the
    same field, it records whether the next access to that field reads it
@@ -540,10 +540,10 @@ no AltiVec in the workloads, the measured upper bound of host SIMD
 versions is ~0% today (AltiVec helpers 0.00-0.01% of vCPU time in the G4
 profiles of drawers, Odyssey and MP3).
 
-### Step 6 with our own AltiVec code (`amigaos/bench/altivec`)
+### Step 6 with our own AltiVec code (`bench/altivec`)
 
 Since no installed program uses AltiVec, `avbench` (in
-`amigaos/bench/altivec`) supplies it: 25 kernels, each in scalar C and with
+`bench/altivec`) supplies it: 25 kernels, each in scalar C and with
 AltiVec intrinsics on the same input (memory copy/fill/unaligned
 load/store, strlen, saturating integer arithmetic, pack/unpack,
 compare/select, rotates/shifts, vperm byte swap, a Q15 FIR over vsldoi

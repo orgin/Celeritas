@@ -20,9 +20,9 @@ code:
 # LTO only
 tools/tuned-build.sh --lto build-lto -- <your usual configure options>
 
-# LTO + PGO, trained on the benchmark set (tools/cpubench), all in one go:
+# LTO + PGO, trained on the benchmark set (bench/cpubench), all in one go:
 tools/tuned-build.sh --lto --pgo=$HOME/celeritas-prof \
-    --train='tools/cpubench/cpubench.py my.ini --rounds 1 --variant train=$QEMU' \
+    --train='bench/cpubench/cpubench.py my.ini --rounds 1 --variant train=$QEMU' \
     build-pgo -- <configure options>
 
 # The same profiles for another build (another CPU level, another directory):
@@ -73,7 +73,7 @@ parts of the profile unmatched; they are then built without it).
 
 ## Results
 
-Benchmark set of `tools/cpubench` (3 alternating rounds per variant, mean;
+Benchmark set of `bench/cpubench` (3 alternating rounds per variant, mean;
 in brackets the change against the plain Celeritas build `main`, positive =
 faster). `stock` is unmodified QEMU 11.0.1, `main` the plain Celeritas build
 (`./configure`, gcc 15.2, no LTO). The tuned builds were trained on one round

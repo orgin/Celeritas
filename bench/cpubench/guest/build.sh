@@ -18,7 +18,7 @@ if [ ! -d "$A/build/coremark-src" ]; then
     git clone -q https://github.com/eembc/coremark.git "$A/build/coremark-src"
 fi
 git -C "$A/build/coremark-src" -c advice.detachedHead=false checkout -q "$COREMARK_COMMIT"
-nice -n 19 docker run --rm -u "$(id -u):$(id -g)" -v "$R:/r" -w /r/amigaos/bench/cpubench \
+nice -n 19 docker run --rm -u "$(id -u):$(id -g)" -v "$R:/r" -w /r/bench/cpubench/guest \
   walkero/amigagccondocker:os4-gcc15-3.7.0 sh -c '
 set -e
 export PATH=/opt/ppc-amigaos/bin:$PATH
@@ -32,8 +32,8 @@ ppc-amigaos-strip build/coremark
 ' < /dev/null
 cp "$A/cpubench" "$A/luabuild" "$A/drawers.rexx" "$A/build/"
 # avbench: the AltiVec kernels (workload altivec, G4 only)
-"$A/../altivec/build.sh" > /dev/null
-cp "$A/../altivec/build/avbench" "$A/build/"
+"$A/../../altivec/build.sh" > /dev/null
+cp "$A/../../altivec/build/avbench" "$A/build/"
 LUA_SHA256=9fbf5e28ef86c69858f6d3d34eccc32e911c1a28b4120ff3e84aaa70cfbf1e30
 if [ ! -d "$A/build/lua" ]; then
     curl -sSL -o "$A/build/lua-5.4.7.tar.gz" https://www.lua.org/ftp/lua-5.4.7.tar.gz

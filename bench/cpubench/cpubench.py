@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """cpubench.py CONFIG [--rounds N] [--only a,b] [--variant NAME=QEMU] [--table RESULTS]
 
-Runs the Celeritas CPU benchmark set (amigaos/bench/cpubench) on one or
+Runs the Celeritas CPU benchmark set (bench/cpubench/guest) on one or
 more QEMU builds ("variants") and prints a table.
 
 Every round boots each variant once, in alternating order (round 1 in the
@@ -12,7 +12,7 @@ Workbench drawers, Odyssey loading a page), timed inside the guest by
 benchtime.
 
 The machine-specific parts are shell hooks in an INI file (see
-tools/cpubench/README.md and example.ini). Raw results go to the results
+bench/cpubench/README.md and example.ini). Raw results go to the results
 file (one line per measurement), so --table can print the table again.
 
 SPDX-License-Identifier: GPL-2.0-or-later

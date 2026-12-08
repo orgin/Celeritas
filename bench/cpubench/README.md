@@ -11,17 +11,17 @@ changes (and real machines):
 | mp3 | mpg123 `-t` decoding `bench.mp3` (240 s of generated sound, 192 kbit/s CBR, CC0) | seconds |
 | drawers | ARexx: Workbench opens and closes ten drawers ten times, until drawn | seconds |
 | odyssey | Odyssey 4.1 loading a saved Wikipedia page from a local web server, until drawn | seconds |
-| altivec | `avbench bench` (`amigaos/bench/altivec`): 25 AltiVec kernels, each best of 3; G4 guests only (`altivec-scalar`: their scalar versions, `av-*`: each kernel) | seconds |
+| altivec | `avbench bench` (`bench/altivec`): 25 AltiVec kernels, each best of 3; G4 guests only (`altivec-scalar`: their scalar versions, `av-*`: each kernel) | seconds |
 
 `gcc2`, `drawers2` and `odyssey2` repeat the workload right after the first
 run in the same boot: the first run includes translating the guest code
 (cold), the repeat shows the steady state (warm). The harness runs both;
 the guest script's default (what testers run) is the cold set.
 
-The guest side lives in `amigaos/bench/cpubench` (`build.sh` builds it into
-`amigaos/bench/cpubench/build`). Every workload is timed inside the guest by
+The guest side lives in `bench/cpubench/guest` (`build.sh` builds it into
+`bench/cpubench/guest/build`). Every workload is timed inside the guest by
 `benchtime`, the same way on emulators and on real machines; see
-`amigaos/bench/cpubench/README.amiga` for how the "until drawn" part works.
+`bench/cpubench/guest/README.amiga` for how the "until drawn" part works.
 
 ## Running it on emulators
 
@@ -32,11 +32,11 @@ the mean, the standard deviation, the change against the first variant and,
 for workloads with a native counterpart, the distance to the host.
 
 ```
-amigaos/bench/cpubench/build.sh
-cp tools/cpubench/example.ini ~/my-cpubench.ini   # fill in the hooks
-tools/cpubench/cpubench.py ~/my-cpubench.ini
-tools/cpubench/cpubench.py ~/my-cpubench.ini --table cpubench-results.txt
-tools/cpubench/cpubench.py ~/my-cpubench.ini --variant new=build/qemu-system-ppc --rounds 1
+bench/cpubench/guest/build.sh
+cp bench/cpubench/example.ini ~/my-cpubench.ini   # fill in the hooks
+bench/cpubench/cpubench.py ~/my-cpubench.ini
+bench/cpubench/cpubench.py ~/my-cpubench.ini --table cpubench-results.txt
+bench/cpubench/cpubench.py ~/my-cpubench.ini --variant new=build/qemu-system-ppc --rounds 1
 ```
 
 The machine-specific parts are shell hooks in the INI file:

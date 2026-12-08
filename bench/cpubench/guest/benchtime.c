@@ -28,7 +28,7 @@
 #include <string.h>
 #include <proto/exec.h>
 #include <proto/dos.h>
-#include "../../guest/eclock.h"
+#include "../../../amigaos/guest/eclock.h"
 
 #define SLOT 0.010
 #define MAXSLOTS 200000 /* 2000 s */

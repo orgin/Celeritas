@@ -5,7 +5,7 @@ SDK = /opt/ppc-amigaos/ppc-amigaos/SDK/include
 LIBFLAGS = -O2 -Wall -Wno-unused-parameter -fno-builtin -nostdlib -nostartfiles \
 	-I../../include/hw/misc -I$(SDK)/netinclude
 
-all: build/bsdsocket.library build/celaccel.library build/celdt.library build/CelProbe build/CelInstall build/timeit build/crc32 build/memtest build/ifprobe build/copybench build/memtest4 build/celfs-handler build/treecrc build/fsinfo build/dosbench build/nametest build/ifdump build/primbench build/allocbench build/dostrace build/walkbench build/matchtrace build/notifytest build/modtest build/h2dbench build/readbench build/dtbench build/dtattrs build/zshare build/zcheck build/bytetest build/xadtime build/xadtrace build/xadcmp build/celxad.library build/fpconvtest
+all: build/bsdsocket.library build/celaccel.library build/celdt.library build/CelProbe build/CelInstall build/timeit build/crc32 build/memtest build/memtest4 build/celfs-handler build/treecrc build/fsinfo build/nametest build/ifdump build/dostrace build/matchtrace build/notifytest build/modtest build/dtattrs build/zshare build/zcheck build/bytetest build/xadtime build/xadtrace build/xadcmp build/celxad.library build/fpconvtest
 
 # needs the AmiSSL 5 SDK (AMISSL_SDK=.../AmiSSL/Developer); not part of 'all'
 AMISSL_SDK ?= /amissl-sdk/AmiSSL/Developer
@@ -55,16 +55,6 @@ build/memtest4: memtest.c
 	$(CC) -mcrt=clib4 -O2 -Wall -fno-builtin -o $@ memtest.c
 	ppc-amigaos-strip $@
 
-build/ifprobe: ifprobe.c
-	@mkdir -p build
-	$(CC) -mcrt=newlib -O2 -Wall -o $@ ifprobe.c
-	ppc-amigaos-strip $@
-
-build/copybench: copybench.c eclock.h ../../include/hw/misc/celeritas_accel.h
-	@mkdir -p build
-	$(CC) -mcrt=newlib -O2 -Wall -fno-builtin -I../../include/hw/misc -o $@ copybench.c
-	ppc-amigaos-strip $@
-
 build/celfs-handler: celfs.c ../../include/hw/misc/celeritas_fs.h
 	@mkdir -p build
 	$(CC) $(LIBFLAGS) -o $@.debug celfs.c -lgcc
@@ -80,11 +70,6 @@ build/fsinfo: fsinfo.c
 	$(CC) -mcrt=newlib -O2 -Wall -o $@ fsinfo.c
 	ppc-amigaos-strip $@
 
-build/dosbench: dosbench.c eclock.h
-	@mkdir -p build
-	$(CC) -mcrt=newlib -O2 -Wall -o $@ dosbench.c
-	ppc-amigaos-strip $@
-
 build/nametest: nametest.c
 	@mkdir -p build
 	$(CC) -mcrt=newlib -O2 -Wall -o $@ nametest.c
@@ -95,24 +80,9 @@ build/ifdump: ifdump.c ifnames.h
 	$(CC) -mcrt=newlib -O2 -Wall -o $@ ifdump.c
 	ppc-amigaos-strip $@
 
-build/primbench: primbench.c eclock.h
-	@mkdir -p build
-	$(CC) -mcrt=newlib -O2 -Wall -o $@ primbench.c
-	ppc-amigaos-strip $@
-
-build/allocbench: allocbench.c eclock.h
-	@mkdir -p build
-	$(CC) -mcrt=newlib -O2 -Wall -o $@ allocbench.c
-	ppc-amigaos-strip $@
-
 build/dostrace: dostrace.c
 	@mkdir -p build
 	$(CC) -mcrt=newlib -O2 -Wall -o $@ dostrace.c
-	ppc-amigaos-strip $@
-
-build/walkbench: walkbench.c eclock.h
-	@mkdir -p build
-	$(CC) -mcrt=newlib -O2 -Wall -o $@ walkbench.c
 	ppc-amigaos-strip $@
 
 build/matchtrace: matchtrace.c
@@ -128,11 +98,6 @@ build/notifytest: notifytest.c
 build/modtest: modtest.c
 	@mkdir -p build
 	$(CC) -mcrt=newlib -O2 -Wall -o $@ modtest.c
-	ppc-amigaos-strip $@
-
-build/dtbench: dtbench.c eclock.h
-	@mkdir -p build
-	$(CC) -mcrt=newlib -O2 -Wall -o $@ dtbench.c -lauto
 	ppc-amigaos-strip $@
 
 build/fpconvtest: fpconvtest.c
@@ -158,16 +123,6 @@ build/zcheck: zcheck.c
 build/bytetest: bytetest.c eclock.h
 	@mkdir -p build
 	$(CC) -mcrt=newlib -O2 -Wall -o $@ bytetest.c
-	ppc-amigaos-strip $@
-
-build/readbench: readbench.c eclock.h
-	@mkdir -p build
-	$(CC) -mcrt=newlib -O2 -Wall -o $@ readbench.c
-	ppc-amigaos-strip $@
-
-build/h2dbench: h2dbench.c eclock.h ../../include/hw/misc/celeritas_accel.h
-	@mkdir -p build
-	$(CC) -mcrt=newlib -O2 -Wall -I../../include/hw/misc -o $@ h2dbench.c
 	ppc-amigaos-strip $@
 
 # the same against the AmiSSL 6 SDK (AMISSL6_SDK=...): uses amissl_v41x

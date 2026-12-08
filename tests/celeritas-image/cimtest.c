@@ -2,7 +2,7 @@
  * cimtest: the host datatypes decoder (hw/misc/celeritas_image.c) against
  * dumps of AmigaOS 4's own datatypes. For each picture FILE with a dump
  * DUMPDIR/FILE.dtb ("DTB1", width, height, ARGB words as read back with
- * PDTM_READPIXELARRAY from the original datatype, see amigaos/guest/dtbench.c)
+ * PDTM_READPIXELARRAY from the original datatype, see bench/guest/dtbench.c)
  * the decoder's pixels are expanded to ARGB the way picture.datatype does
  * and compared. Prints one line per picture; exit code 1 when any differs.
  *

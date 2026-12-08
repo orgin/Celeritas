@@ -20,10 +20,12 @@ stock QEMU and on Celeritas.
 
 ## Tests and measurements
 
+Benchmarks and probes that are not part of Celeritas.lha are in
+[`bench/`](../bench/README.md).
+
 | File | What |
 | --- | --- |
 | `guest/memtest.c` | checks CopyMem, CopyMemQuick, memcpy, memmove and bcopy against a byte loop (sizes, alignments, overlaps), memset, bzero and the clearing allocations, and times copies, fills and clearing allocations; built for newlib (`memtest`) and clib4 (`memtest4`) |
-| `guest/dtbench.c` | `dtbench FILE [COUNT] [DUMP]`: loads a picture through datatypes as a viewer does (object, pixels read out as ARGB), prints ms per load; DUMP saves the pixels ("DTB1", width, height, ARGB) for comparisons (`tests/celeritas-image/cimtest` compares the host decoder with such dumps). `dtbench FLOOR W H`: picture.datatype's own cost for that size. |
 | `guest/dtattrs.c` | `dtattrs FILE [MEM]`: everything a picture object carries besides its pixels (class, BitMapHeader, mode, colours, alpha, names, sizes), from the file or from memory, to compare two implementations. |
 | `guest/zshare.c` | `zshare DRAWER... [ROUNDS=n]`: loads every icon in the drawers through icon.library (as Workbench does) with z.library's inflate and checksum calls timed; prints ms per icon, z.library's share and a hash over all inflated output. |
 | `guest/zcheck.c` | `zcheck`: z.library's `Uncompress`/`Uncompress2` on known data (every level and size, trailing bytes, truncated and damaged streams, too little room); prints every result and a hash over all of them, to compare runs with and without host zlib. |
@@ -32,36 +34,25 @@ stock QEMU and on Celeritas.
 | `guest/xadcmp.c` | `xadcmp OUTDIR ARCHIVE`: prints an archive's file list (every field, private data included) and unpacks every entry to memory, a file, a file handle and a hook, with progress calls, user breaks and short buffers; run with and without celxad.library and compare |
 | `guest/fpconvtest.c` | `fpconvtest [LFSSTEP] [STFSSTEP]`: `lfs` of every 32-bit pattern and `stfs` of doubles with every high word, with a checksum over all results, for the inline single-precision conversion (`CELERITAS_FPCONV`): the same checksum with `=0` and `=1`, no difference under `=check`. |
 | `guest/bytetest.c` | `bytetest [DIR]`: dos.library's buffered byte I/O (FGetC, FPutC, FUnGetC, FRead, seeks) in every buffer mode and size, with a hash over every result and file written, and ns per byte. 2.12.2026: ~280 ns per FGetC/FPutC call on Celeritas, nearly all of it the call and return through the DOS interface; host versions of dos.library's raw_FGetC/raw_FPutC fast paths (recognised like the AmiSSL routines) made icon loading 50% slower and were dropped. |
-| `guest/readbench.c` | `readbench [FILE]`: writes a 16 MB file (default `SYS:readbench.tmp`), then times Read() of it with 4 KB to 16 MB chunks, into a buffer the program has just written and into a fresh one; deletes the file. |
-| `guest/copybench.c` | time per copy by size: the guest's own copy functions against the host copy. Run it without celaccel.library loaded. |
-| `guest/h2dbench.c` | host 2D (`celeritas-accel` version 2): registers 8 MB of its own as board memory, checks a few results against the CPU's, and prints ns per operation (an empty request, fills, copies and 1-bit templates by size) for the host and for plain CPU loops. |
 | `guest/cryptotest.c` | AES-GCM and AES-CTR through AmiSSL (5.1 API): each message encrypted in one update (with the Celeritas AmiSSL, done by the host) and in small pieces (done by the guest), which must agree, and decrypted both ways with the tag checked; 256 bytes to 2.5 MB, all key sizes; then MB/s. `make build/cryptotest AMISSL_SDK=...` |
 | `amissl/0001-celeritas-host-crypto.patch` | AmiSSL 5.27 (`git apply` on the 5.27 tag of github.com/jens-maus/amissl, Apache 2.0): AES-GCM and AES-CTR done by the host through `celeritas-accel` version 3 when the device reports `CA_CAP_CRYPTO`; without it nothing changes. See `amissl/README.md`. |
-| `guest/ifprobe.c` | shows whether newlib's and clib4's interfaces are shared and where their copy slots point |
 | `guest/timeit.c` | runs a command and prints its time (timer.device E-clock) to the debug output |
 | `guest/crc32.c` | prints a file's size and CRC-32 to the debug output |
 | `guest/treecrc.c` | walks a directory tree with ExamineDir() and prints type, size, protection, CRC, path and comment of each entry, to compare file systems |
 | `guest/fsinfo.c` | lists FileSystem.resource and the DOS devices: seglist, startup, handler task and whether the port is a vector port (which file system really serves a device) |
 | `guest/nametest.c` | what Lock, Open and ExamineObject give for a list of names (results, IoErr, paths, types): run with and without the fast paths, the outputs must match |
-| `guest/dosbench.c` | time per dos.library call (Lock, Examine, Open, Read, Seek, ExamineDir, create and delete) on one volume; `tests/celeritas-ffs/dosbench-native.c` is its host counterpart |
 | `guest/ifdump.c` | the function addresses of the dos, exec, utility and locale interfaces, with names (`ifnames.h`, generated from the SDK headers), for the profiling plugin's call counts |
-| `guest/allocbench.c` | time per allocate-and-free of memory, DOS objects, memory pools and directory contexts (new, from a lock, reset), MatchFirst, DateToStr, VFPrintf/FPuts to NIL:, for finding what maps pages and what calls cost |
 | `guest/matchtrace.c` | runs a fixed set of MatchFirst/MatchNext/MatchEnd cases (fixture `SYS:mt`) and prints everything a program can see after every call, to compare two implementations line by line |
 | `guest/modtest.c` | runs Delete, Rename, CreateDir, SetProtection, SetComment, SetDate and Open for writing with ordinary and unusual arguments; prints results, errors and the objects afterwards |
 | `guest/notifytest.c` | which notifications arrive for which changes (a file, its directory, a missing file, a subdirectory, the root, an initial notification) |
-| `guest/walkbench.c` | walks a directory tree through MatchFirst/MatchNext ALL or with ExamineDir per directory; time per entry |
 | `guest/dostrace.c` | runs a command and counts its dos.library calls (directory contexts with their tags, DOS objects by type, locks, matches), split into calls from programs and calls inside dos.library |
-| `guest/primbench.c` | time per call of the exec, utility, dos and locale primitives dos.library uses most (Forbid/Permit, Disable/Enable, tag functions, semaphores, AllocVec, Supervisor) |
 | `guest/celaddr.c`, `guest/sptest.c` | small probes used while profiling |
-| `bench/netbench.c` | network benchmark; one source for AmigaOS 4 and Linux |
-| `bench/netserv.c` | its server, for the host (Linux) |
 
 ## Building
 
 `sh build.sh` builds everything in walkero's AmigaOS 4 cross-compiler image
 (`walkero/amigagccondocker:os4-gcc15-3.7.0`). Output goes to
-`guest/build/` and `bench/build/`. The server is built on the host:
-`gcc -O2 -o netserv bench/netserv.c`.
+`guest/build/`, `../bench/net/build/` and `../bench/guest/build/`.
 
 ## Installing
 

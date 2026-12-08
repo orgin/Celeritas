@@ -1,5 +1,5 @@
 /*
- * The host counterpart of amigaos/guest/dosbench.c: the same calls with
+ * The host counterpart of bench/guest/dosbench.c: the same calls with
  * POSIX functions, for the native column of comparison tables.
  *   dosbench-native DIR [N]
  * SPDX-License-Identifier: GPL-2.0-or-later

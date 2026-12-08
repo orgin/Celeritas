@@ -15,7 +15,7 @@
 #                      QEMU=<instrumented binary> in the environment, then
 #                      builds BUILDDIR from the profiles
 #   --train='COMMAND'  training command for --pgo (e.g. the benchmark
-#                      harness: tools/cpubench/cpubench.py my.ini --rounds 1
+#                      harness: bench/cpubench/cpubench.py my.ini --rounds 1
 #                      --only train, where the variant "train" is $QEMU)
 #   --cc=COMPILER      gcc (default) or clang (also the macOS compiler)
 #   -jN                parallel build jobs (default: nproc)

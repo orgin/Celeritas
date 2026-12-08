@@ -19,7 +19,7 @@
 #include <unistd.h>
 
 #ifdef __amigaos4__
-#include "../guest/eclock.h" /* before __USE_INLINE__: it calls IExec-> itself */
+#include "../../amigaos/guest/eclock.h" /* before __USE_INLINE__: it calls IExec-> itself */
 #define __USE_INLINE__
 #include <proto/exec.h>
 #include <proto/bsdsocket.h>
