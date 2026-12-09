@@ -67,6 +67,7 @@ audio/audio_template.h
 audio/audio_win_int.c
 audio/audio_win_int.h
 audio/dbusaudio.c
+audio/coreaudio.m
 audio/dsoundaudio.c
 audio/dsound_template.h
 audio/meson.build
