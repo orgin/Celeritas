@@ -47,8 +47,8 @@ static inline bool hf_on(void)
  * Celeritas: the lazy path of an arithmetic HF helper as TCG ops on the
  * host FPU (fadd64 & co., tcg-opc.h), where the backend has them. The
  * conditions are those of hf_lz_ok() and the LAZY expression of the helper
- * (fpu_hardfloat.c.inc), with two cases left to the helper: a zero input,
- * and a single result whose double is halfway between two singles. The
+ * (fpu_hardfloat.c.inc), with one case left to the helper: a single result
+ * whose double is halfway between two singles (it may be exact). The
  * fp_status rounding mode always follows FPSCR[RN] between instructions and
  * fp_status never flushes, so the FPSCR test covers those fields.
  *
@@ -57,16 +57,6 @@ static inline bool hf_on(void)
  * emits, then sets the label). Returns NULL when nothing was emitted.
  * Operands: fa, fb, fc as the helper gets them (fc < 0: two operands).
  */
-static void gen_hf_band(TCGv_i64 x, TCGLabel *slow)
-{
-    TCGv_i64 e = tcg_temp_new_i64();
-
-    /* 2^-480 <= |x| < 2^481: hf_band() without its zero case */
-    tcg_gen_extract_i64(e, x, 52, 11);
-    tcg_gen_subi_i64(e, e, 1023 - 480);
-    tcg_gen_brcondi_i64(TCG_COND_GTU, e, 960, slow);
-}
-
 static TCGLabel *gen_hf_inline(int opn, int frt, int fa, int fb, int fc)
 {
     static int ok = -1;
@@ -105,11 +95,8 @@ static TCGLabel *gen_hf_inline(int opn, int frt, int fa, int fb, int fc)
     c = three ? tcg_temp_new_i64() : NULL;
     get_fpr(a, fa);
     get_fpr(b, fb);
-    gen_hf_band(a, slow);
-    gen_hf_band(b, slow);
     if (three) {
         get_fpr(c, fc);
-        gen_hf_band(c, slow);
     }
 
     r = tcg_temp_new_i64();
@@ -170,8 +157,10 @@ static TCGLabel *gen_hf_inline(int opn, int frt, int fa, int fb, int fc)
                    offsetof(CPUPPCState, hf_lz_op));
     tcg_gen_st_i64(a, tcg_env, offsetof(CPUPPCState, hf_lz_in[0]));
     tcg_gen_st_i64(b, tcg_env, offsetof(CPUPPCState, hf_lz_in[1]));
-    tcg_gen_st_i64(three ? c : tcg_constant_i64(0), tcg_env,
-                   offsetof(CPUPPCState, hf_lz_in[2]));
+    if (three) {
+        /* (a two-operand record never reads its third input) */
+        tcg_gen_st_i64(c, tcg_env, offsetof(CPUPPCState, hf_lz_in[2]));
+    }
     tcg_gen_st_i64(r, tcg_env, offsetof(CPUPPCState, hf_lz_res));
     tcg_gen_br(done);
 
