@@ -93,6 +93,19 @@ DEF(st, 0, 2, 1, TCG_OPF_INT)
 DEF(sub, 1, 2, 0, TCG_OPF_INT)
 DEF(xor, 1, 2, 0, TCG_OPF_INT)
 
+/*
+ * Celeritas: host scalar double-precision floating point on 64-bit bit
+ * patterns, rounding to nearest with the host's default environment.
+ * Optional: only hosts that define TCG_TARGET_HAS_HOSTFP implement them,
+ * and a front end asks tcg_op_supported() before it emits one.
+ * fma64 is a * b + c rounded once; frsp64 rounds to single and back.
+ */
+DEF(fadd64, 1, 2, 0, 0)
+DEF(fmul64, 1, 2, 0, 0)
+DEF(fdiv64, 1, 2, 0, 0)
+DEF(fma64, 1, 3, 0, 0)
+DEF(frsp64, 1, 1, 0, 0)
+
 DEF(addco, 1, 2, 0, TCG_OPF_INT | TCG_OPF_CARRY_OUT)
 DEF(addc1o, 1, 2, 0, TCG_OPF_INT | TCG_OPF_CARRY_OUT)
 DEF(addci, 1, 2, 0, TCG_OPF_INT | TCG_OPF_CARRY_IN)

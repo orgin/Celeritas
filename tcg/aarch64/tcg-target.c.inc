@@ -2212,6 +2212,103 @@ static const TCGOutOpUnary outop_ctpop = {
     .base.static_constraint = C_NotImplemented,
 };
 
+/*
+ * Celeritas: host scalar double floating point on 64-bit bit patterns that
+ * the register allocator keeps in vector registers (d views). Generated code
+ * runs with the default FPCR: round to nearest, no flush to zero.
+ */
+#define A64_FADD_D      0x1e602800u
+#define A64_FMUL_D      0x1e600800u
+#define A64_FDIV_D      0x1e601800u
+#define A64_FMADD_D     0x1f400000u     /* d = a + n * m */
+#define A64_FCVT_SD     0x1e624000u     /* single from double */
+#define A64_FCVT_DS     0x1e22c000u     /* double from single */
+
+static void tcg_out_fp3(TCGContext *s, uint32_t insn, TCGReg d, TCGReg n,
+                        TCGReg m)
+{
+    tcg_out32(s, insn | (m & 31) << 16 | (n & 31) << 5 | (d & 31));
+}
+
+static TCGConstraintSetIndex cset_hostfp2(TCGType type, unsigned flags)
+{
+    return type == TCG_TYPE_I64 ? C_O1_I2(w, w, w) : C_NotImplemented;
+}
+
+static TCGConstraintSetIndex cset_hostfp1(TCGType type, unsigned flags)
+{
+    return type == TCG_TYPE_I64 ? C_O1_I1(w, w) : C_NotImplemented;
+}
+
+static TCGConstraintSetIndex cset_fma64(TCGType type, unsigned flags)
+{
+    return type == TCG_TYPE_I64 ? C_O1_I3(w, w, w, w) : C_NotImplemented;
+}
+
+static void tgen_fadd64(TCGContext *s, TCGType type,
+                        TCGReg a0, TCGReg a1, TCGReg a2)
+{
+    tcg_out_fp3(s, A64_FADD_D, a0, a1, a2);
+}
+
+static void tgen_fmul64(TCGContext *s, TCGType type,
+                        TCGReg a0, TCGReg a1, TCGReg a2)
+{
+    tcg_out_fp3(s, A64_FMUL_D, a0, a1, a2);
+}
+
+static void tgen_fdiv64(TCGContext *s, TCGType type,
+                        TCGReg a0, TCGReg a1, TCGReg a2)
+{
+    tcg_out_fp3(s, A64_FDIV_D, a0, a1, a2);
+}
+
+/* a0 = a1 * a2 + a3, rounded once */
+static void tgen_fma64(TCGContext *s, TCGType type,
+                       TCGReg a0, TCGReg a1, TCGReg a2, TCGReg a3)
+{
+    tcg_out_fp3(s, A64_FMADD_D | (a3 & 31) << 10, a0, a1, a2);
+}
+
+/* round to single and back to double */
+static void tgen_frsp64(TCGContext *s, TCGType type, TCGReg a0, TCGReg a1)
+{
+    tcg_out32(s, A64_FCVT_SD | (a1 & 31) << 5 | (a0 & 31));
+    tcg_out32(s, A64_FCVT_DS | (a0 & 31) << 5 | (a0 & 31));
+}
+
+#define TCG_TARGET_HAS_HOSTFP 1
+
+static const TCGOutOpBinary outop_fadd64 = {
+    .base.static_constraint = C_Dynamic,
+    .base.dynamic_constraint = cset_hostfp2,
+    .out_rrr = tgen_fadd64,
+};
+
+static const TCGOutOpBinary outop_fmul64 = {
+    .base.static_constraint = C_Dynamic,
+    .base.dynamic_constraint = cset_hostfp2,
+    .out_rrr = tgen_fmul64,
+};
+
+static const TCGOutOpBinary outop_fdiv64 = {
+    .base.static_constraint = C_Dynamic,
+    .base.dynamic_constraint = cset_hostfp2,
+    .out_rrr = tgen_fdiv64,
+};
+
+static const TCGOutOpTernary outop_fma64 = {
+    .base.static_constraint = C_Dynamic,
+    .base.dynamic_constraint = cset_fma64,
+    .out_rrrr = tgen_fma64,
+};
+
+static const TCGOutOpUnary outop_frsp64 = {
+    .base.static_constraint = C_Dynamic,
+    .base.dynamic_constraint = cset_hostfp1,
+    .out_rr = tgen_frsp64,
+};
+
 static void tgen_ctz(TCGContext *s, TCGType type,
                      TCGReg a0, TCGReg a1, TCGReg a2)
 {

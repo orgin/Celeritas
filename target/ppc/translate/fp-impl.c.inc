@@ -43,11 +43,161 @@ static inline bool hf_on(void)
     return celeritas_hardfloat_mode() != 0;
 }
 
+/*
+ * Celeritas: the lazy path of an arithmetic HF helper as TCG ops on the
+ * host FPU (fadd64 & co., tcg-opc.h), where the backend has them. The
+ * conditions are those of hf_lz_ok() and the LAZY expression of the helper
+ * (fpu_hardfloat.c.inc), with two cases left to the helper: a zero input,
+ * and a single result whose double is halfway between two singles. The
+ * fp_status rounding mode always follows FPSCR[RN] between instructions and
+ * fp_status never flushes, so the FPSCR test covers those fields.
+ *
+ * Emits the fast path, which ends in a branch to the returned label, and
+ * leaves the generator at the slow path (the helper call, which the caller
+ * emits, then sets the label). Returns NULL when nothing was emitted.
+ * Operands: fa, fb, fc as the helper gets them (fc < 0: two operands).
+ */
+static void gen_hf_band(TCGv_i64 x, TCGLabel *slow)
+{
+    TCGv_i64 e = tcg_temp_new_i64();
+
+    /* 2^-480 <= |x| < 2^481: hf_band() without its zero case */
+    tcg_gen_extract_i64(e, x, 52, 11);
+    tcg_gen_subi_i64(e, e, 1023 - 480);
+    tcg_gen_brcondi_i64(TCG_COND_GTU, e, 960, slow);
+}
+
+static TCGLabel *gen_hf_inline(int opn, int frt, int fa, int fb, int fc)
+{
+    static int ok = -1;
+    int base = opn & ~1;
+    bool single = opn & 1, three = fc >= 0;
+    TCGLabel *slow, *done;
+    TCGv t;
+    TCGv_i32 ex;
+    TCGv_i64 a, b, c, x, r, e;
+
+    if (ok < 0) {
+        ok = tcg_op_supported(INDEX_op_fadd64, TCG_TYPE_I64, 0) &&
+             tcg_op_supported(INDEX_op_fmul64, TCG_TYPE_I64, 0) &&
+             tcg_op_supported(INDEX_op_fdiv64, TCG_TYPE_I64, 0) &&
+             tcg_op_supported(INDEX_op_frsp64, TCG_TYPE_I64, 0);
+    }
+    if (!ok || !celeritas_hf_inline ||
+        (three && !tcg_op_supported(INDEX_op_fma64, TCG_TYPE_I64, 0))) {
+        return NULL;
+    }
+    slow = gen_new_label();
+    done = gen_new_label();
+
+    /* hf_lz_ok(): no enabled exception, round to nearest, XX and FX set */
+    t = tcg_temp_new();
+    tcg_gen_andi_tl(t, cpu_fpscr, FP_ENABLES | FP_RN | FP_XX | FP_FX);
+    tcg_gen_brcondi_tl(TCG_COND_NE, t, FP_XX | FP_FX, slow);
+    /* a deferred program exception stays pending while MSR[FE] is 0 */
+    ex = tcg_temp_new_i32();
+    tcg_gen_ld_i32(ex, tcg_env, offsetof(PowerPCCPU, parent_obj.exception_index) -
+                   offsetof(PowerPCCPU, env));
+    tcg_gen_brcondi_i32(TCG_COND_EQ, ex, POWERPC_EXCP_PROGRAM, slow);
+
+    a = tcg_temp_new_i64();
+    b = tcg_temp_new_i64();
+    c = three ? tcg_temp_new_i64() : NULL;
+    get_fpr(a, fa);
+    get_fpr(b, fb);
+    gen_hf_band(a, slow);
+    gen_hf_band(b, slow);
+    if (three) {
+        get_fpr(c, fc);
+        gen_hf_band(c, slow);
+    }
+
+    r = tcg_temp_new_i64();
+    x = tcg_temp_new_i64();
+    switch (base) {
+    case HF_FADD:
+        tcg_gen_fadd64(r, a, b);
+        break;
+    case HF_FSUB:
+        tcg_gen_xori_i64(x, b, INT64_MIN);
+        tcg_gen_fadd64(r, a, x);
+        break;
+    case HF_FMUL:
+        tcg_gen_fmul64(r, a, b);
+        break;
+    case HF_FDIV:
+        tcg_gen_fdiv64(r, a, b);
+        break;
+    case HF_FMADD:
+    case HF_FNMADD:
+        tcg_gen_fma64(r, a, b, c);
+        break;
+    case HF_FMSUB:
+    case HF_FNMSUB:
+        tcg_gen_xori_i64(x, c, INT64_MIN);
+        tcg_gen_fma64(r, a, b, x);
+        break;
+    default:
+        g_assert_not_reached();
+    }
+
+    /* hf_lz_fin() */
+    e = tcg_temp_new_i64();
+    tcg_gen_extract_i64(e, r, 52, 11);
+    if (single) {
+        /* 2^-125 <= |r| < 2^127, and not halfway between two singles */
+        tcg_gen_subi_i64(e, e, 1023 - 125);
+        tcg_gen_brcondi_i64(TCG_COND_GTU, e, 251, slow);
+        tcg_gen_andi_i64(e, r, 0x1fffffff);
+        tcg_gen_brcondi_i64(TCG_COND_EQ, e, 0x10000000, slow);
+        tcg_gen_frsp64(r, r);
+    } else {
+        /* normal, not in the smallest binade, finite */
+        tcg_gen_subi_i64(e, e, 2);
+        tcg_gen_brcondi_i64(TCG_COND_GTU, e, 0x7fe - 2, slow);
+    }
+    if (base == HF_FNMADD || base == HF_FNMSUB) {
+        tcg_gen_xori_i64(r, r, INT64_MIN);
+    }
+
+    if (celeritas_hf_inline == 2) {
+        gen_helper_HF_ICHK(tcg_env, tcg_constant_i32(opn | 0x100), a, b,
+                           three ? c : tcg_constant_i64(0), r);
+    }
+    /* the result and the lazy record (as helper_HF_* stores them) */
+    tcg_gen_st_i64(r, tcg_env, fpr_offset(frt));
+    tcg_gen_st_i32(tcg_constant_i32(opn + 1), tcg_env,
+                   offsetof(CPUPPCState, hf_lz_op));
+    tcg_gen_st_i64(a, tcg_env, offsetof(CPUPPCState, hf_lz_in[0]));
+    tcg_gen_st_i64(b, tcg_env, offsetof(CPUPPCState, hf_lz_in[1]));
+    tcg_gen_st_i64(three ? c : tcg_constant_i64(0), tcg_env,
+                   offsetof(CPUPPCState, hf_lz_in[2]));
+    tcg_gen_st_i64(r, tcg_env, offsetof(CPUPPCState, hf_lz_res));
+    tcg_gen_br(done);
+
+    gen_set_label(slow);
+    if (celeritas_hf_inline == 2) {
+        a = tcg_temp_new_i64();
+        b = tcg_temp_new_i64();
+        c = tcg_temp_new_i64();
+        get_fpr(a, fa);
+        get_fpr(b, fb);
+        if (three) {
+            get_fpr(c, fc);
+        } else {
+            tcg_gen_movi_i64(c, 0);
+        }
+        gen_helper_HF_ICHK(tcg_env, tcg_constant_i32(opn), a, b, c,
+                           tcg_constant_i64(0));
+    }
+    return done;
+}
+
 /***                       Floating-Point arithmetic                       ***/
 static bool do_helper_acb(DisasContext *ctx, arg_A *a,
                           void (*helper)(TCGv_i64, TCGv_ptr, TCGv_i64,
                                          TCGv_i64, TCGv_i64),
-                          hf_helper3 *hf)
+                          hf_helper3 *hf, int opn)
 {
     TCGv_i64 t0, t1, t2, t3;
     REQUIRE_INSNS_FLAGS(ctx, FLOAT);
@@ -57,10 +207,15 @@ static bool do_helper_acb(DisasContext *ctx, arg_A *a,
     t2 = tcg_temp_new_i64();
     t3 = tcg_temp_new_i64();
     if (hf_on()) {
+        TCGLabel *done = gen_hf_inline(opn, a->frt, a->fra, a->frc, a->frb);
+
         get_fpr(t0, a->fra);
         get_fpr(t1, a->frc);
         get_fpr(t2, a->frb);
         hf(tcg_env, t0, t1, t2, tcg_constant_i32(a->frt));
+        if (done) {
+            gen_set_label(done);
+        }
         if (unlikely(a->rc)) {
             gen_set_cr1_from_fpscr(ctx);
         }
@@ -82,7 +237,7 @@ static bool do_helper_acb(DisasContext *ctx, arg_A *a,
 static bool do_helper_ab(DisasContext *ctx, arg_A_tab *a,
                          void (*helper)(TCGv_i64, TCGv_ptr, TCGv_i64,
                                         TCGv_i64),
-                         hf_helper2 *hf)
+                         hf_helper2 *hf, int opn)
 {
     TCGv_i64 t0, t1, t2;
     REQUIRE_INSNS_FLAGS(ctx, FLOAT);
@@ -91,9 +246,14 @@ static bool do_helper_ab(DisasContext *ctx, arg_A_tab *a,
     t1 = tcg_temp_new_i64();
     t2 = tcg_temp_new_i64();
     if (hf_on()) {
+        TCGLabel *done = gen_hf_inline(opn, a->frt, a->fra, a->frb, -1);
+
         get_fpr(t0, a->fra);
         get_fpr(t1, a->frb);
         hf(tcg_env, t0, t1, tcg_constant_i32(a->frt));
+        if (done) {
+            gen_set_label(done);
+        }
         if (unlikely(a->rc)) {
             gen_set_cr1_from_fpscr(ctx);
         }
@@ -114,7 +274,7 @@ static bool do_helper_ab(DisasContext *ctx, arg_A_tab *a,
 static bool do_helper_ac(DisasContext *ctx, arg_A_tac *a,
                          void (*helper)(TCGv_i64, TCGv_ptr, TCGv_i64,
                                         TCGv_i64),
-                         hf_helper2 *hf)
+                         hf_helper2 *hf, int opn)
 {
     TCGv_i64 t0, t1, t2;
     REQUIRE_INSNS_FLAGS(ctx, FLOAT);
@@ -123,9 +283,14 @@ static bool do_helper_ac(DisasContext *ctx, arg_A_tac *a,
     t1 = tcg_temp_new_i64();
     t2 = tcg_temp_new_i64();
     if (hf_on()) {
+        TCGLabel *done = gen_hf_inline(opn, a->frt, a->fra, a->frc, -1);
+
         get_fpr(t0, a->fra);
         get_fpr(t1, a->frc);
         hf(tcg_env, t0, t1, tcg_constant_i32(a->frt));
+        if (done) {
+            gen_set_label(done);
+        }
         if (unlikely(a->rc)) {
             gen_set_cr1_from_fpscr(ctx);
         }
@@ -236,24 +401,24 @@ static bool do_helper_fsqrt(DisasContext *ctx, arg_A_tb *a,
     return true;
 }
 
-TRANS(FADD, do_helper_ab, gen_helper_FADD, gen_helper_HF_FADD);
-TRANS(FADDS, do_helper_ab, gen_helper_FADDS, gen_helper_HF_FADDS);
-TRANS(FSUB, do_helper_ab, gen_helper_FSUB, gen_helper_HF_FSUB);
-TRANS(FSUBS, do_helper_ab, gen_helper_FSUBS, gen_helper_HF_FSUBS);
-TRANS(FDIV, do_helper_ab, gen_helper_FDIV, gen_helper_HF_FDIV);
-TRANS(FDIVS, do_helper_ab, gen_helper_FDIVS, gen_helper_HF_FDIVS);
-TRANS(FMUL, do_helper_ac, gen_helper_FMUL, gen_helper_HF_FMUL);
-TRANS(FMULS, do_helper_ac, gen_helper_FMULS, gen_helper_HF_FMULS);
+TRANS(FADD, do_helper_ab, gen_helper_FADD, gen_helper_HF_FADD, HF_FADD);
+TRANS(FADDS, do_helper_ab, gen_helper_FADDS, gen_helper_HF_FADDS, HF_FADDS);
+TRANS(FSUB, do_helper_ab, gen_helper_FSUB, gen_helper_HF_FSUB, HF_FSUB);
+TRANS(FSUBS, do_helper_ab, gen_helper_FSUBS, gen_helper_HF_FSUBS, HF_FSUBS);
+TRANS(FDIV, do_helper_ab, gen_helper_FDIV, gen_helper_HF_FDIV, HF_FDIV);
+TRANS(FDIVS, do_helper_ab, gen_helper_FDIVS, gen_helper_HF_FDIVS, HF_FDIVS);
+TRANS(FMUL, do_helper_ac, gen_helper_FMUL, gen_helper_HF_FMUL, HF_FMUL);
+TRANS(FMULS, do_helper_ac, gen_helper_FMULS, gen_helper_HF_FMULS, HF_FMULS);
 
-TRANS(FMADD, do_helper_acb, gen_helper_FMADD, gen_helper_HF_FMADD);
-TRANS(FMADDS, do_helper_acb, gen_helper_FMADDS, gen_helper_HF_FMADDS);
-TRANS(FMSUB, do_helper_acb, gen_helper_FMSUB, gen_helper_HF_FMSUB);
-TRANS(FMSUBS, do_helper_acb, gen_helper_FMSUBS, gen_helper_HF_FMSUBS);
+TRANS(FMADD, do_helper_acb, gen_helper_FMADD, gen_helper_HF_FMADD, HF_FMADD);
+TRANS(FMADDS, do_helper_acb, gen_helper_FMADDS, gen_helper_HF_FMADDS, HF_FMADDS);
+TRANS(FMSUB, do_helper_acb, gen_helper_FMSUB, gen_helper_HF_FMSUB, HF_FMSUB);
+TRANS(FMSUBS, do_helper_acb, gen_helper_FMSUBS, gen_helper_HF_FMSUBS, HF_FMSUBS);
 
-TRANS(FNMADD, do_helper_acb, gen_helper_FNMADD, gen_helper_HF_FNMADD);
-TRANS(FNMADDS, do_helper_acb, gen_helper_FNMADDS, gen_helper_HF_FNMADDS);
-TRANS(FNMSUB, do_helper_acb, gen_helper_FNMSUB, gen_helper_HF_FNMSUB);
-TRANS(FNMSUBS, do_helper_acb, gen_helper_FNMSUBS, gen_helper_HF_FNMSUBS);
+TRANS(FNMADD, do_helper_acb, gen_helper_FNMADD, gen_helper_HF_FNMADD, HF_FNMADD);
+TRANS(FNMADDS, do_helper_acb, gen_helper_FNMADDS, gen_helper_HF_FNMADDS, HF_FNMADDS);
+TRANS(FNMSUB, do_helper_acb, gen_helper_FNMSUB, gen_helper_HF_FNMSUB, HF_FNMSUB);
+TRANS(FNMSUBS, do_helper_acb, gen_helper_FNMSUBS, gen_helper_HF_FNMSUBS, HF_FNMSUBS);
 
 TRANS_FLAGS(FLOAT_EXT, FRE, do_helper_bs, gen_helper_FRE);
 TRANS_FLAGS(FLOAT_FRES, FRES, do_helper_bs, gen_helper_FRES);

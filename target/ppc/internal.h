@@ -330,6 +330,13 @@ TCGTBCPUState ppc_get_tb_cpu_state(CPUState *cs);
 /* Celeritas: XER[SO] in the TB's cs_base (CELERITAS_SO_FLAG, translate.c) */
 extern bool ppc_cel_so_flag;
 
+/* Celeritas: the hardfloat operations; a lazy record holds op + 1 */
+enum {
+    HF_FADD, HF_FADDS, HF_FSUB, HF_FSUBS, HF_FMUL, HF_FMULS, HF_FDIV,
+    HF_FDIVS, HF_FMADD, HF_FMADDS, HF_FMSUB, HF_FMSUBS, HF_FNMADD,
+    HF_FNMADDS, HF_FNMSUB, HF_FNMSUBS, HF_FRSP, HF_FCTIW, HF_FCTIWZ,
+    HF_FCMPU, HF_OP_COUNT
+};
 /* Celeritas: FP on the host FPU (fpu_hardfloat.c.inc): 0 off, 1 on, 2 check */
 int celeritas_hardfloat_mode(void);
 /* lazy FPSCR: write the pending FI/FPRF/inexact into env (vCPU thread) */
@@ -344,5 +351,7 @@ extern int celeritas_hf_mode;
 extern uint64_t celeritas_hf_stat_fast[], celeritas_hf_stat_slow[],
     celeritas_hf_stat_lazy[];
 extern int celeritas_hf_lazy;
+/* inline lazy path: 0 off, 1 on, 2 check (valid after the mode is known) */
+extern int celeritas_hf_inline;
 
 #endif /* PPC_INTERNAL_H */

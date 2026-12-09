@@ -2006,6 +2006,35 @@ void tcg_gen_clrsb_i64(TCGv_i64 ret, TCGv_i64 arg)
     }
 }
 
+/*
+ * Celeritas: host floating point on double bit patterns. The caller must
+ * have checked tcg_op_supported(INDEX_op_<op>, TCG_TYPE_I64, 0).
+ */
+void tcg_gen_fadd64(TCGv_i64 ret, TCGv_i64 a, TCGv_i64 b)
+{
+    tcg_gen_op3_i64(INDEX_op_fadd64, ret, a, b);
+}
+
+void tcg_gen_fmul64(TCGv_i64 ret, TCGv_i64 a, TCGv_i64 b)
+{
+    tcg_gen_op3_i64(INDEX_op_fmul64, ret, a, b);
+}
+
+void tcg_gen_fdiv64(TCGv_i64 ret, TCGv_i64 a, TCGv_i64 b)
+{
+    tcg_gen_op3_i64(INDEX_op_fdiv64, ret, a, b);
+}
+
+void tcg_gen_fma64(TCGv_i64 ret, TCGv_i64 a, TCGv_i64 b, TCGv_i64 c)
+{
+    tcg_gen_op4_i64(INDEX_op_fma64, ret, a, b, c);
+}
+
+void tcg_gen_frsp64(TCGv_i64 ret, TCGv_i64 a)
+{
+    tcg_gen_op2_i64(INDEX_op_frsp64, ret, a);
+}
+
 void tcg_gen_ctpop_i64(TCGv_i64 ret, TCGv_i64 arg1)
 {
     if (tcg_op_supported(INDEX_op_ctpop, TCG_TYPE_I64, 0)) {

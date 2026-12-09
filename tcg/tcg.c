@@ -1139,6 +1139,12 @@ typedef struct TCGOutOpUnary {
     void (*out_rr)(TCGContext *s, TCGType type, TCGReg a0, TCGReg a1);
 } TCGOutOpUnary;
 
+typedef struct TCGOutOpTernary {
+    TCGOutOp base;
+    void (*out_rrrr)(TCGContext *s, TCGType type, TCGReg a0, TCGReg a1,
+                     TCGReg a2, TCGReg a3);
+} TCGOutOpTernary;
+
 typedef struct TCGOutOpSetcond {
     TCGOutOp base;
     void (*out_rrr)(TCGContext *s, TCGType type, TCGCond cond,
@@ -1211,6 +1217,25 @@ static const TCGOutOp outop_goto_ptr = {
     .static_constraint = C_O0_I1(r),
 };
 
+#ifndef TCG_TARGET_HAS_HOSTFP
+/* Celeritas: the host floating-point operations are not implemented here. */
+static const TCGOutOpBinary outop_fadd64 = {
+    .base.static_constraint = C_NotImplemented,
+};
+static const TCGOutOpBinary outop_fmul64 = {
+    .base.static_constraint = C_NotImplemented,
+};
+static const TCGOutOpBinary outop_fdiv64 = {
+    .base.static_constraint = C_NotImplemented,
+};
+static const TCGOutOpTernary outop_fma64 = {
+    .base.static_constraint = C_NotImplemented,
+};
+static const TCGOutOpUnary outop_frsp64 = {
+    .base.static_constraint = C_NotImplemented,
+};
+#endif
+
 static const TCGOutOpLoad outop_ld = {
     .base.static_constraint = C_O1_I1(r, r),
     .out = tcg_out_ld,
@@ -1246,6 +1271,11 @@ static const TCGOutOp * const all_outop[NB_OPS] = {
     OUTOP(INDEX_op_divu2, TCGOutOpDivRem, outop_divu2),
     OUTOP(INDEX_op_eqv, TCGOutOpBinary, outop_eqv),
     OUTOP(INDEX_op_extract, TCGOutOpExtract, outop_extract),
+    OUTOP(INDEX_op_fadd64, TCGOutOpBinary, outop_fadd64),
+    OUTOP(INDEX_op_fdiv64, TCGOutOpBinary, outop_fdiv64),
+    OUTOP(INDEX_op_fma64, TCGOutOpTernary, outop_fma64),
+    OUTOP(INDEX_op_fmul64, TCGOutOpBinary, outop_fmul64),
+    OUTOP(INDEX_op_frsp64, TCGOutOpUnary, outop_frsp64),
     OUTOP(INDEX_op_extract2, TCGOutOpExtract2, outop_extract2),
     OUTOP(INDEX_op_ld8u, TCGOutOpLoad, outop_ld8u),
     OUTOP(INDEX_op_ld8s, TCGOutOpLoad, outop_ld8s),
@@ -5641,6 +5671,7 @@ static void tcg_reg_alloc_op(TCGContext *s, const TCGOp *op)
     case INDEX_op_extrl_i64_i32:
     case INDEX_op_extrh_i64_i32:
     case INDEX_op_ctpop:
+    case INDEX_op_frsp64:
     case INDEX_op_neg:
     case INDEX_op_not:
         {
@@ -5839,6 +5870,30 @@ static void tcg_reg_alloc_op(TCGContext *s, const TCGOp *op)
     case INDEX_op_goto_ptr:
         tcg_debug_assert(!const_args[0]);
         tcg_out_goto_ptr(s, new_args[0]);
+        break;
+
+    case INDEX_op_fadd64:
+    case INDEX_op_fmul64:
+    case INDEX_op_fdiv64:
+        {
+            const TCGOutOpBinary *out =
+                container_of(all_outop[op->opc], TCGOutOpBinary, base);
+
+            tcg_debug_assert(!const_args[1] && !const_args[2]);
+            out->out_rrr(s, type, new_args[0], new_args[1], new_args[2]);
+        }
+        break;
+
+    case INDEX_op_fma64:
+        {
+            const TCGOutOpTernary *out =
+                container_of(all_outop[op->opc], TCGOutOpTernary, base);
+
+            tcg_debug_assert(!const_args[1] && !const_args[2] &&
+                             !const_args[3]);
+            out->out_rrrr(s, type, new_args[0], new_args[1], new_args[2],
+                          new_args[3]);
+        }
         break;
 
     default:

@@ -57,13 +57,7 @@
 
 int celeritas_hf_mode = -1; /* 0 off, 1 on, 2 check */
 int celeritas_hf_lazy = 1;  /* lazy FI/FPRF (CELERITAS_HF_LAZY=0: off) */
-
-enum {
-    HF_FADD, HF_FADDS, HF_FSUB, HF_FSUBS, HF_FMUL, HF_FMULS, HF_FDIV,
-    HF_FDIVS, HF_FMADD, HF_FMADDS, HF_FMSUB, HF_FMSUBS, HF_FNMADD,
-    HF_FNMADDS, HF_FNMSUB, HF_FNMSUBS, HF_FRSP, HF_FCTIW, HF_FCTIWZ,
-    HF_FCMPU, HF_OP_COUNT
-};
+int celeritas_hf_inline = 1; /* inline lazy path (CELERITAS_HF_INLINE) */
 
 /* check mode: operations done on the fast path and in softfloat */
 uint64_t celeritas_hf_stat_fast[HF_OP_COUNT];
@@ -93,6 +87,8 @@ static void hf_print_stats(void)
     }
 }
 
+static void hf_print_istats(void);
+
 int celeritas_hardfloat_mode(void)
 {
     if (celeritas_hf_mode < 0) {
@@ -117,6 +113,20 @@ int celeritas_hardfloat_mode(void)
         }
         e = getenv("CELERITAS_HF_LAZY");
         celeritas_hf_lazy = !(e && *e == '0');
+        /*
+         * The translator emits the lazy path as host FP TCG ops where the
+         * TCG backend has them (translate/fp-impl.c.inc): 0 off, 1 on,
+         * check: every inline operation is checked by helper_HF_ICHK.
+         */
+        e = getenv("CELERITAS_HF_INLINE");
+        celeritas_hf_inline = e && *e == '0' ? 0 :
+                              e && !strcmp(e, "check") ? 2 : 1;
+        if (m != 1 || !celeritas_hf_lazy) {
+            celeritas_hf_inline = 0;
+        }
+        if (celeritas_hf_inline == 2) {
+            atexit(hf_print_istats);
+        }
         celeritas_hf_mode = m;
     }
     return celeritas_hf_mode;
@@ -518,6 +528,7 @@ void helper_HF_SYNC(CPUPPCState *env)
     celeritas_fpscr_sync(env);
 }
 
+
 static void hf_mismatch(CPUPPCState *env, int op, const uint64_t *in, int n,
                         uint64_t fres, uint64_t ffpscr, int fflags,
                         uint64_t sres, uint64_t sfpscr, int sflags)
@@ -828,5 +839,121 @@ void helper_fpconv_check(uint64_t got, uint64_t ref, uint32_t store,
     if (!(++n & ((1u << 28) - 1))) {
         fprintf(stderr, "celeritas fpconv check: %" PRIu64 " M ok\n",
                 n >> 20);
+    }
+}
+
+/* the double result of opn is exactly halfway between two singles */
+HF_TARGET static bool hf_lz_halfway(int opn, uint64_t a, uint64_t b,
+                                    uint64_t c)
+{
+    double x = hf_d(a), y = hf_d(b), r;
+
+    switch (opn & ~1) {
+    case HF_FADD:
+        r = x + y;
+        break;
+    case HF_FSUB:
+        r = x - y;
+        break;
+    case HF_FMUL:
+        r = x * y;
+        break;
+    case HF_FDIV:
+        r = x / y;
+        break;
+    case HF_FMSUB:
+    case HF_FNMSUB:
+        r = __builtin_fma(x, y, -hf_d(c));
+        break;
+    default:
+        r = __builtin_fma(x, y, hf_d(c));
+        break;
+    }
+    return (hf_u(r) & 0x1fffffff) == 0x10000000;
+}
+
+/* the lazy path of operation opn, as the helper takes it */
+HF_TARGET static bool hf_lz_by_op(int opn, uint64_t a, uint64_t b,
+                                  uint64_t c, uint64_t *res)
+{
+    bool s = opn & 1;
+
+    switch (opn & ~1) {
+    case HF_FADD:
+        return hf_lz_add(a, b, s, res);
+    case HF_FSUB:
+        return hf_lz_add(a, HF_NEG(b), s, res);
+    case HF_FMUL:
+        return hf_lz_mul(a, b, s, res);
+    case HF_FDIV:
+        return hf_lz_div(a, b, s, res);
+    case HF_FMADD:
+        return hf_lz_madd(a, b, c, false, s, res);
+    case HF_FMSUB:
+        return hf_lz_madd(a, b, HF_NEG(c), false, s, res);
+    case HF_FNMADD:
+        return hf_lz_madd(a, b, c, true, s, res);
+    case HF_FNMSUB:
+        return hf_lz_madd(a, b, HF_NEG(c), true, s, res);
+    }
+    g_assert_not_reached();
+}
+
+/*
+ * CELERITAS_HF_INLINE=check: called by the inline path before its stores
+ * (taken, with its result) or at the start of its slow path. An inline
+ * operation must be one the helper takes lazily with the same result; an
+ * operation the inline path leaves to the helper may be lazy there only
+ * for a zero input or a halfway single (both left out of the inline path).
+ */
+static uint64_t hf_istat_taken[HF_OP_COUNT], hf_istat_zero[HF_OP_COUNT],
+    hf_istat_half[HF_OP_COUNT], hf_istat_other[HF_OP_COUNT],
+    hf_istat_eager[HF_OP_COUNT], hf_istat_bad;
+
+static void hf_print_istats(void)
+{
+    int i;
+
+    fprintf(stderr, "celeritas hardfloat inline check: %s\n",
+            hf_istat_bad ? "DIFFERENCES" : "no differences");
+    for (i = 0; i < HF_OP_COUNT; i++) {
+        uint64_t n = hf_istat_taken[i] + hf_istat_zero[i] +
+                     hf_istat_half[i] + hf_istat_other[i] + hf_istat_eager[i];
+        if (n) {
+            fprintf(stderr, "  %-8s %11" PRIu64 " inline, helper lazy: "
+                    "%" PRIu64 " zero, %" PRIu64 " halfway, %" PRIu64
+                    " other; %" PRIu64 " eager\n", hf_op_names[i],
+                    hf_istat_taken[i], hf_istat_zero[i], hf_istat_half[i],
+                    hf_istat_other[i], hf_istat_eager[i]);
+        }
+    }
+}
+
+HF_TARGET void helper_HF_ICHK(CPUPPCState *env, uint32_t op, uint64_t a,
+                              uint64_t b, uint64_t c, uint64_t res)
+{
+    int opn = op & 0xff;
+    bool taken = op >> 8;
+    uint64_t lres = 0;
+    bool lazy = hf_lz_ok(env) && hf_lz_by_op(opn, a, b, c, &lres);
+
+    if (taken) {
+        hf_istat_taken[opn]++;
+        if (!lazy || lres != res) {
+            hf_istat_bad++;
+            fprintf(stderr, "celeritas inline %s: a %016" PRIx64 " b %016"
+                    PRIx64 " c %016" PRIx64 " inline %016" PRIx64
+                    " helper %s %016" PRIx64 " fpscr %08x\n",
+                    hf_op_names[opn], a, b, c, res, lazy ? "lazy" : "eager",
+                    lres, (unsigned)env->fpscr);
+        }
+    } else if (!lazy) {
+        hf_istat_eager[opn]++;
+    } else if (!(a << 1) || !(b << 1) || (opn >= HF_FMADD && !(c << 1))) {
+        hf_istat_zero[opn]++;
+    } else if ((opn & 1) && hf_lz_halfway(opn, a, b, c)) {
+        hf_istat_half[opn]++;
+    } else {
+        hf_istat_other[opn]++;
     }
 }
