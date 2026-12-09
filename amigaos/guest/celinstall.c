@@ -33,7 +33,7 @@
  * 1.5: C:celclip (the clipboard shared with the host) and a block in
  * S:User-Startup that runs it in the background ("Run >NIL: C:celclip",
  * between two Celeritas comment lines; the file is made when missing).
- * Uninstall takes the block out again. celclip quits at once without the
+ * Uninstall takes the block out again and stops a running celclip. celclip quits at once without the
  * device, so the line is harmless on other QEMUs or real hardware.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -46,7 +46,7 @@
 #include <proto/dos.h>
 
 #define VSTRING "CelInstall 1.5 (9.12.2026)"
-static const char __attribute__((used)) verstag[] = "$VER: " VSTRING;
+static const char __attribute__((used)) verstag[] = "\0$VER: " VSTRING; /* a string of its own for strings(1) */
 
 #define NS "S:Network-Startup"
 #define NS_BACKUP "S:Network-Startup.pre-celeritas"
@@ -286,9 +286,15 @@ static int patch_user_startup(void)
     return ok;
 }
 
-/* the celclip block out of S:User-Startup again */
+/* the celclip block out of S:User-Startup again, and a running celclip stopped */
 static void unpatch_user_startup(void)
 {
+    IExec->Forbid();
+    struct MsgPort *mp = IExec->FindPort("celclip");
+    if (mp) {
+        IExec->Signal(mp->mp_SigTask, SIGBREAKF_CTRL_C);
+    }
+    IExec->Permit();
     char *t = read_text(US);
     char *a = t ? strstr(t, US_MARK) : NULL;
     char *b = a ? strstr(a, US_END) : NULL;

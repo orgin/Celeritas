@@ -12,7 +12,7 @@
 #include "celclip.c"
 #undef main
 
-static const char __attribute__((used)) verstag2[] = "$VER: cliptest 1.0 (9.12.2026) Celeritas test";
+static const char __attribute__((used)) verstag2[] = "\0$VER: cliptest 1.0 (9.12.2026) Celeritas test";
 
 int main(void)
 {

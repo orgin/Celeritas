@@ -37,7 +37,7 @@
 #include <string.h>
 #include "celeritas_accel.h"
 
-static const char __attribute__((used)) verstag[] = "$VER: celclip 1.0 (9.12.2026) Celeritas";
+static const char __attribute__((used)) verstag[] = "\0$VER: celclip 1.0 (9.12.2026) Celeritas"; /* a string of its own for strings(1) */
 
 #define PORTNAME  "celclip"
 #define POLL_US   250000
