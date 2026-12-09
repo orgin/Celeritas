@@ -48,7 +48,8 @@ static inline bool hf_on(void)
  * host FPU (fadd64 & co., tcg-opc.h), where the backend has them. The
  * conditions are those of hf_lz_ok() and the LAZY expression of the helper
  * (fpu_hardfloat.c.inc), with one case left to the helper: a single result
- * whose double is halfway between two singles (it may be exact). The
+ * whose double is halfway between two singles (it may be exact; a sum of
+ * two singles is checked here). The
  * fp_status rounding mode always follows FPSCR[RN] between instructions and
  * fp_status never flushes, so the FPSCR test covers those fields.
  *
@@ -136,7 +137,29 @@ static TCGLabel *gen_hf_inline(int opn, int frt, int fa, int fb, int fc)
         tcg_gen_subi_i64(e, e, 1023 - 125);
         tcg_gen_brcondi_i64(TCG_COND_GTU, e, 251, slow);
         tcg_gen_andi_i64(e, r, 0x1fffffff);
-        tcg_gen_brcondi_i64(TCG_COND_EQ, e, 0x10000000, slow);
+        if (base == HF_FADD || base == HF_FSUB) {
+            /*
+             * A halfway sum is right when it is exact, as it is for two
+             * operands of 24 significant bits (singles) whose exponents
+             * differ by at most 28: the sum fits in 53 bits.
+             */
+            TCGv_i64 h = tcg_temp_new_i64(), d = tcg_temp_new_i64();
+
+            tcg_gen_setcondi_i64(TCG_COND_EQ, h, e, 0x10000000);
+            tcg_gen_or_i64(d, a, b);
+            tcg_gen_andi_i64(d, d, 0x1fffffff);
+            tcg_gen_setcondi_i64(TCG_COND_NE, d, d, 0);
+            tcg_gen_extract_i64(e, a, 52, 11);
+            tcg_gen_extract_i64(x, b, 52, 11);
+            tcg_gen_sub_i64(e, e, x);
+            tcg_gen_addi_i64(e, e, 28);
+            tcg_gen_setcondi_i64(TCG_COND_GTU, e, e, 56);
+            tcg_gen_or_i64(d, d, e);
+            tcg_gen_and_i64(h, h, d);
+            tcg_gen_brcondi_i64(TCG_COND_NE, h, 0, slow);
+        } else {
+            tcg_gen_brcondi_i64(TCG_COND_EQ, e, 0x10000000, slow);
+        }
         tcg_gen_frsp64(r, r);
     } else {
         /* normal, not in the smallest binade, finite */
