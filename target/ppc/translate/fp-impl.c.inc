@@ -132,6 +132,14 @@ static TCGLabel *gen_hf_inline(int opn, int frt, int fa, int fb, int fc)
     /* hf_lz_fin() */
     e = tcg_temp_new_i64();
     tcg_gen_extract_i64(e, r, 52, 11);
+    if (base == HF_FADD || base == HF_FSUB) {
+        /* a zero sum is exact: give it an exponent in range */
+        TCGv_i64 z = tcg_temp_new_i64();
+
+        tcg_gen_shli_i64(z, r, 1);
+        tcg_gen_movcond_i64(TCG_COND_EQ, e, z, tcg_constant_i64(0),
+                            tcg_constant_i64(1023), e);
+    }
     if (single) {
         /* 2^-125 <= |r| < 2^127, and not halfway between two singles */
         tcg_gen_subi_i64(e, e, 1023 - 125);

@@ -394,6 +394,14 @@ HF_TARGET static inline bool hf_lz_fin(double r, bool single, uint64_t *res,
     uint64_t u = hf_u(r);
     uint64_t e = (u >> 52) & 0x7ff;
 
+    /*
+     * A zero sum of doubles is exact (round to nearest never rounds a
+     * non-zero sum of doubles to zero), with the IEEE sign, as PowerPC has.
+     */
+    if (kind == HF_LZ_ADD && !(u << 1)) {
+        *res = u;
+        return true;
+    }
     if (single) {
         /* 2^-125 <= |r| < 2^127 (no zero) */
         if (e - (1023 - 125) > 251) {
