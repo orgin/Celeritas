@@ -1,4 +1,4 @@
-; $VER: Install 1.2 (9.12.2026)
+; $VER: Install 1.3 (9.12.2026)
 ; Install script for the Celeritas AmigaOS parts (AmigaOS 4 Installation Utility).
 ; The startup file and Kicklayout changes are made by CelInstall (in this
 ; drawer), which keeps copies of the originals and undoes them on uninstall.
@@ -73,17 +73,11 @@
                "only when there is no Celeritas network device, and "
                "S:User-Startup starts celclip. Without them "
                "nothing loads the libraries at boot. Recommended.\n\n"
-               "celfs in SYS:Kickstart: copies celfs.kmod to SYS:Kickstart and "
-               "adds it to SYS:Kickstart/Kicklayout. Only for a system that "
-               "boots its Kickstart from that drawer. With QEMU's AmigaOne "
-               "machine the Kickstart usually comes from a zip on the PC: add "
-               "celfs there instead (see Celeritas.guide, \"Kickstart\").\n\n"
                "The guide: Celeritas.guide in " #docdir "."))
     (choices "Libraries and commands (always)"
              "Startup changes (recommended)"
-             "celfs in SYS:Kickstart (only for a disk-booted Kickstart)"
              "Celeritas.guide")
-    (default 11)))
+    (default 7)))
 
 ; --- libraries and commands -------------------------------------------
 
@@ -154,26 +148,9 @@
                "changes nothing that is already done."))
     (confirm "average")))
 
-; --- celfs in SYS:Kickstart ------------------------------------------
-
-(if (IN #parts 2)
-  (if (exists "SYS:Kickstart/Kicklayout")
-    (run (cat "\"" #celinstall "\" KICKSTART")
-      (prompt (cat "Adding celfs.kmod to SYS:Kickstart.\n\n"
-                   "The original Kicklayout is kept as "
-                   "SYS:Kickstart/Kicklayout.pre-celeritas."))
-      (help (cat "celfs.kmod is copied to SYS:Kickstart and "
-                 "\"MODULE Kickstart/celfs.kmod\" is added after the "
-                 "FastFileSystem line of SYS:Kickstart/Kicklayout. Without the "
-                 "celeritas-fs device the module does nothing."))
-      (confirm "average"))
-    (message (cat "There is no SYS:Kickstart/Kicklayout on this system, so "
-                  "celfs was not added there. Add it to the Kickstart you boot "
-                  "with as Celeritas.guide describes (\"Kickstart\")."))))
-
 ; --- the guide ---------------------------------------------------------
 
-(if (IN #parts 3)
+(if (IN #parts 2)
   (
     (makedir #docdir (infos))
     (copyfiles
@@ -191,7 +168,7 @@
            "-nic none -device celeritas-net, -device celeritas-fs per disk) and "
            "reboot. Then type \"celeritasprobe\" in a Shell to see what is "
            "active.\n\n"
-           (if (IN #parts 2) "" (cat "For celfs, add celfs.kmod to your Kickstart zip "
-                                      "(see Celeritas.guide, \"Kickstart\").\n\n"))
+           "For celfs, add celfs.kmod to your Kickstart zip "
+           "(see Celeritas.guide, \"Kickstart\").\n\n"
            "Celeritas.guide explains every part.")
       (quiet))

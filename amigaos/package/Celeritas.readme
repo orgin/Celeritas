@@ -1,7 +1,7 @@
 Short:        AmigaOS parts of Celeritas, QEMU made faster
 Author:       orgin
 Type:         util/sys
-Version:      1.2
+Version:      1.3
 Requires:     AmigaOS 4.1 FE, the Celeritas QEMU (github.com/orgin/Celeritas)
 Architecture: ppc-amigaos
 
@@ -41,7 +41,14 @@ https://github.com/orgin/Celeritas (docs/setup.md).
 
 History
 
-  1.2 (@DATE@)
+  1.3 (@DATE@)
+    celclip: the clipboard shared with the PC (text both ways, through
+    the SDL window on Linux, Windows and macOS or a VNC viewer), started
+    at boot. CelInstall 1.6: uninstalling also stops celclip; the
+    "celfs in SYS:Kickstart" option is gone (the Kickstart comes from a
+    zip on the PC under QEMU).
+
+  1.2 (4.12.2026)
     celxad.library: LhA, LZX, Zip and gzip archives unpacked by the PC
     for xadmaster.library (LZX 30.6 -> 0.83 s, LhA 7 -> 1.1 s, Zip
     2.8 -> 0.7 s for a 74 MB tree), results identical. CelProbe,

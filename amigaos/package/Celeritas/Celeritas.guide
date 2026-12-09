@@ -1,5 +1,5 @@
 @database Celeritas.guide
-@$VER: Celeritas.guide 1.2 (4.12.2026)
+@$VER: Celeritas.guide 1.3 (9.12.2026)
 @author "orgin"
 @(c) "Celeritas contributors, GPL-2.0-or-later"
 @wordwrap
@@ -92,16 +92,16 @@ optional.
 Double-click @{b}Install@{ub} in this drawer. The Installer:
 
   - copies bsdsocket.library, celaccel.library, celdt.library and
-    celxad.library to SYS:Celeritas, and CelProbe and celeritasprobe to C:;
-  - changes two startup files once (recommended), keeping the originals
+    celxad.library to SYS:Celeritas, and CelProbe, celeritasprobe and
+    celclip to C:;
+  - changes the startup files once (recommended), keeping the originals
     as S:Startup-Sequence.pre-celeritas and S:Network-Startup.pre-celeritas:
       S:Startup-Sequence runs C:CelProbe before the DOS drivers are
       mounted, so the Celeritas bsdsocket.library is loaded before any
       handler (an SFTP or WebDAV handler mounted at boot) opens one;
       in S:Network-Startup, Roadshow (AddNetInterface) only starts when
-      there is no Celeritas network device;
-  - optionally adds celfs.kmod to SYS:Kickstart (see
-    @{"Kickstart" link Kickstart});
+      there is no Celeritas network device; S:User-Startup starts celclip
+      (@{"Shared clipboard" link Clipboard});
   - optionally copies this guide to SYS:Documentation/Celeritas.
 
 Installing again updates the files and changes only what is not done yet.
@@ -185,11 +185,6 @@ the tool in the Celeritas source code:
 It adds celfs.kmod and the line "MODULE Kickstart/celfs.kmod" right after
 "MODULE Kickstart/fastfilesystem" in the Kicklayout. Then boot with
 -initrd Kickstart-celeritas.zip.
-
-@{b}A Kickstart booted from SYS:Kickstart@{ub}: the Installer can do it (option
-"celfs in SYS:Kickstart"): it copies celfs.kmod there and adds the same line
-to SYS:Kickstart/Kicklayout, keeping the original as
-SYS:Kickstart/Kicklayout.pre-celeritas.
 
 @endnode
 @node Network "Network"
@@ -391,9 +386,12 @@ software under the GNU General Public License, version 2 or later.
 
 @{b}History@{ub}
 
-@{b}Next version (not released yet)@{ub}
+@{b}1.3 (9.12.2026)@{ub}
   celclip 1.0: the clipboard shared with the PC (text, through the SDL
-  window or a VNC viewer); CelInstall 1.5 starts it from S:User-Startup.
+  window or a VNC viewer), started from S:User-Startup. CelInstall 1.6:
+  uninstalling also stops celclip; the "celfs in SYS:Kickstart" option is
+  gone (under QEMU the Kickstart comes from a zip on the PC; uninstalling
+  still removes what older versions put there).
 
 @{b}1.2 (4.12.2026)@{ub}
   celxad.library 1.0: LhA, LZX, Zip and gzip archives unpacked by the PC

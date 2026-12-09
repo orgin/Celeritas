@@ -159,21 +159,24 @@ The archive is `amigaos/package/dist/Celeritas.lha`.
 **Install:** copy the archive to the Amiga, unpack it and double-click
 `Install` in the `Celeritas` drawer (or type `CelInstall` in a Shell
 there). It copies the libraries to `SYS:Celeritas/` and the commands to
-`C:`, and changes two startup files once, keeping copies of the originals
+`C:`, and changes the startup files once, keeping copies of the originals
 (`S:Startup-Sequence.pre-celeritas`, `S:Network-Startup.pre-celeritas`):
 
 - `S:Startup-Sequence` runs `C:CelProbe` before the DOS drivers are mounted,
   so the Celeritas socket library is loaded before any handler (for example
   an SFTP or WebDAV handler mounted at boot) opens one;
 - in `S:Network-Startup`, Roadshow (`AddNetInterface`) only starts when
-  CelProbe finds no Celeritas network device.
+  CelProbe finds no Celeritas network device;
+- `S:User-Startup` starts `C:celclip`, the clipboard shared with the host
+  (a marked block at the end).
 
-Optionally it adds `celfs.kmod` to `SYS:Kickstart` (for a Kickstart booted
-from that drawer; with a Kickstart zip use `tools/mkkick.py`, section 4)
-and copies the guide to `SYS:Documentation/Celeritas`. Installing again
-updates the files and changes only what is not done yet. Uninstalling (the
-Installer's "Uninstall Celeritas", or `CelInstall UNINSTALL`) restores the
-startup files and the Kicklayout and removes the parts.
+Optionally it copies the guide to `SYS:Documentation/Celeritas`. celfs goes
+into the Kickstart zip on the PC (`tools/mkkick.py`, section 4). Installing
+again updates the files and changes only what is not done yet. Uninstalling
+(the Installer's "Uninstall Celeritas", or `CelInstall UNINSTALL`) restores
+the startup files, takes the celclip block out, and removes the parts (and
+`SYS:Kickstart/celfs.kmod` with its Kicklayout change, which versions before
+1.3 could add).
 
 **Install while your current network still works:** without the parts
 installed, `celeritas-net` gives the guest no network at all (Roadshow has
