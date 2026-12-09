@@ -18,8 +18,7 @@
        "(memory copies, the network, the file system, pictures, z.library) "
        "and the clipboard is shared with it.\n\n"
        "Every part starts only when its device is there. On standard QEMU or "
-       "on real hardware nothing changes, so this system keeps booting there.\n\n"
-       "Celeritas.guide in this drawer explains everything."))
+       "on real hardware nothing changes, so this system keeps booting there."))
 
 (set #mode
   (askchoice
