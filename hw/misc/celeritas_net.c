@@ -39,6 +39,8 @@
 #include <arpa/inet.h>
 #include <netdb.h>
 #include <poll.h>
+#else
+#include <iphlpapi.h>
 #endif
 
 #define TYPE_CELERITAS_NET "celeritas-net"
@@ -897,6 +899,128 @@ static void set_nodelay(int h)
 
 /* ---- the calls ------------------------------------------------------------- */
 
+/* ---- the host's DNS servers ------------------------------------------------ */
+
+/* Adds an IPv4 address (network order) to out unless it is there already. */
+static int dns_add(uint32_t *out, int n, int max, uint32_t a)
+{
+    if (a == 0 || n >= max) {
+        return n;
+    }
+    for (int i = 0; i < n; i++) {
+        if (out[i] == a) {
+            return n;
+        }
+    }
+    out[n] = a;
+    return n + 1;
+}
+
+/*
+ * The host's IPv4 DNS servers, as the host's own programs use them (the
+ * guest's sockets are the host's, so a host-only resolver such as
+ * systemd-resolved's 127.0.0.53 works for the guest too). Windows: the
+ * adapters' DNS servers (GetNetworkParams); elsewhere the nameserver lines
+ * of /etc/resolv.conf (Linux, the BSDs and macOS, where the file is kept up
+ * to date by the system). Returns how many it found; 0 when there are none.
+ */
+static int host_dns_servers(uint32_t *out, int max)
+{
+    int n = 0;
+#ifdef _WIN32
+    ULONG len = 0;
+    if (GetNetworkParams(NULL, &len) != ERROR_BUFFER_OVERFLOW || len == 0) {
+        return 0;
+    }
+    FIXED_INFO *fi = g_malloc0(len);
+    if (GetNetworkParams(fi, &len) == NO_ERROR) {
+        for (IP_ADDR_STRING *p = &fi->DnsServerList; p; p = p->Next) {
+            struct in_addr ia;
+            if (inet_pton(AF_INET, p->IpAddress.String, &ia) == 1) {
+                n = dns_add(out, n, max, ia.s_addr);
+            }
+        }
+    }
+    g_free(fi);
+#else
+    FILE *f = fopen("/etc/resolv.conf", "r");
+    char line[256];
+    if (f == NULL) {
+        return 0;
+    }
+    while (fgets(line, sizeof line, f)) {
+        char *p = line, *q;
+        struct in_addr ia;
+        while (*p == ' ' || *p == '\t') {
+            p++;
+        }
+        if (strncmp(p, "nameserver", 10) != 0 || (p[10] != ' ' && p[10] != '\t')) {
+            continue;
+        }
+        for (p += 10; *p == ' ' || *p == '\t'; p++) {
+        }
+        for (q = p; *q && *q != ' ' && *q != '\t' && *q != '\n' && *q != '\r' && *q != '#' &&
+                    *q != '%'; q++) {
+        }
+        *q = 0;
+        if (inet_pton(AF_INET, p, &ia) == 1) { /* IPv6 servers: the guest has no IPv6 */
+            n = dns_add(out, n, max, ia.s_addr);
+        }
+    }
+    fclose(f);
+#endif
+    return n;
+}
+
+/* ---- tracing ---------------------------------------------------------------- */
+
+/*
+ * CELERITAS_NET_TRACE=<file> (environment, read once): every call the
+ * guest makes is written to <file>, one line each: the context, the call,
+ * its first six arguments, and what it answered (result, Amiga errno,
+ * PENDING). For finding which call a program sees differently from
+ * Roadshow. Off by default (the environment is read on the first call).
+ */
+static FILE *trace_file;
+static int trace_state = -1; /* -1: not read yet, 0: off, 1: on */
+
+static const char *const cn_op_names[] = {
+    [CN_OP_OPEN] = "open", [CN_OP_CLOSECTX] = "closectx", [CN_OP_SOCKET] = "socket",
+    [CN_OP_BIND] = "bind", [CN_OP_LISTEN] = "listen", [CN_OP_ACCEPT] = "accept",
+    [CN_OP_CONNECT] = "connect", [CN_OP_SEND] = "send", [CN_OP_RECV] = "recv",
+    [CN_OP_SHUTDOWN] = "shutdown", [CN_OP_SETSOCKOPT] = "setsockopt",
+    [CN_OP_GETSOCKOPT] = "getsockopt", [CN_OP_GETSOCKNAME] = "getsockname",
+    [CN_OP_GETPEERNAME] = "getpeername", [CN_OP_CLOSE] = "close", [CN_OP_IOCTL] = "ioctl",
+    [CN_OP_SELECT] = "select", [CN_OP_CANCEL] = "cancel", [CN_OP_NONBLOCK] = "nonblock",
+    [CN_OP_RESOLVE] = "resolve", [CN_OP_REVERSE] = "reverse", [CN_OP_HOSTNAME] = "hostname",
+    [CN_OP_DUP] = "dup", [CN_OP_RELEASE] = "release", [CN_OP_OBTAIN] = "obtain",
+    [CN_OP_DNSSERVERS] = "dnsservers",
+};
+
+static bool trace_on(void)
+{
+    if (trace_state < 0) {
+        const char *e = getenv("CELERITAS_NET_TRACE");
+        trace_file = e && *e ? fopen(e, "a") : NULL;
+        trace_state = trace_file != NULL;
+    }
+    return trace_state > 0;
+}
+
+static void trace_call(uint32_t ctx, uint32_t op, const uint32_t *a, int32_t result, int err,
+                       bool pending)
+{
+    const char *name = op < ARRAY_SIZE(cn_op_names) && cn_op_names[op] ? cn_op_names[op] : "?";
+    fprintf(trace_file, "%" PRId64 " ctx %u %s(%#x, %#x, %#x, %#x, %#x, %#x) = %d",
+            qemu_clock_get_us(QEMU_CLOCK_REALTIME), ctx, name, a[0], a[1], a[2], a[3], a[4],
+            a[5], result);
+    if (err) {
+        fprintf(trace_file, " errno %d", err);
+    }
+    fprintf(trace_file, "%s\n", pending ? " PENDING" : "");
+    fflush(trace_file);
+}
+
 #define FAIL(e) do { err = (e); goto out; } while (0)
 #define HFAIL() FAIL(amiga_errno(HOST_ERRNO()))
 
@@ -996,6 +1120,7 @@ static CNCtx *cn_call1(CNState *s, CPUState *cpu, uint32_t rqva)
         switch (op) {
         case CN_OP_CLOSECTX: case CN_OP_SOCKET: case CN_OP_SELECT: case CN_OP_CANCEL:
         case CN_OP_RESOLVE: case CN_OP_REVERSE: case CN_OP_HOSTNAME: case CN_OP_OBTAIN:
+        case CN_OP_DNSSERVERS:
             break;
         default:
             if ((k = get_sock(c, a[0])) == NULL) {
@@ -1475,6 +1600,25 @@ static CNCtx *cn_call1(CNState *s, CPUState *cpu, uint32_t rqva)
         break;
     }
 
+    case CN_OP_DNSSERVERS: {
+        uint32_t ns[16];
+        int n = host_dns_servers(ns, MIN(a[1] / 4, ARRAY_SIZE(ns)));
+        if (!c->s->host_loopback) { /* the guest cannot reach 127.x resolvers then */
+            int m = 0;
+            for (int i = 0; i < n; i++) {
+                if ((ntohl(ns[i]) >> 24) != 127) {
+                    ns[m++] = ns[i];
+                }
+            }
+            n = m;
+        }
+        if (n > 0 && gwrite(cpu, a[0], ns, 4 * n)) {
+            FAIL(A_EFAULT);
+        }
+        result = n;
+        break;
+    }
+
     case CN_OP_HOSTNAME: {
         char host[256] = "";
         gethostname(host, sizeof host - 1);
@@ -1572,6 +1716,9 @@ out:
         uint32_t o[3] = { cpu_to_be32(pending ? CN_PENDING : CN_DONE), cpu_to_be32(result),
                           cpu_to_be32(err) };
         gwrite(cpu, rqva + 4 * CN_RQ_STATUS, o, sizeof o);
+    }
+    if (trace_on()) {
+        trace_call(w[CN_RQ_CTX], op, a, result, err, pending);
     }
     return pending ? c : NULL;
 }

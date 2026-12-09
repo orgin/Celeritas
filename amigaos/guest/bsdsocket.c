@@ -33,8 +33,8 @@
 
 #define LIBNAME "bsdsocket.library"
 #define VERSION 4
-#define REVISION 901
-#define VSTRING "bsdsocket.library 4.901 (30.11.2026) Celeritas"
+#define REVISION 902
+#define VSTRING "bsdsocket.library 4.902 (9.12.2026) Celeritas"
 static const char __attribute__((used)) verstag[] = "$VER: " VSTRING;
 
 /* errno values (Roadshow's sys/errno.h) */
@@ -66,6 +66,7 @@ struct Ctx {
     int32 errsize;
     int32 herr;
     int32 *herrptr;
+    struct Hook *errhook; /* SBTC_ERROR_HOOK: told of every errno/h_errno change */
     uint32 rq[16];
     struct hostent he;
     char *he_aliases[1];
@@ -148,6 +149,17 @@ static void scopy(char *d, const char *s, uint32 max)
 
 /* ---- per-task state ---------------------------------------------------------- */
 
+/* The SBTC_ERROR_HOOK hook runs in the calling task, so a program can keep
+   errno per thread (clib4 does). Native hooks only. */
+static void callerrhook(struct Ctx *c, uint32 action, int32 e)
+{
+    struct Hook *h = c->errhook;
+    if (h && h->h_Entry && IExec->IsNative(h->h_Entry)) {
+        struct ErrorHookMsg m = { sizeof m, action, e };
+        ((uint32(*)(struct Hook *, APTR, APTR))h->h_Entry)(h, NULL, &m);
+    }
+}
+
 static void seterr(struct Ctx *c, int32 e)
 {
     c->err = e;
@@ -160,6 +172,7 @@ static void seterr(struct Ctx *c, int32 e)
             *(int32 *)c->errptr = e;
         }
     }
+    callerrhook(c, EHMA_Set_errno, e);
 }
 
 static void setherr(struct Ctx *c, int32 e)
@@ -168,6 +181,7 @@ static void setherr(struct Ctx *c, int32 e)
     if (c->herrptr) {
         *c->herrptr = e;
     }
+    callerrhook(c, EHMA_Set_h_errno, e);
 }
 
 static inline void call(struct Ctx *c, uint32 op)
@@ -313,6 +327,35 @@ static struct Ctx *findctx(struct Task *me)
     return c->node.mln_Succ ? c : NULL;
 }
 
+/* A task that uses the library without opening it (a program's thread)
+   shares the opener's library base under Roadshow, and with it the errno
+   pointers and the error hook (SBTC_CAN_SHARE_LIBRARY_BASES). Here every
+   task has its own state, so a new one takes them from its parent
+   process. Without that, clib4's threads (curl's in Quasar) never saw
+   errno: a non-blocking connect looked like a failure. */
+static void inherit(struct Ctx *c, struct Task *me)
+{
+    if (me->tc_Node.ln_Type != NT_PROCESS) {
+        return;
+    }
+    uint32 ppid = ((struct Process *)me)->pr_ParentID;
+    if (ppid == 0) {
+        return;
+    }
+    IExec->Disable();
+    for (struct Ctx *p = (struct Ctx *)base->ctxs.mlh_Head; p->node.mln_Succ;
+         p = (struct Ctx *)p->node.mln_Succ) {
+        if (p != c && p->pid == ppid) {
+            c->errptr = p->errptr;
+            c->errsize = p->errsize;
+            c->herrptr = p->herrptr;
+            c->errhook = p->errhook;
+            break;
+        }
+    }
+    IExec->Enable();
+}
+
 /* The calling task's state; made on first use by a task that did not open
    the library itself (Roadshow does not allow that, many programs do it). */
 static struct Ctx *getctx(void)
@@ -323,8 +366,8 @@ static struct Ctx *getctx(void)
         return c;
     }
     c = findctx(me);
-    if (c == NULL) {
-        c = newctx(me);
+    if (c == NULL && (c = newctx(me)) != NULL) {
+        inherit(c, me);
     }
     base->last = c;
     return c;
@@ -1175,14 +1218,20 @@ static int32 APICALL _Socket_SocketBaseTagList(struct SocketIFace *Self, struct 
         case SBTC_LOGSTAT:
             if (!set) *where = 0;
             break;
+        case SBTC_ERROR_HOOK:
+            if (set) c->errhook = (struct Hook *)v; else *where = (uint32)c->errhook;
+            break;
         case SBTC_CAN_SHARE_LIBRARY_BASES:
             if (!set) *where = TRUE;
+            break;
+        case SBTC_HAVE_DNS_API: /* ObtainDomainNameServerList (the host's servers) */
+            if (set) return index + 1;
+            *where = TRUE;
             break;
         case SBTC_HAVE_ROUTING_API:
         case SBTC_HAVE_INTERFACE_API:
         case SBTC_HAVE_MONITORING_API:
         case SBTC_HAVE_STATUS_API:
-        case SBTC_HAVE_DNS_API:
         case SBTC_HAVE_LOCAL_DATABASE_API:
         case SBTC_HAVE_KERNEL_MEMORY_API:
         case SBTC_HAVE_SERVER_API:
@@ -1215,6 +1264,52 @@ static int32 VARARGS68K APICALL _Socket_SocketBaseTags(struct SocketIFace *Self,
     int32 r = _Socket_SocketBaseTagList(Self, tags);
     va_end(ap);
     return r;
+}
+
+/* ---- DNS API -------------------------------------------------------------------- */
+
+/* The list ObtainDomainNameServerList() hands out: one allocation, freed
+   by ReleaseDomainNameServerList(). */
+struct DnsBlock {
+    struct List list;
+    struct DomainNameServerNode node[16];
+    char addr[16][16];
+};
+
+/* The host's DNS servers (the device reads them from the host's own
+   configuration). clib4's resolver asks for this list when
+   DEVS:Internet/name_resolution names no server; Roadshow fills it from
+   DHCP. The guest's sockets are the host's, so these servers, even a
+   host-only one such as 127.0.0.53, are the ones that answer. */
+static struct List *APICALL _Socket_ObtainDomainNameServerList(struct SocketIFace *Self)
+{
+    CTX(NULL);
+    uint32 ns[16];
+    struct DnsBlock *b = IExec->AllocVecTags(sizeof *b, AVT_ClearWithValue, 0, TAG_DONE);
+    if (b == NULL) {
+        seterr(c, E_NOMEM);
+        return NULL;
+    }
+    IExec->NewList(&b->list);
+    args(c, (uint32)ns, sizeof ns, 0, 0, 0, 0);
+    call(c, CN_OP_DNSSERVERS);
+    int32 n = result(c);
+    for (int32 i = 0; i < n && i < 16; i++) {
+        struct DomainNameServerNode *d = &b->node[i];
+        ntoa(ns[i], b->addr[i]);
+        d->dnsn_Size = sizeof *d;
+        d->dnsn_Address = (STRPTR)b->addr[i];
+        d->dnsn_UseCount = 1; /* "dynamic", as servers from DHCP */
+        IExec->AddTail(&b->list, (struct Node *)&d->dnsn_MinNode);
+    }
+    return &b->list;
+}
+
+static void APICALL _Socket_ReleaseDomainNameServerList(struct SocketIFace *Self, struct List *list)
+{
+    if (list) {
+        IExec->FreeVec(list); /* the list is the start of its DnsBlock */
+    }
 }
 
 static int32 APICALL _Socket_GetSocketEvents(struct SocketIFace *Self, uint32 *events)

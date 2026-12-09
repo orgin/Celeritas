@@ -57,7 +57,10 @@ AmigaOS side is the Celeritas `bsdsocket.library` (same interface as
 Roadshow's). No NAT: guest servers listen on the host, and `127.0.0.1` in
 the guest is the host. `host-loopback=off` (default `on`) keeps guest
 programs away from the host's `127.0.0.0/8`. Name lookups run on a host
-thread while the calling task waits.
+thread while the calling task waits. `ObtainDomainNameServerList()` returns
+the host's DNS servers (Linux and macOS: `/etc/resolv.conf`, Windows: the
+adapters' servers; with `host-loopback=off` none on `127.0.0.0/8`), so clib4 programs resolve names without an entry in
+`DEVS:Internet/name_resolution`.
 
 ### celeritas-fs (PCI 1b36:00d0)
 
@@ -196,6 +199,7 @@ diagnosis.
 | `CELERITAS_FUNCS_STATS=1` | at exit: what routine recognition looked at, matched, and its time |
 | `CELERITAS_ACCEL_STATS=1` | where the time of host 2D requests goes |
 | `CELERITAS_FS_STATS=1` | at exit: `celeritas-fs` calls per operation, disk I/O and guest memory time |
+| `CELERITAS_NET_TRACE=file` | every `celeritas-net` call (context, operation, arguments, result, errno) appended to `file` |
 | `CELERITAS_EGL_VERIFY=1` | egl-headless checks its kept screen against full readbacks (to stdout) |
 
 ## AmigaOS programs
