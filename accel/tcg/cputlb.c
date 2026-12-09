@@ -286,6 +286,7 @@ static void tlb_mmu_resize_locked(CPUTLBDesc *desc, CPUTLBDescFast *fast,
 static void tlb_mmu_flush_locked(CPUTLBDesc *desc, CPUTLBDescFast *fast)
 {
     desc->n_used_entries = 0;
+    desc->cel_class_mask = 0;
     desc->large_page_addr = -1;
     desc->large_page_mask = -1;
     desc->vindex = 0;
@@ -641,10 +642,33 @@ static void tlb_class_grow_locked(CPUState *cpu, int mmu_idx, int64_t now)
     tlb_mmu_flush_locked(desc, fast);
 }
 
+/*
+ * CELERITAS_TLB_CLASSES_CHECK=1: classes known to be empty are scanned all
+ * the same, and entries found there counted (printed at exit; must be 0)
+ */
+static struct {
+    int check;
+    uint64_t skipped, wrong;
+} cls_check;
+
+static void cls_check_dump(void)
+{
+    fprintf(stderr, "celeritas tlb classes: %" PRIu64 " empty class passes skipped, %" PRIu64
+            " entries found in them\n", cls_check.skipped, cls_check.wrong);
+}
+
 void tlb_flush_page_classes(CPUState *cpu, uint64_t classes)
 {
     int64_t now = get_clock_realtime();
     const unsigned nclass = 1u << TLB_CLASS_BITS;
+
+    if (unlikely(cls_check.check == 0)) {
+        const char *e = getenv("CELERITAS_TLB_CLASSES_CHECK");
+        cls_check.check = e && *e == '1' ? 1 : -1;
+        if (cls_check.check > 0) {
+            atexit(cls_check_dump);
+        }
+    }
 
     assert_cpu_is_self(cpu);
     if (!classes) {
@@ -696,9 +720,22 @@ void tlb_flush_page_classes(CPUState *cpu, uint64_t classes)
         if (now > d->window_begin_ns + 100 * 1000 * 1000) {
             tlb_window_reset(d, now, d->n_used_entries);
         }
-        /* the table index is the low bits of the page number */
+        /*
+         * the table index is the low bits of the page number. A class with
+         * no fill since its last flush holds nothing, in the table or the
+         * victim table (an entry moves only within its index): its 64
+         * scattered entries need no look. That is the usual case: 72% of
+         * the class passes in a Workbench drawer run found nothing.
+         */
+        uint64_t skip = classes & ~d->cel_class_mask;
+        uint64_t scan = cls_check.check > 0 ? classes : classes & ~skip;
+        cls_check.skipped += ctpop64(skip);
+        d->cel_class_mask &= ~classes;
+        if (!scan) {
+            continue; /* nor any victim entry of these classes */
+        }
         for (unsigned c = 0; c < nclass; c++) {
-            if (!((classes >> c) & 1)) {
+            if (!((scan >> c) & 1)) {
                 continue;
             }
             for (size_t i = c; i < n; i += nclass) {
@@ -706,6 +743,7 @@ void tlb_flush_page_classes(CPUState *cpu, uint64_t classes)
                 if (!tlb_entry_is_empty(e)) {
                     memset(e, -1, sizeof(*e));
                     tlb_n_used_entries_dec(cpu, midx);
+                    cls_check.wrong += (skip >> c) & 1;
                 }
             }
         }
@@ -717,6 +755,7 @@ void tlb_flush_page_classes(CPUState *cpu, uint64_t classes)
                 if (a[j] != (uint64_t)-1 &&
                     ((classes >> ((a[j] >> TARGET_PAGE_BITS) & (nclass - 1))) & 1)) {
                     hit = true;
+                    cls_check.wrong += (skip >> ((a[j] >> TARGET_PAGE_BITS) & (nclass - 1))) & 1;
                 }
             }
             if (hit) {
@@ -1383,6 +1422,8 @@ void tlb_set_page_full(CPUState *cpu, int mmu_idx,
 
     copy_tlb_helper_locked(te, &tn);
     tlb_n_used_entries_inc(cpu, mmu_idx);
+    /* a victim moved out above came from the same index: the same class */
+    tlb->d[mmu_idx].cel_class_mask |= 1ull << (index & 63);
     qemu_spin_unlock(&tlb->c.lock);
     if (fastmem_on) {
         fastmem_fill(cpu, mmu_idx, addr_page, &tn, full);

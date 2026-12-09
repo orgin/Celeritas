@@ -5980,6 +5980,17 @@ static inline void get_fpr(TCGv_i64 dst, int regno)
     tcg_gen_ld_i64(dst, tcg_env, fpr_offset(regno));
 }
 
+static bool cel_fpr_dw1(DisasContext *ctx)
+{
+    static int keep = -1;
+
+    if (keep < 0) {
+        const char *e = getenv("CELERITAS_FPRDW1");
+        keep = e && *e == '1';
+    }
+    return keep || !ctx || (ctx->insns_flags2 & PPC2_VSX);
+}
+
 static inline void set_fpr(int regno, TCGv_i64 src)
 {
     tcg_gen_st_i64(src, tcg_env, fpr_offset(regno));
@@ -5989,8 +6000,13 @@ static inline void set_fpr(int regno, TCGv_i64 src)
      * most (if not all) real hardware were setting the result to 0.
      * Starting at ISA v3.1, the result for doubleword 1 is now defined
      * to be 0.
+     * Celeritas: a CPU without VSX cannot read doubleword 1 of VSRs 0-31,
+     * so the store is left out there (CELERITAS_FPRDW1=1 keeps it).
      */
-    tcg_gen_st_i64(tcg_constant_i64(0), tcg_env, vsr64_offset(regno, false));
+    if (cel_fpr_dw1(cel_ctx)) {
+        tcg_gen_st_i64(tcg_constant_i64(0), tcg_env,
+                       vsr64_offset(regno, false));
+    }
 }
 
 /*

@@ -87,7 +87,12 @@ enum {
     CN_OP_DUP,           /* fd, wanted fd (-1: lowest free) -> fd */
     CN_OP_RELEASE,       /* fd, id (-1: a new one), keep a copy -> id */
     CN_OP_OBTAIN,        /* id -> fd (the socket moves to this context) */
+    CN_OP_DNSSERVERS,    /* out, outlen -> number of IPv4 name servers */
 };
+
+/* CN_OP_DNSSERVERS output: the host's DNS servers, 4 bytes each (network
+   order), at most outlen / 4 of them. The guest's sockets are the host's,
+   so a host-only resolver such as 127.0.0.53 is reachable too. */
 
 /* CN_OP_RESOLVE output: count IPv4 addresses (4 bytes each, network
    order), then the official name, NUL-terminated. */

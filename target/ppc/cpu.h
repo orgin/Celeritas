@@ -1369,6 +1369,14 @@ struct CPUArchState {
     float_status vec_status;
     float_status fp_status; /* Floating point execution context */
     target_ulong fpscr;     /* Floating point status and control register */
+    /*
+     * Celeritas lazy FPSCR (fpu_hardfloat.c.inc): the last fast FP operation
+     * whose FI, FPRF and inexact flag are not yet in fpscr/fp_status
+     * (0 = none; else op + 1), its operands and its result.
+     */
+    uint32_t hf_lz_op;
+    uint64_t hf_lz_in[3];
+    uint64_t hf_lz_res;
 
     /* Internal devices resources */
     ppc_tb_t *tb_env;      /* Time base and decrementer */

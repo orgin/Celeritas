@@ -11,17 +11,17 @@ changes (and real machines):
 | mp3 | mpg123 `-t` decoding `bench.mp3` (240 s of generated sound, 192 kbit/s CBR, CC0) | seconds |
 | drawers | ARexx: Workbench opens and closes ten drawers ten times, until drawn | seconds |
 | odyssey | Odyssey 4.1 loading a saved Wikipedia page from a local web server, until drawn | seconds |
-| altivec | `avbench bench` (`amigaos/bench/altivec`): 25 AltiVec kernels, each best of 3; G4 guests only (`altivec-scalar`: their scalar versions, `av-*`: each kernel) | seconds |
+| altivec | `avbench bench` (`bench/altivec`): 25 AltiVec kernels, each best of 3; G4 guests only (`altivec-scalar`: their scalar versions, `av-*`: each kernel) | seconds |
 
 `gcc2`, `drawers2` and `odyssey2` repeat the workload right after the first
 run in the same boot: the first run includes translating the guest code
 (cold), the repeat shows the steady state (warm). The harness runs both;
 the guest script's default (what testers run) is the cold set.
 
-The guest side lives in `amigaos/bench/cpubench` (`build.sh` builds it into
-`amigaos/bench/cpubench/build`). Every workload is timed inside the guest by
+The guest side lives in `bench/cpubench/guest` (`build.sh` builds it into
+`bench/cpubench/guest/build`). Every workload is timed inside the guest by
 `benchtime`, the same way on emulators and on real machines; see
-`amigaos/bench/cpubench/README.amiga` for how the "until drawn" part works.
+`bench/cpubench/guest/README.amiga` for how the "until drawn" part works.
 
 ## Running it on emulators
 
@@ -32,11 +32,11 @@ the mean, the standard deviation, the change against the first variant and,
 for workloads with a native counterpart, the distance to the host.
 
 ```
-amigaos/bench/cpubench/build.sh
-cp tools/cpubench/example.ini ~/my-cpubench.ini   # fill in the hooks
-tools/cpubench/cpubench.py ~/my-cpubench.ini
-tools/cpubench/cpubench.py ~/my-cpubench.ini --table cpubench-results.txt
-tools/cpubench/cpubench.py ~/my-cpubench.ini --variant new=build/qemu-system-ppc --rounds 1
+bench/cpubench/guest/build.sh
+cp bench/cpubench/example.ini ~/my-cpubench.ini   # fill in the hooks
+bench/cpubench/cpubench.py ~/my-cpubench.ini
+bench/cpubench/cpubench.py ~/my-cpubench.ini --table cpubench-results.txt
+bench/cpubench/cpubench.py ~/my-cpubench.ini --variant new=build/qemu-system-ppc --rounds 1
 ```
 
 The machine-specific parts are shell hooks in the INI file:
@@ -56,6 +56,7 @@ The machine-specific parts are shell hooks in the INI file:
 - `setup`: optional; one line describing the machine (load, which QEMU runs
   the guest, ...), logged before and after the run. A setup that changed
   in between makes the run invalid.
+- `steal` and `steal_limit`: host interference (below).
 - `native`: the native host numbers for the table (below).
 - `kit_drawer` and `kit`: optional, the real-hardware testers' own ARexx
   scripts, run in the same boot after the other workloads and shown as
@@ -71,6 +72,28 @@ The machine-specific parts are shell hooks in the INI file:
 The guest needs gcc 8.3.0 with the SDK, mpg123 and Odyssey 4.1 installed, and
 the page served at the URL (10.0.2.2 is the host in QEMU's user-mode network;
 `python3 -m http.server 8180` in the saved page's directory serves it).
+
+## Host interference (steal)
+
+On a virtual machine, other load on its host takes CPU time from the
+vCPUs: the guest's numbers vary with it. Every workload runs as its own
+guest command, and the harness reads the steal time of the machine that
+runs QEMU around it (`steal = local`: this machine's `/proc/stat`, the
+default; a shell command for another machine; `off` on bare metal). Each
+counted result gets a `STEAL round variant workload percent` line in the
+results file (percent of one CPU, all CPUs summed), and the table shows the
+highest one per cell (`st≤1.2%`).
+
+A workload whose steal was above `steal_limit` (default 2.5%) is not
+counted (a `# ... not counted, rerun` line). After the rounds, the variant
+boots once more for just those workloads (with the first run in front
+of a repeat: gcc before gcc2), and that result counts whatever its steal.
+Boot times are reported only. `--steal-limit 0` turns the reruns off for
+one run; steal is still recorded.
+
+Steal shows CPU time taken by the host, not every kind of interference (a
+busy host can also lower the clock or evict caches), so a quiet host is
+still the better fix.
 
 ## Native numbers
 

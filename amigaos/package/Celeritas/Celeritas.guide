@@ -1,5 +1,5 @@
 @database Celeritas.guide
-@$VER: Celeritas.guide 1.2 (4.12.2026)
+@$VER: Celeritas.guide 1.4 (9.12.2026)
 @author "orgin"
 @(c) "Celeritas contributors, GPL-2.0-or-later"
 @wordwrap
@@ -25,6 +25,7 @@ keeps booting there.
   @{" Network                   " link Network}
   @{" File system               " link FileSystem}
   @{" Graphics and Vividus      " link Graphics}
+  @{" Shared clipboard          " link Clipboard}
   @{" celeritasprobe            " link Probe}
   @{" Troubleshooting           " link Troubleshooting}
   @{" Uninstalling              " link Uninstalling}
@@ -48,7 +49,7 @@ Celeritas works in three layers. You can stop after any of them.
 @{b}2. The Celeritas devices@{ub} (options on the QEMU command line)
    celeritas-accel  memory copies and fills, 2D drawing, encryption,
                     JPEG/PNG decoding, zlib and archive unpacking
-                    done by the PC
+                    done by the PC; the clipboard shared with the PC
    celeritas-net    the Amiga's sockets are the PC's sockets
    celeritas-fs     the file system of your disks done by the PC
 
@@ -62,6 +63,7 @@ What happens when something is missing:
    No celdt.library: jpeg.datatype, png.datatype and z.library work as
    before.
    No celxad.library: xadmaster.library unpacks archives as before.
+   No celclip: the Amiga's clipboard stays its own, as before.
    No celeritas-net or Celeritas bsdsocket.library: Roadshow starts as
    before, on the emulated network card.
    No celeritas-fs or celfs.kmod: FastFileSystem serves your disks, as
@@ -90,16 +92,16 @@ optional.
 Double-click @{b}Install@{ub} in this drawer. The Installer:
 
   - copies bsdsocket.library, celaccel.library, celdt.library and
-    celxad.library to SYS:Celeritas, and CelProbe and celeritasprobe to C:;
-  - changes two startup files once (recommended), keeping the originals
+    celxad.library to SYS:Celeritas, and CelProbe, celeritasprobe and
+    celclip to C:;
+  - changes the startup files once (recommended), keeping the originals
     as S:Startup-Sequence.pre-celeritas and S:Network-Startup.pre-celeritas:
       S:Startup-Sequence runs C:CelProbe before the DOS drivers are
       mounted, so the Celeritas bsdsocket.library is loaded before any
       handler (an SFTP or WebDAV handler mounted at boot) opens one;
       in S:Network-Startup, Roadshow (AddNetInterface) only starts when
-      there is no Celeritas network device;
-  - optionally adds celfs.kmod to SYS:Kickstart (see
-    @{"Kickstart" link Kickstart});
+      there is no Celeritas network device; S:User-Startup starts celclip
+      (@{"Shared clipboard" link Clipboard});
   - optionally copies this guide to SYS:Documentation/Celeritas.
 
 Installing again updates the files and changes only what is not done yet.
@@ -184,11 +186,6 @@ It adds celfs.kmod and the line "MODULE Kickstart/celfs.kmod" right after
 "MODULE Kickstart/fastfilesystem" in the Kicklayout. Then boot with
 -initrd Kickstart-celeritas.zip.
 
-@{b}A Kickstart booted from SYS:Kickstart@{ub}: the Installer can do it (option
-"celfs in SYS:Kickstart"): it copies celfs.kmod there and adds the same line
-to SYS:Kickstart/Kicklayout, keeping the original as
-SYS:Kickstart/Kicklayout.pre-celeritas.
-
 @endnode
 @node Network "Network"
 
@@ -204,6 +201,8 @@ unmodified.
   - Add host-loopback=off to keep Amiga programs away from services on
     the PC's 127.0.0.0/8 (-device celeritas-net,host-loopback=off).
   - IPv4 TCP, UDP and ICMP echo (ping).
+  - Names are looked up with the PC's own DNS servers; nothing needs to
+    be entered in DEVS:Internet/name_resolution.
 
 Without the device, Roadshow starts as before on the emulated network
 card; the installed startup files take care of that.
@@ -247,6 +246,38 @@ uses:
   - faster screen updates and virtio notifications.
 
 Without Vividus these simply go unused.
+
+@endnode
+@node Clipboard "Shared clipboard"
+
+@{b}Shared clipboard@{ub}
+
+@{b}C:celclip@{ub} shares the Amiga's clipboard (unit 0) with the PC's,
+through celeritas-accel. Text copied on the PC can be pasted on the Amiga,
+and text copied on the Amiga can be pasted on the PC.
+
+  - With the SDL window (-display sdl, on Linux, Windows and macOS) it is
+    the clipboard of your desktop.
+  - With VNC it is the VNC viewer's clipboard, if the viewer supports the
+    extended clipboard (TigerVNC, for example).
+
+The installation starts it at boot: S:User-Startup gets
+"Run >NIL: C:celclip". Without the Celeritas device it quits at once, so
+the line does no harm on other QEMUs or real hardware.
+
+  celclip         start it (a second start does nothing)
+  celclip QUIT    stop the running one (Ctrl-C or Break work too)
+
+Only text is shared, up to 1 MB. The PC's side is UTF-8; on the Amiga the
+text is in the system's character set (Locale/Font prefs; ISO-8859-1 when
+none is set). Characters the Amiga's set does not have become look-alikes
+where there is one (the euro sign is "EUR" in ISO-8859-1, but the real
+sign in ISO-8859-15; typographic quotes and dashes become ' " -) and "?"
+otherwise. Line ends become LF on the Amiga. An empty clipboard on one side
+does not empty the other.
+
+To keep the clipboards apart, start QEMU with CELERITAS_CLIPBOARD=0 in the
+environment, or remove the celclip line from S:User-Startup.
 
 @endnode
 @node Probe "celeritasprobe"
@@ -305,8 +336,9 @@ starts, to see whether it is involved; see @{"More information" link More}.
 Double-click @{b}Install@{ub} and choose "Uninstall Celeritas", or type
 @{b}CelInstall UNINSTALL@{ub} in a Shell in this drawer. It restores
 S:Startup-Sequence, S:Network-Startup and SYS:Kickstart/Kicklayout from the
-copies kept at installation, and removes SYS:Celeritas, C:CelProbe,
-C:celeritasprobe, SYS:Kickstart/celfs.kmod and this guide.
+copies kept at installation, takes the celclip lines out of
+S:User-Startup, and removes SYS:Celeritas, C:CelProbe, C:celeritasprobe,
+C:celclip, SYS:Kickstart/celfs.kmod and this guide.
 
 @endnode
 @node Files "The files in this archive"
@@ -327,6 +359,7 @@ C:celeritasprobe, SYS:Kickstart/celfs.kmod and this guide.
   C/CelProbe               loads the libraries at boot, each only when its
                            device is there
   C/celeritasprobe         status and benchmarks
+  C/celclip                the clipboard shared with the PC
   Kickstart/celfs.kmod     the Celeritas file system
 
 Every program and library carries a version string: type
@@ -354,6 +387,19 @@ software under the GNU General Public License, version 2 or later.
 @node History "History"
 
 @{b}History@{ub}
+
+@{b}1.4 (9.12.2026)@{ub}
+  bsdsocket.library 4.902: programs built with clib4 that use threads
+  (Quasar and other curl programs) now connect on celeritas-net, also
+  with https; the PC's DNS servers are handed to the Amiga, so name
+  lookups work without an entry in name_resolution.
+
+@{b}1.3 (9.12.2026)@{ub}
+  celclip 1.0: the clipboard shared with the PC (text, through the SDL
+  window or a VNC viewer), started from S:User-Startup. CelInstall 1.6:
+  uninstalling also stops celclip; the "celfs in SYS:Kickstart" option is
+  gone (under QEMU the Kickstart comes from a zip on the PC; uninstalling
+  still removes what older versions put there).
 
 @{b}1.2 (4.12.2026)@{ub}
   celxad.library 1.0: LhA, LZX, Zip and gzip archives unpacked by the PC

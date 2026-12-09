@@ -2085,3 +2085,5 @@ restored util/filemonitor-stub.c
 restored util/oslib-win32.c
 restored util/qemu-thread-win32.c
 restored version.rc
+# 2026-12-09, the macOS host audio backend (host audio, celeritas-accel version 10):
+restored audio/coreaudio.m

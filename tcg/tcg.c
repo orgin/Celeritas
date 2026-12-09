@@ -781,21 +781,29 @@ static void new_pool_l8(TCGContext *s, int rtype, tcg_insn_unit *label,
 static void tcg_out_fm_sites(TCGContext *s, int n, uint32_t (*site)[FM_SITE_WORDS])
 {
     TranslationBlock *tb = s->gen_tb;
+    uint8_t *p;
 
     tb->fm_nsites = 0;
     tb->fm_sites = 0;
     if (!n) {
         return;
     }
-    while ((uintptr_t)s->code_ptr & 3) {
-        *s->code_ptr++ = 0; /* only runs for 1-byte insn units (x86 hosts) */
+    /*
+     * Byte by byte, for every size of tcg_insn_unit: tcg_out8() exists only
+     * where the unit is a byte, and code_ptr arithmetic counts units.
+     */
+    p = (uint8_t *)s->code_ptr;
+    while ((uintptr_t)p & 3) {
+        *p++ = 0;
     }
+    s->code_ptr = (tcg_insn_unit *)p;
     tb->fm_sites = tcg_current_code_size(s);
     tb->fm_nsites = n;
     for (int i = 0; i < n; i++) {
-        memcpy(s->code_ptr, site[i], sizeof(site[i]));
-        s->code_ptr += sizeof(site[i]);
+        memcpy(p, site[i], sizeof(site[i]));
+        p += sizeof(site[i]);
     }
+    s->code_ptr = (tcg_insn_unit *)p;
 }
 
 static int tcg_out_ldst_finalize(TCGContext *s)

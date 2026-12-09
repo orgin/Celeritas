@@ -34,7 +34,7 @@
 #include <math.h>
 #include <proto/exec.h>
 #include <proto/dos.h>
-#include "../../guest/eclock.h"
+#include "../../amigaos/guest/eclock.h"
 #include "avbench.h"
 
 static const char version[] __attribute__((used)) = "$VER: avbench 1.0 (05.12.2026)";

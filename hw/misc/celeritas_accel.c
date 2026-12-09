@@ -27,6 +27,7 @@
 #include "hw/misc/celeritas_crypto.h"
 #include "hw/misc/celeritas_image.h"
 #include "hw/misc/celeritas_xad.h"
+#include "hw/misc/celeritas_clip.h"
 #include <zlib.h>
 #include "system/physmem.h"
 #include "exec/translation-block.h"
@@ -42,6 +43,7 @@ struct CAState {
     PCIDevice parent_obj;
     MemoryRegion mmio;      /* BAR0: COPY, BLIT and the read-only registers, without the BQL */
     MemoryRegion mmio_reg;  /* REGION, under the BQL (over mmio) */
+    MemoryRegion mmio_clip; /* CLIP and CLIPSEQ, under the BQL (over mmio) */
     uint64_t copies, refused, bytes, slow, fills;
     /* host 2D: board memories (regions), see celeritas_accel.h */
     struct CARegion2D {
@@ -868,6 +870,47 @@ static const MemoryRegionOps ca_reg_ops = {
     .impl = { .min_access_size = 4, .max_access_size = 4 },
 };
 
+/* the shared clipboard (CA_REG_CLIP, CA_REG_CLIPSEQ), under the BQL */
+static void ca_clip_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
+{
+    CPUState *cpu = current_cpu;
+    uint32_t m[CA_CL_WORDS];
+    if (addr != CA_REG_CLIP - CA_REG_CLIP || !cpu || !req_io(cpu, val, m, CA_CL_WORDS, false)) {
+        return;
+    }
+    uint32_t st = CA_REFUSED, len = m[CA_CL_LEN];
+    if (m[CA_CL_OP] == CA_CLOP_GET && ccl_enabled()) {
+        uint32_t n, seq;
+        const uint8_t *p = ccl_text(&n, &seq);
+        m[CA_CL_SEQ] = seq;
+        m[CA_CL_LEN] = n;
+        if (n <= CA_CL_MAX && n <= len && (n == 0 || guest_rw(cpu, m[CA_CL_BUF], (uint8_t *)p, n, true))) {
+            st = CA_DONE;
+        }
+    } else if (m[CA_CL_OP] == CA_CLOP_SET && ccl_enabled() && len <= CA_CL_MAX) {
+        g_autofree uint8_t *b = g_try_malloc(len + 1);
+        if (b && (len == 0 || guest_rw(cpu, m[CA_CL_BUF], b, len, false)) && ccl_set(b, len) == 0) {
+            st = CA_DONE;
+        }
+        m[CA_CL_SEQ] = ccl_seq();
+    }
+    m[CA_CL_STATUS] = st;
+    req_io(cpu, val, m, CA_CL_WORDS, true);
+}
+
+static uint64_t ca_clip_read(void *opaque, hwaddr addr, unsigned size)
+{
+    return addr == CA_REG_CLIPSEQ - CA_REG_CLIP ? ccl_seq() : 0;
+}
+
+static const MemoryRegionOps ca_clip_ops = {
+    .read = ca_clip_read,
+    .write = ca_clip_write,
+    .endianness = DEVICE_BIG_ENDIAN,
+    .valid = { .min_access_size = 4, .max_access_size = 4 },
+    .impl = { .min_access_size = 4, .max_access_size = 4 },
+};
+
 static uint64_t ca_read(void *opaque, hwaddr addr, unsigned size)
 {
     switch (addr) {
@@ -878,7 +921,8 @@ static uint64_t ca_read(void *opaque, hwaddr addr, unsigned size)
     case CA_REG_CAPS:
         return CA_CAP_COPY | CA_CAP_FILL | (tcg_enabled() ? CA_CAP_2D : 0) |
                (tcg_enabled() && ccr_available() ? CA_CAP_CRYPTO : 0) | (cim_available() && env_on("CELERITAS_IMAGE") ? CA_CAP_IMAGE : 0) |
-               (env_on("CELERITAS_ZLIB") ? CA_CAP_ZLIB : 0) | (env_on("CELERITAS_XAD") ? CA_CAP_XAD : 0);
+               (env_on("CELERITAS_ZLIB") ? CA_CAP_ZLIB : 0) | (env_on("CELERITAS_XAD") ? CA_CAP_XAD : 0) |
+               (ccl_enabled() ? CA_CAP_CLIP : 0);
     }
     return 0;
 }
@@ -986,6 +1030,9 @@ static void ca_realize(PCIDevice *dev, Error **errp)
     memory_region_enable_lockless_io(&s->mmio);
     memory_region_init_io(&s->mmio_reg, OBJECT(s), &ca_reg_ops, s, "celeritas-accel-region", 4);
     memory_region_add_subregion_overlap(&s->mmio, CA_REG_REGION, &s->mmio_reg, 1);
+    memory_region_init_io(&s->mmio_clip, OBJECT(s), &ca_clip_ops, s, "celeritas-accel-clip", 8);
+    memory_region_add_subregion_overlap(&s->mmio, CA_REG_CLIP, &s->mmio_clip, 1);
+    ccl_init();
     pci_register_bar(dev, 0, PCI_BASE_ADDRESS_SPACE_MEMORY, &s->mmio);
     s->listener = (MemoryListener) {
         .name = "celeritas-accel",
@@ -1050,7 +1097,7 @@ static void ca_class_init(ObjectClass *klass, const void *data)
     k->device_id = CA_DEVICE_ID;
     k->revision = 1;
     k->class_id = PCI_CLASS_OTHERS;
-    dc->desc = "Celeritas accelerator (memory copies and fills, 2D drawing, encryption, JPEG/PNG decoding and zlib done by the host)";
+    dc->desc = "Celeritas accelerator (memory copies and fills, 2D drawing, encryption, JPEG/PNG decoding, zlib and archives done by the host; shared clipboard)";
     dc->vmsd = &ca_vmstate;
     set_bit(DEVICE_CATEGORY_MISC, dc->categories);
 }

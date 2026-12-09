@@ -12,8 +12,13 @@
 
 
 # Celeritas socket device
-system_ss.add(when: 'CONFIG_CELERITAS_NET', if_true: files('celeritas_net.c'))
-system_ss.add(when: 'CONFIG_CELERITAS_ACCEL', if_true: [files('celeritas_accel.c', 'celeritas_2d.c', 'celeritas_crypto.c', 'celeritas_image.c', 'celeritas_xad.c'), zlib])
+# the host's DNS servers come from iphlpapi (GetNetworkParams) on Windows
+celeritas_net_deps = []
+if host_os == 'windows'
+  celeritas_net_deps += cc.find_library('iphlpapi', required: true)
+endif
+system_ss.add(when: 'CONFIG_CELERITAS_NET', if_true: [files('celeritas_net.c'), celeritas_net_deps])
+system_ss.add(when: 'CONFIG_CELERITAS_ACCEL', if_true: [files('celeritas_accel.c', 'celeritas_2d.c', 'celeritas_clip.c', 'celeritas_crypto.c', 'celeritas_image.c', 'celeritas_xad.c'), zlib])
 # host crypto (celeritas-accel version 3) needs the host's libcrypto; without
 # it the device works as before and reports no crypto
 celeritas_libcrypto = dependency('libcrypto', required: false, method: 'pkg-config')

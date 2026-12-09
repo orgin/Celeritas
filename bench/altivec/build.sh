@@ -5,9 +5,9 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 set -e
 A=$(dirname "$(readlink -f "$0")")
-R=$(dirname "$(dirname "$(dirname "$A")")")
+R=$(dirname "$(dirname "$A")")
 mkdir -p "$A/build"
-nice -n 19 docker run --rm -u "$(id -u):$(id -g)" -v "$R:/r" -w /r/amigaos/bench/altivec \
+nice -n 19 docker run --rm -u "$(id -u):$(id -g)" -v "$R:/r" -w /r/bench/altivec \
   walkero/amigagccondocker:os4-gcc15-3.7.0 sh -c '
 set -e
 export PATH=/opt/ppc-amigaos/bin:$PATH

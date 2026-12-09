@@ -34,6 +34,7 @@ The register layout is in `include/hw/misc/celeritas_accel.h`.
 | 6 | JPEG and PNG decoding (`CA_REG_IMAGE`), with libjpeg and libpng | celdt.library (jpeg.datatype, png.datatype) |
 | 7 | zlib decompression (`CA_REG_ZLIB`) | celdt.library (z.library's Uncompress/Uncompress2) |
 | 8 | archive decoding (`CA_REG_XAD`): LhA lh4-lh7, LZX, deflate (Zip, gzip), with zlib | celxad.library (xadmaster.library's LhA, LZX, Zip and GZip clients) |
+| 9 | shared clipboard (`CA_REG_CLIP`, `CA_REG_CLIPSEQ`): UTF-8 text up to 1 MB, both ways, as a peer of QEMU's clipboard (the SDL window's desktop, VNC viewers with the extended clipboard) | celclip |
 
 Capabilities depend on the build: crypto needs libcrypto, pictures need
 libjpeg and libpng. The device reports what it has (`CA_REG_CAPS`), and the
@@ -56,7 +57,10 @@ AmigaOS side is the Celeritas `bsdsocket.library` (same interface as
 Roadshow's). No NAT: guest servers listen on the host, and `127.0.0.1` in
 the guest is the host. `host-loopback=off` (default `on`) keeps guest
 programs away from the host's `127.0.0.0/8`. Name lookups run on a host
-thread while the calling task waits.
+thread while the calling task waits. `ObtainDomainNameServerList()` returns
+the host's DNS servers (Linux and macOS: `/etc/resolv.conf`, Windows: the
+adapters' servers; with `host-loopback=off` none on `127.0.0.0/8`), so clib4 programs resolve names without an entry in
+`DEVS:Internet/name_resolution`.
 
 ### celeritas-fs (PCI 1b36:00d0)
 
@@ -171,11 +175,13 @@ diagnosis.
 | `CELERITAS_TB_SITES=0` | all jump site caches |
 | `CELERITAS_TB_SITES_DIRECT=0` | the caches on direct branches to another page |
 | `CELERITAS_TB_TABLE=0` | the shared jump table |
+| `CELERITAS_TB_REVALIDATE=0` | reusing a known block after a tlbie of its TLB class without the hash table lookup (`=check`: both, differences counted at exit) |
 | `CELERITAS_FUNCS=0` | routine recognition |
 | `CELERITAS_VIRTIO_FASTNOTIFY=0` | virtio notifications without the global lock |
 | `CELERITAS_IMAGE=0` | picture decoding (`celeritas-accel` reports none) |
 | `CELERITAS_XAD=0` | archive decoding (`celeritas-accel` reports none) |
 | `CELERITAS_ZLIB=0` | zlib decompression (`celeritas-accel` reports none) |
+| `CELERITAS_CLIPBOARD=0` | the shared clipboard: `celeritas-accel` reports none, and the SDL window leaves the desktop's clipboard alone |
 | `CELERITAS_ACCEL_TLB=0` | the fast guest-memory path of `celeritas-accel` |
 | `CELERITAS_NET_NODELAY=0` | TCP_NODELAY on `celeritas-net` sockets (on by default; the guest can still change it per socket) |
 | `CELERITAS_NET_SPIN_US=n` | (not on/off) how long `celeritas-net` waits for a fast reply before using an interrupt, default 200 µs; 0 never waits |
@@ -189,9 +195,11 @@ diagnosis.
 | `CELERITAS_TB_STATS=1` | at exit: why jump site caches missed (empty, other target, invalid block, TLB flush) |
 | `CELERITAS_TB_STATS_DIR=dir` | with the above: when a file `dir/tbdump.req` exists, the jumps that miss most (guest addresses) are written to `dir/tbdump.txt` |
 | `CELERITAS_TB_TRACE_FROM=addr` | with the above: the targets of the jump at guest address `addr` (hex), first 300 misses |
+| `CELERITAS_TLB_CLASSES_CHECK=1` | at exit: class flushes skipped because the class was empty, and entries found there all the same (must be 0) |
 | `CELERITAS_FUNCS_STATS=1` | at exit: what routine recognition looked at, matched, and its time |
 | `CELERITAS_ACCEL_STATS=1` | where the time of host 2D requests goes |
 | `CELERITAS_FS_STATS=1` | at exit: `celeritas-fs` calls per operation, disk I/O and guest memory time |
+| `CELERITAS_NET_TRACE=file` | every `celeritas-net` call (context, operation, arguments, result, errno) appended to `file` |
 | `CELERITAS_EGL_VERIFY=1` | egl-headless checks its kept screen against full readbacks (to stdout) |
 
 ## AmigaOS programs
@@ -207,6 +215,7 @@ The AmigaOS parts and test programs are listed with their versions in
 | `celxad.library` | host unpacking of LhA, LZX, Zip and gzip archives for xadmaster.library 13.2 |
 | `celfs.kmod` | the file system for `celeritas-fs` (in the Kickstart) |
 | `CelProbe` | loads the libraries at boot |
+| `celclip [QUIT]` | shares the clipboard (unit 0) with the host; started from S:User-Startup, quits at once without the device |
 | `CelInstall` | installs/uninstalls the parts |
 | `celeritasprobe [BENCHMARK] [DIR=drawer]` | status and benchmarks |
 

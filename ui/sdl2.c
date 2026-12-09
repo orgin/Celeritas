@@ -255,12 +255,14 @@ static void sdl_update_caption(struct sdl2_console *scon)
     }
 
     if (qemu_name) {
-        snprintf(win_title, sizeof(win_title), "QEMU (%s-%d)%s", qemu_name,
+        snprintf(win_title, sizeof(win_title),
+                 "Celeritas for AmigaOS4 (%s-%d)%s", qemu_name,
                  scon->idx, status);
-        snprintf(icon_title, sizeof(icon_title), "QEMU (%s)", qemu_name);
+        snprintf(icon_title, sizeof(icon_title),
+                 "Celeritas for AmigaOS4 (%s)", qemu_name);
     } else {
-        snprintf(win_title, sizeof(win_title), "QEMU%s", status);
-        snprintf(icon_title, sizeof(icon_title), "QEMU");
+        snprintf(win_title, sizeof(win_title), "Celeritas for AmigaOS4%s", status);
+        snprintf(icon_title, sizeof(icon_title), "Celeritas for AmigaOS4");
     }
 
     if (scon->real_window) {
@@ -669,6 +671,7 @@ static void handle_windowevent(SDL_Event *ev)
         sdl2_redraw(scon);
         break;
     case SDL_WINDOWEVENT_FOCUS_GAINED:
+        sdl2_clipboard_check(); /* text copied on the host meanwhile */
         /* fall through */
     case SDL_WINDOWEVENT_ENTER:
         if (!gui_grab && (qemu_input_is_absolute(scon->dcl.con) || absolute_enabled)) {
@@ -774,6 +777,9 @@ void sdl2_poll_events(struct sdl2_console *scon)
             break;
         case SDL_WINDOWEVENT:
             handle_windowevent(ev);
+            break;
+        case SDL_CLIPBOARDUPDATE:
+            sdl2_clipboard_check();
             break;
         default:
             break;
@@ -1061,6 +1067,8 @@ static void sdl2_display_init(DisplayState *ds, DisplayOptions *o)
     if (gui_fullscreen) {
         sdl_grab_start(&sdl2_console[0]);
     }
+
+    sdl2_clipboard_init();
 
     atexit(sdl_cleanup);
 
