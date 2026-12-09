@@ -1,0 +1,43 @@
+# Celeritas FPU exactness tests
+
+Celeritas runs PowerPC floating point on the host FPU where the result,
+FPSCR and softfloat flags are provably the same as QEMU's softfloat
+(`target/ppc/fpu_hardfloat.c.inc`). These tools check that claim.
+
+## hftest (host)
+
+    sh build.sh BUILD_DIR      # a ppc-softmmu build of this tree
+    ./hftest [MILLIONS]        # default 10
+
+Runs random operations (all arithmetic forms, frsp, fctiw[z], fcmpu, with
+special values and every exponent range) three ways: the hardfloat helpers,
+the hardfloat helpers in check mode, and plain softfloat. It compares
+results, FPSCR and flags after an FPSCR sync. Half the cases run another
+operation first, so a lazy FPSCR record is pending when the operation
+starts. That covers the lazy path and its softfloat replay of records whose
+operands are outside the eager band. It prints per-operation fast and lazy
+rates; the last line must say `0 mismatches`.
+
+## fpscrtest (guest)
+
+    sh build-guest.sh          # AmigaOS 4 binary in build/
+    fpscrtest [ITERATIONS] [SEED]
+
+Random arithmetic mixed with mffs, mcrfs, record forms, mtfsb0/mtfsb1,
+mtfsf, mtfsfi, fcmpu, fctiw[z] and frsp, with the FPSCR hashed after each
+step. The hash must be the same with `CELERITAS_HARDFLOAT=0` (softfloat),
+`CELERITAS_HF_LAZY=0`, `CELERITAS_HF_INLINE=0` and the default.
+
+## Check modes (guest)
+
+- `CELERITAS_HARDFLOAT=check`: every operation runs on softfloat as well,
+  and so does what a later sync would make of each lazy record. QEMU
+  aborts on the first difference and prints per-operation rates at exit.
+  The inline path is off in this mode.
+- `CELERITAS_HF_INLINE=check`: every operation that the translator emits
+  as host FP TCG ops is checked against the helper's lazy path, and the
+  inline path's fallbacks are counted. At exit QEMU prints
+  `inline check: no differences` with the counts.
+
+Decoding the same MP3 to a WAV under every mode and comparing sha256 sums
+is a quick end-to-end check.
