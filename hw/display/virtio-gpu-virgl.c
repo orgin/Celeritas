@@ -1314,6 +1314,11 @@ virgl_create_context(void *opaque, int scanout_idx,
 
     qparams.major_ver = params->major_ver;
     qparams.minor_ver = params->minor_ver;
+#ifdef __APPLE__
+    /* macOS CGL gives a 4.1 core context; virgl's 2.1 request fails vrend init */
+    qparams.major_ver = 4;
+    qparams.minor_ver = 1;
+#endif
 
     ctx = dpy_gl_ctx_create(g->parent_obj.scanout[scanout_idx].con, &qparams);
     return (virgl_renderer_gl_context)ctx;

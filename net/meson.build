@@ -51,6 +51,8 @@ if host_os == 'windows'
   system_ss.add(files('tap-win32.c'))
 elif host_os == 'linux'
   system_ss.add(files('tap.c', 'tap-linux.c'))
+elif host_os == 'darwin'
+  system_ss.add(files('tap.c', 'tap-bsd.c'))
 elif host_os in bsd_oses
   system_ss.add(files('tap.c'))
 elif host_os == 'sunos'

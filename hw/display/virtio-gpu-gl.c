@@ -114,6 +114,15 @@ static void virtio_gpu_gl_device_realize(DeviceState *qdev, Error **errp)
     void *map;
 #endif
 
+#ifdef __APPLE__
+    /* the macOS GL context has no buffer storage: blob resources would fail in the guest */
+    if (virtio_gpu_blob_enabled(b->conf)) {
+        error_setg(errp, "virtio-gpu blob=true needs GL buffer storage, "
+                         "which macOS does not provide; drop blob and hostmem");
+        return;
+    }
+#endif
+
 #if HOST_BIG_ENDIAN
     error_setg(errp, "virgl is not supported on bigendian platforms");
     return;

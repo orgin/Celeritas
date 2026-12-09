@@ -1,0 +1,281 @@
+diff -ruN a/src/vrend/vrend_blitter.h b/src/vrend/vrend_blitter.h
+--- a/src/vrend/vrend_blitter.h	2026-12-09 18:23:39
++++ b/src/vrend/vrend_blitter.h	2026-12-09 18:23:39
+@@ -29,11 +29,19 @@
+ 
+ /* shaders for blitting */
+ 
++#ifdef __APPLE__
+ #define FS_HEADER_GL                               \
++   "#version 150\n"                             \
++   "// Blitter\n"                               \
++   "%s"                                         \
++
++#else
++#define FS_HEADER_GL                               \
+    "#version 130\n"                             \
+    "// Blitter\n"                               \
+    "%s"                                         \
+ 
++#endif
+ #define FS_HEADER_GLES                             \
+    "#version 310 es\n"                          \
+    "// Blitter\n"                               \
+@@ -47,10 +55,17 @@
+    "%s"                                         \
+    "precision mediump float;\n"                 \
+ 
++#ifdef __APPLE__
+ #define HEADER_GL                               \
++   "#version 150\n"                             \
++   "// Blitter\n"                               \
++
++#else
++#define HEADER_GL                               \
+    "#version 130\n"                             \
+    "// Blitter\n"                               \
+ 
++#endif
+ #define HEADER_GLES                             \
+    "#version 310 es\n"                          \
+    "// Blitter\n"                               \
+diff -ruN a/src/vrend/vrend_formats.c b/src/vrend/vrend_formats.c
+--- a/src/vrend/vrend_formats.c	2026-12-09 18:23:39
++++ b/src/vrend/vrend_formats.c	2026-12-09 18:23:39
+@@ -569,9 +569,17 @@
+      add_compressed_formats(dxtn_srgb_formats);
+   }
+ 
++#ifdef __APPLE__
++  /* RGTC is core in GL 3.0; macOS does not list the ARB name */
+   if (epoxy_has_gl_extension("GL_ARB_texture_compression_rgtc") ||
++      epoxy_has_gl_extension("GL_EXT_texture_compression_rgtc") ||
++      epoxy_gl_version() >= 30)
++     add_compressed_formats(rgtc_formats);
++#else
++  if (epoxy_has_gl_extension("GL_ARB_texture_compression_rgtc") ||
+       epoxy_has_gl_extension("GL_EXT_texture_compression_rgtc") )
+      add_compressed_formats(rgtc_formats);
++#endif
+ 
+   if (epoxy_has_gl_extension("GL_ARB_texture_compression_bptc") ||
+       epoxy_has_gl_extension("GL_EXT_texture_compression_bptc"))
+@@ -650,8 +658,13 @@
+ {
+    bool is_desktop_gl = epoxy_is_desktop_gl();
+    for (int i = 0; i < VIRGL_FORMAT_MAX_EXTENDED; i++) {
++#ifdef __APPLE__
++      /* glTexImage2DMultisample (GL 3.2) works without storage (GL 4.3): use it then */
++      bool function_available = is_desktop_gl;
++#else
+       bool function_available =
+          (table[i].flags & VIRGL_TEXTURE_CAN_TEXTURE_STORAGE) ? enable_storage : is_desktop_gl;
++#endif
+ 
+       if (table[i].internalformat != 0 &&
+           !(table[i].flags & VIRGL_TEXTURE_CAN_MULTISAMPLE) &&
+@@ -659,7 +672,11 @@
+          GLuint tex_id;
+          glGenTextures(1, &tex_id);
+          glBindTexture(GL_TEXTURE_2D_MULTISAMPLE, tex_id);
++#ifdef __APPLE__
++         if ((table[i].flags & VIRGL_TEXTURE_CAN_TEXTURE_STORAGE) && enable_storage) {
++#else
+          if (table[i].flags & VIRGL_TEXTURE_CAN_TEXTURE_STORAGE) {
++#endif
+             glTexStorage2DMultisample(GL_TEXTURE_2D_MULTISAMPLE, 2,
+                                       table[i].internalformat, 32, 32, GL_TRUE);
+          } else {
+@@ -716,6 +733,11 @@
+    assert(glGetError() == GL_NO_ERROR &&
+           "Stale error state detected, please check for failures in initialization");
+ 
++#ifdef __APPLE__
++   /* an error left by an earlier call would show up as a failed sample count (seen on macOS) */
++   while (glGetError() != GL_NO_ERROR) {}
++
++#endif
+    glGenFramebuffers( 1, &fbo );
+    memset(caps->sample_locations, 0, 8 * sizeof(uint32_t));
+ 
+@@ -724,7 +746,12 @@
+          continue;
+       glGenTextures(1, &tex);
+       glBindTexture(GL_TEXTURE_2D_MULTISAMPLE, tex);
++#ifdef __APPLE__
++      /* GL 3.2 core: glTexStorage2DMultisample (4.3) is not on macOS */
++      glTexImage2DMultisample(GL_TEXTURE_2D_MULTISAMPLE, test_num_samples[i], GL_RGBA32F, 64, 64, GL_TRUE);
++#else
+       glTexStorage2DMultisample(GL_TEXTURE_2D_MULTISAMPLE, test_num_samples[i], GL_RGBA32F, 64, 64, GL_TRUE);
++#endif
+       status = glGetError();
+       if (status == GL_NO_ERROR) {
+          glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+diff -ruN a/src/vrend/vrend_renderer.c b/src/vrend/vrend_renderer.c
+--- a/src/vrend/vrend_renderer.c	2026-12-09 18:23:39
++++ b/src/vrend/vrend_renderer.c	2026-12-09 18:23:39
+@@ -2301,6 +2301,11 @@
+ 
+ void vrend_sync_make_current(virgl_gl_context gl_cxt) {
+    GLsync sync = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
++#ifdef __APPLE__
++   /* macOS: the commands (and the fence) of this context must be flushed before another context
++    * uses the shared textures; without it the blit's result was read half done (white frames) */
++   glFlush();
++#endif
+    vrend_clicbs->make_current(gl_cxt);
+    glWaitSync(sync, 0, GL_TIMEOUT_IGNORED);
+    glDeleteSync(sync);
+@@ -3419,6 +3424,14 @@
+ 
+       if (desc->nr_channels == 4 && desc->swizzle[0] == PIPE_SWIZZLE_Z)
+          v->zyxw_bitmask |= 1 << i;
++#ifdef __APPLE__
++
++      /* The vertex shader declares its inputs from these masks, also on hosts
++       * without vertex attrib binding. */
++      UPDATE_INT_SIGN_MASK(elements[i].src_format, i,
++                           v->signed_int_bitmask,
++                           v->unsigned_int_bitmask);
++#endif
+    }
+ 
+    ret_handle = vrend_renderer_object_insert(ctx, v, handle,
+@@ -3462,6 +3475,12 @@
+          struct vrend_vertex_element *ve = &v->elements[i];
+          GLint size = !vrend_state.use_gles && (v->zyxw_bitmask & (1 << i)) ? GL_BGRA : ve->nr_chan;
+ 
++#ifdef __APPLE__
++         if (util_format_is_pure_integer(ve->base.src_format))
++            glVertexAttribIFormat(i, size, ve->type, ve->base.src_offset);
++         else
++            glVertexAttribFormat(i, size, ve->type, ve->norm, ve->base.src_offset);
++#else
+          if (util_format_is_pure_integer(ve->base.src_format)) {
+             UPDATE_INT_SIGN_MASK(ve->base.src_format, i,
+                                  v->signed_int_bitmask,
+@@ -3470,6 +3489,7 @@
+          }
+          else
+             glVertexAttribFormat(i, size, ve->type, ve->norm, ve->base.src_offset);
++#endif
+          glVertexAttribBinding(i, ve->base.vertex_buffer_index);
+          glVertexBindingDivisor(i, ve->base.instance_divisor);
+          glEnableVertexAttribArray(i);
+@@ -7555,12 +7575,18 @@
+    if (getenv("VIRGL_USE_INTEGER"))
+       return true;
+ 
++#ifdef __APPLE__
++   /* Apple's OpenGL and ANGLE convert a pure integer vertex attribute to float
++    * when the shader declares the input as float. */
++   return true;
++#else
+    const char * a = (const char *) glGetString(GL_VENDOR);
+    if (!a)
+        return false;
+    if (strcmp(a, "ARM") == 0)
+       return true;
+    return false;
++#endif
+ }
+ 
+ static bool vrend_use_gbm_layout_feature(UNUSED uint32_t flags)
+@@ -8024,6 +8050,11 @@
+    grctx->shader_cfg.has_dual_src_blend = has_feature(feat_dual_src_blend);
+    grctx->shader_cfg.has_fbfetch_coherent = has_feature(feat_framebuffer_fetch);
+    grctx->shader_cfg.has_cull_distance = has_feature(feat_cull_distance);
++#ifdef __APPLE__
++   /* macOS: gl_ClipDistance is core GLSL 1.30 (Apple lists no ARB_cull_distance), so user clip
++    * planes must still be written to it; a shader that writes gl_CullDistance fails on this host */
++   grctx->shader_cfg.has_cull_distance = true;
++#endif
+    grctx->shader_cfg.has_nopersective = has_feature(feat_shader_noperspective_interpolation);
+    grctx->shader_cfg.has_texture_shadow_lod = has_feature(feat_texture_shadow_lod);
+    grctx->shader_cfg.has_vs_layer = has_feature(feat_vs_layer_viewport);
+@@ -10926,8 +10957,17 @@
+       return false;
+ 
+    /* different depth formats */
++#ifdef __APPLE__
++   /* macOS: Apple's GL rejects a depth blit between S8_UINT_Z24 and Z24X8 (1282);
++    * a different depth format takes the GL fallback path */
+    if (vrend_format_is_ds(src_res->base.format) &&
+        vrend_format_is_ds(dst_res->base.format)) {
++      if (src_res->base.format != dst_res->base.format)
++         return false;
++   }
++#else
++   if (vrend_format_is_ds(src_res->base.format) &&
++       vrend_format_is_ds(dst_res->base.format)) {
+       if (src_res->base.format != dst_res->base.format) {
+          if (!(src_res->base.format == PIPE_FORMAT_S8_UINT_Z24_UNORM &&
+                (dst_res->base.format == PIPE_FORMAT_Z24X8_UNORM))) {
+@@ -10935,6 +10975,7 @@
+          }
+       }
+    }
++#endif
+    /* glBlitFramebuffer - can support depth stencil with NEAREST
+       which we use for mipmaps */
+    if ((info->b.mask & (PIPE_MASK_Z | PIPE_MASK_S)) && info->gl_filter != GL_NEAREST)
+@@ -12507,8 +12548,13 @@
+          glGetIntegerv(GL_MAX_IMAGE_SAMPLES, (GLint*)&caps->v2.max_image_samples);
+    }
+ 
++#ifdef __APPLE__
++   if (has_feature(feat_multisample))
++      caps->v1.max_samples = vrend_renderer_query_multisample_caps(caps->v1.max_samples, &caps->v2);
++#else
+    if (has_feature(feat_storage_multisample))
+       caps->v1.max_samples = vrend_renderer_query_multisample_caps(caps->v1.max_samples, &caps->v2);
++#endif
+ 
+    caps->v2.capability_bits |= VIRGL_CAP_TGSI_INVARIANT | VIRGL_CAP_SET_MIN_SAMPLES |
+                                VIRGL_CAP_TGSI_PRECISE | VIRGL_CAP_APP_TWEAK_SUPPORT;
+diff -ruN a/src/vrend/vrend_shader.c b/src/vrend/vrend_shader.c
+--- a/src/vrend/vrend_shader.c	2026-12-09 18:23:39
++++ b/src/vrend/vrend_shader.c	2026-12-09 18:23:39
+@@ -6172,6 +6172,12 @@
+ static void emit_ext(struct vrend_glsl_strbufs *glsl_strbufs, const char *name,
+                      const char *verb)
+ {
++#ifdef __APPLE__
++   /* macOS: Apple's GL does not list the ARB names of features that are core in 3.1-4.1;
++    * "require" fails the shader, "enable" only warns */
++   if (strcmp(verb, "require") == 0)
++      verb = "enable";
++#endif
+    emit_ver_extf(glsl_strbufs, "#extension GL_%s : %s\n", name, verb);
+ }
+ 
+@@ -6301,8 +6307,15 @@
+ 
+       if (ctx->prog_type == TGSI_PROCESSOR_VERTEX && ctx->cfg->use_explicit_locations)
+          emit_ext(glsl_strbufs, "ARB_explicit_attrib_location", "require");
++#ifdef __APPLE__
++      /* GLSL 1.50 and later have origin_upper_left: no extension (macOS does not list it) */
++      if (ctx->prog_type == TGSI_PROCESSOR_FRAGMENT && fs_emit_layout(ctx) &&
++          ctx->cfg->glsl_version < 150)
++         emit_ext(glsl_strbufs, "ARB_fragment_coord_conventions", "require");
++#else
+       if (ctx->prog_type == TGSI_PROCESSOR_FRAGMENT && fs_emit_layout(ctx))
+          emit_ext(glsl_strbufs, "ARB_fragment_coord_conventions", "require");
++#endif
+ 
+       if (ctx->ubo_used_mask)
+          emit_ext(glsl_strbufs, "ARB_uniform_buffer_object", "require");
+@@ -7218,6 +7231,13 @@
+       emit_hdr(glsl_strbufs, "vec4 clip_dist_temp[2];\n");      
+    }
+ 
++#ifdef __APPLE__
++   /* macOS: a CLIPDIST output is written to clip_dist_temp without ARB_cull_distance
++    * (not listed by Apple): declare it for every vertex shader that has no cull block */
++   if (!ctx->cfg->has_cull_distance)
++      emit_hdr(glsl_strbufs, "vec4 clip_dist_temp[2];\n");
++
++#endif
+    const char *psize_buf = ctx->has_pointsize_output ? "out float gl_PointSize;\n" : "";
+ 
+    if (!ctx->is_last_vertex_stage && ctx->key->use_pervertex_in) {

@@ -16,6 +16,7 @@ fs_ss.add(files(
   'coxattr.c',
 ))
 if host_os == 'darwin'
+  fs_ss.add(files('9p-util-darwin.c'))
 elif host_os == 'freebsd'
 elif host_os == 'linux'
   fs_ss.add(files('9p-util-linux.c'))

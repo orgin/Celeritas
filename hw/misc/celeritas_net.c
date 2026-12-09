@@ -39,6 +39,8 @@
 #include <arpa/inet.h>
 #include <netdb.h>
 #include <poll.h>
+#include <fcntl.h>
+#include <limits.h>
 #else
 #include <iphlpapi.h>
 #endif
@@ -542,6 +544,7 @@ static ssize_t cn_xfer(int fd, bool rx, struct iovec *iov, int n, struct sockadd
 
 #else /* POSIX */
 
+#if defined(__linux__)
 static int cn_socket(int domain, int type, int protocol)
 {
     return socket(domain, type | SOCK_NONBLOCK | SOCK_CLOEXEC, protocol);
@@ -551,6 +554,34 @@ static int cn_accept(int fd, struct sockaddr *sa, socklen_t *sl)
 {
     return accept4(fd, sa, sl, SOCK_NONBLOCK | SOCK_CLOEXEC);
 }
+#elif defined(__APPLE__)
+/* macOS has no SOCK_NONBLOCK/accept4: set the flags after the call */
+static int cn_flags(int fd)
+{
+    if (fd < 0) {
+        return fd;
+    }
+    fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
+    fcntl(fd, F_SETFD, FD_CLOEXEC);
+#ifdef SO_NOSIGPIPE
+    int one = 1; /* no MSG_NOSIGNAL here */
+    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
+#endif
+    return fd;
+}
+
+static int cn_socket(int domain, int type, int protocol)
+{
+    return cn_flags(socket(domain, type, protocol));
+}
+
+static int cn_accept(int fd, struct sockaddr *sa, socklen_t *sl)
+{
+    return cn_flags(accept(fd, sa, sl));
+}
+#else
+#error "celeritas-net: no socket shims for this host (Linux and macOS only)"
+#endif
 
 static int cn_dup(int fd)
 {
@@ -564,8 +595,14 @@ static int cn_nread(int fd, int *n)
 
 static int cn_poll(struct pollfd *pf, int n, int64_t timeout_ns)
 {
+#ifdef __linux__
     struct timespec ts = { .tv_sec = timeout_ns / 1000000000, .tv_nsec = timeout_ns % 1000000000 };
     return ppoll(pf, n, &ts, NULL);
+#else
+    /* poll() takes milliseconds: round up so a short wait does not spin */
+    int64_t ms = MIN((timeout_ns + 999999) / 1000000, INT_MAX);
+    return poll(pf, n, ms);
+#endif
 }
 
 static ssize_t cn_xfer(int fd, bool rx, struct iovec *iov, int n, struct sockaddr *name, socklen_t *namelen,

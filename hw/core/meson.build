@@ -28,6 +28,7 @@ system_ss.add(files(
   'machine-hmp-cmds.c',
   'machine-qmp-cmds.c',
   'machine.c',
+  'or-irq.c',
   'nmi.c',
   'null-machine.c',
   'numa.c',
