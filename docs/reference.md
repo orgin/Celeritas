@@ -34,6 +34,7 @@ The register layout is in `include/hw/misc/celeritas_accel.h`.
 | 6 | JPEG and PNG decoding (`CA_REG_IMAGE`), with libjpeg and libpng | celdt.library (jpeg.datatype, png.datatype) |
 | 7 | zlib decompression (`CA_REG_ZLIB`) | celdt.library (z.library's Uncompress/Uncompress2) |
 | 8 | archive decoding (`CA_REG_XAD`): LhA lh4-lh7, LZX, deflate (Zip, gzip), with zlib | celxad.library (xadmaster.library's LhA, LZX, Zip and GZip clients) |
+| 9 | shared clipboard (`CA_REG_CLIP`, `CA_REG_CLIPSEQ`): UTF-8 text up to 1 MB, both ways, as a peer of QEMU's clipboard (the SDL window's desktop, VNC viewers with the extended clipboard) | celclip |
 
 Capabilities depend on the build: crypto needs libcrypto, pictures need
 libjpeg and libpng. The device reports what it has (`CA_REG_CAPS`), and the
@@ -177,6 +178,7 @@ diagnosis.
 | `CELERITAS_IMAGE=0` | picture decoding (`celeritas-accel` reports none) |
 | `CELERITAS_XAD=0` | archive decoding (`celeritas-accel` reports none) |
 | `CELERITAS_ZLIB=0` | zlib decompression (`celeritas-accel` reports none) |
+| `CELERITAS_CLIPBOARD=0` | the shared clipboard: `celeritas-accel` reports none, and the SDL window leaves the desktop's clipboard alone |
 | `CELERITAS_ACCEL_TLB=0` | the fast guest-memory path of `celeritas-accel` |
 | `CELERITAS_NET_NODELAY=0` | TCP_NODELAY on `celeritas-net` sockets (on by default; the guest can still change it per socket) |
 | `CELERITAS_NET_SPIN_US=n` | (not on/off) how long `celeritas-net` waits for a fast reply before using an interrupt, default 200 µs; 0 never waits |
@@ -209,6 +211,7 @@ The AmigaOS parts and test programs are listed with their versions in
 | `celxad.library` | host unpacking of LhA, LZX, Zip and gzip archives for xadmaster.library 13.2 |
 | `celfs.kmod` | the file system for `celeritas-fs` (in the Kickstart) |
 | `CelProbe` | loads the libraries at boot |
+| `celclip [QUIT]` | shares the clipboard (unit 0) with the host; started from S:User-Startup, quits at once without the device |
 | `CelInstall` | installs/uninstalls the parts |
 | `celeritasprobe [BENCHMARK] [DIR=drawer]` | status and benchmarks |
 

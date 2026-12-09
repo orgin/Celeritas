@@ -25,6 +25,7 @@ keeps booting there.
   @{" Network                   " link Network}
   @{" File system               " link FileSystem}
   @{" Graphics and Vividus      " link Graphics}
+  @{" Shared clipboard          " link Clipboard}
   @{" celeritasprobe            " link Probe}
   @{" Troubleshooting           " link Troubleshooting}
   @{" Uninstalling              " link Uninstalling}
@@ -48,7 +49,7 @@ Celeritas works in three layers. You can stop after any of them.
 @{b}2. The Celeritas devices@{ub} (options on the QEMU command line)
    celeritas-accel  memory copies and fills, 2D drawing, encryption,
                     JPEG/PNG decoding, zlib and archive unpacking
-                    done by the PC
+                    done by the PC; the clipboard shared with the PC
    celeritas-net    the Amiga's sockets are the PC's sockets
    celeritas-fs     the file system of your disks done by the PC
 
@@ -62,6 +63,7 @@ What happens when something is missing:
    No celdt.library: jpeg.datatype, png.datatype and z.library work as
    before.
    No celxad.library: xadmaster.library unpacks archives as before.
+   No celclip: the Amiga's clipboard stays its own, as before.
    No celeritas-net or Celeritas bsdsocket.library: Roadshow starts as
    before, on the emulated network card.
    No celeritas-fs or celfs.kmod: FastFileSystem serves your disks, as
@@ -249,6 +251,38 @@ uses:
 Without Vividus these simply go unused.
 
 @endnode
+@node Clipboard "Shared clipboard"
+
+@{b}Shared clipboard@{ub}
+
+@{b}C:celclip@{ub} shares the Amiga's clipboard (unit 0) with the PC's,
+through celeritas-accel. Text copied on the PC can be pasted on the Amiga,
+and text copied on the Amiga can be pasted on the PC.
+
+  - With the SDL window (-display sdl, on Linux, Windows and macOS) it is
+    the clipboard of your desktop.
+  - With VNC it is the VNC viewer's clipboard, if the viewer supports the
+    extended clipboard (TigerVNC, for example).
+
+The installation starts it at boot: S:User-Startup gets
+"Run >NIL: C:celclip". Without the Celeritas device it quits at once, so
+the line does no harm on other QEMUs or real hardware.
+
+  celclip         start it (a second start does nothing)
+  celclip QUIT    stop the running one (Ctrl-C or Break work too)
+
+Only text is shared, up to 1 MB. The PC's side is UTF-8; on the Amiga the
+text is in the system's character set (Locale/Font prefs; ISO-8859-1 when
+none is set). Characters the Amiga's set does not have become look-alikes
+where there is one (the euro sign is "EUR" in ISO-8859-1, but the real
+sign in ISO-8859-15; typographic quotes and dashes become ' " -) and "?"
+otherwise. Line ends become LF on the Amiga. An empty clipboard on one side
+does not empty the other.
+
+To keep the clipboards apart, start QEMU with CELERITAS_CLIPBOARD=0 in the
+environment, or remove the celclip line from S:User-Startup.
+
+@endnode
 @node Probe "celeritasprobe"
 
 @{b}celeritasprobe@{ub}
@@ -305,8 +339,9 @@ starts, to see whether it is involved; see @{"More information" link More}.
 Double-click @{b}Install@{ub} and choose "Uninstall Celeritas", or type
 @{b}CelInstall UNINSTALL@{ub} in a Shell in this drawer. It restores
 S:Startup-Sequence, S:Network-Startup and SYS:Kickstart/Kicklayout from the
-copies kept at installation, and removes SYS:Celeritas, C:CelProbe,
-C:celeritasprobe, SYS:Kickstart/celfs.kmod and this guide.
+copies kept at installation, takes the celclip lines out of
+S:User-Startup, and removes SYS:Celeritas, C:CelProbe, C:celeritasprobe,
+C:celclip, SYS:Kickstart/celfs.kmod and this guide.
 
 @endnode
 @node Files "The files in this archive"
@@ -327,6 +362,7 @@ C:celeritasprobe, SYS:Kickstart/celfs.kmod and this guide.
   C/CelProbe               loads the libraries at boot, each only when its
                            device is there
   C/celeritasprobe         status and benchmarks
+  C/celclip                the clipboard shared with the PC
   Kickstart/celfs.kmod     the Celeritas file system
 
 Every program and library carries a version string: type
@@ -354,6 +390,10 @@ software under the GNU General Public License, version 2 or later.
 @node History "History"
 
 @{b}History@{ub}
+
+@{b}Next version (not released yet)@{ub}
+  celclip 1.0: the clipboard shared with the PC (text, through the SDL
+  window or a VNC viewer); CelInstall 1.5 starts it from S:User-Startup.
 
 @{b}1.2 (4.12.2026)@{ub}
   celxad.library 1.0: LhA, LZX, Zip and gzip archives unpacked by the PC

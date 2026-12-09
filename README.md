@@ -69,8 +69,11 @@ The Celeritas devices:
   copies (1), 2D drawing for a display driver (2), AES-CTR/GCM with the
   host's libcrypto (3), memory fills (4), host-side status for
   celeritasprobe (5), JPEG/PNG decoding exactly as AmigaOS 4's datatypes do
-  (6), zlib decompression for z.library (7). Its registers are served
-  without QEMU's global lock. Details and exactness rules:
+  (6), zlib decompression for z.library (7), archive unpacking for
+  xadmaster.library (8), a clipboard shared with the host (9: text both
+  ways through the SDL window's desktop on Linux, Windows and macOS, or a
+  VNC viewer; guest program celclip). Its registers are served without
+  QEMU's global lock (the clipboard's under it). Details and exactness rules:
   [docs/reference.md](docs/reference.md#celeritas-accel-pci-1b3600cf).
 
 Display refresh to the guest: the SDL display passes the refresh rate of the
