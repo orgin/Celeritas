@@ -148,6 +148,26 @@
  * the feature off; CELERITAS_XAD_MAXMB limits a session's decoded size
  * (default 1024).
  *
+ * Version 9 adds a shared clipboard with the host (CA_CAP_CLIP), for the
+ * guest's celclip program; text only, UTF-8 without a NUL, at most
+ * CA_CL_MAX bytes. Both registers are served under QEMU's big lock:
+ *
+ *   CA_REG_CLIPSEQ  R   the host clipboard's change counter: it moves when a
+ *                       host-side peer (a VNC client, the SDL window's
+ *                       desktop) puts new text there or empties it, never
+ *                       for text the guest set itself. The guest polls it.
+ *   CA_REG_CLIP     W   guest virtual address of a struct CAClip (CA_CL_*
+ *                       words), done before the write returns:
+ *   CA_CLOP_GET     the host text to CA_CL_BUF (room for CA_CL_LEN bytes):
+ *                   CA_DONE with CA_CL_LEN = its bytes (0: no text), or
+ *                   CA_REFUSED with CA_CL_LEN = the bytes needed (room too
+ *                   small, or more than CA_CL_MAX: then it is never given).
+ *                   CA_CL_SEQ = the counter the text belongs to.
+ *   CA_CLOP_SET     CA_CL_LEN bytes at CA_CL_BUF become the host clipboard
+ *                   (refused above CA_CL_MAX or when not valid UTF-8);
+ *                   CA_CL_SEQ = the counter now (unchanged by this).
+ * CELERITAS_CLIPBOARD=0 on the host turns the feature off.
+ *
  * A guest checks CA_REG_VERSION >= the version it needs (newer devices keep
  * every older register).
  */
@@ -158,7 +178,7 @@
 #define CA_DEVICE_ID     0x00cf
 
 #define CA_MAGIC         0x43454c41 /* "CELA" */
-#define CA_VERSION       8
+#define CA_VERSION       9
 
 #define CA_REG_MAGIC     0x00
 #define CA_REG_VERSION   0x04
@@ -172,6 +192,8 @@
 #define CA_REG_IMAGE     0x24
 #define CA_REG_ZLIB      0x28
 #define CA_REG_XAD       0x2c
+#define CA_REG_CLIP      0x30
+#define CA_REG_CLIPSEQ   0x34
 
 #define CA_CAP_COPY      (1u << 0)
 #define CA_CAP_2D        (1u << 1)
@@ -180,6 +202,7 @@
 #define CA_CAP_IMAGE     (1u << 4)
 #define CA_CAP_ZLIB      (1u << 5)
 #define CA_CAP_XAD       (1u << 6)
+#define CA_CAP_CLIP      (1u << 7)
 
 /* struct CARegion */
 #define CA_RG_BASE       0
@@ -341,6 +364,19 @@
 #define CA_XM_LZX        3  /* Amiga LZX, one merged group (mode 2) */
 
 #define CA_XD_MAXFEED    (16u << 20)
+
+/* struct CAClip */
+#define CA_CL_OP         0  /* CA_CLOP_* */
+#define CA_CL_STATUS     1
+#define CA_CL_BUF        2
+#define CA_CL_LEN        3
+#define CA_CL_SEQ        4
+#define CA_CL_WORDS      5
+
+#define CA_CLOP_GET      1
+#define CA_CLOP_SET      2
+
+#define CA_CL_MAX        (1u << 20)
 
 /* struct CAInfo */
 #define CA_I_STATUS      0

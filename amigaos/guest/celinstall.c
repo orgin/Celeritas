@@ -30,6 +30,12 @@
  * (original kept as SYS:Kickstart/Kicklayout.pre-celeritas). Without the
  * celeritas-fs device the module does nothing.
  *
+ * 1.5: C:celclip (the clipboard shared with the host) and a block in
+ * S:User-Startup that runs it in the background ("Run >NIL: C:celclip",
+ * between two Celeritas comment lines; the file is made when missing).
+ * Uninstall takes the block out again. celclip quits at once without the
+ * device, so the line is harmless on other QEMUs or real hardware.
+ *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include <stdio.h>
@@ -39,7 +45,7 @@
 #include <proto/exec.h>
 #include <proto/dos.h>
 
-#define VSTRING "CelInstall 1.4 (4.12.2026)"
+#define VSTRING "CelInstall 1.5 (9.12.2026)"
 static const char __attribute__((used)) verstag[] = "$VER: " VSTRING;
 
 #define NS "S:Network-Startup"
@@ -51,9 +57,13 @@ static const char __attribute__((used)) verstag[] = "$VER: " VSTRING;
 #define SS "S:Startup-Sequence"
 #define SS_BACKUP "S:Startup-Sequence.pre-celeritas"
 #define MARK "; Celeritas: CelProbe"
+#define US "S:User-Startup"
+#define US_MARK "; Celeritas: celclip"
+#define US_END "; Celeritas: end of celclip\n"
 
 static const char *libs[] = { "bsdsocket.library", "celaccel.library", "celdt.library", "celxad.library" };
-static const char *cmds[] = { "CelProbe", "celeritasprobe" };
+static const char *cmds[] = { "CelProbe", "celeritasprobe", "celclip" };
+#define NCMDS (sizeof cmds / sizeof cmds[0])
 
 static int exists(const char *path)
 {
@@ -248,6 +258,49 @@ static int patch_startup_sequence(void)
     return ok;
 }
 
+/* the celclip block at the end of S:User-Startup (the file made if missing) */
+static int patch_user_startup(void)
+{
+    char *t = read_text(US);
+    if (t && strstr(t, US_MARK)) {
+        printf("%s already starts celclip.\n", US);
+        IExec->FreeVec(t);
+        return 1;
+    }
+    size_t len = t ? strlen(t) : 0;
+    char *out = IExec->AllocVecTags(len + 512, AVT_ClearWithValue, 0, TAG_DONE);
+    if (len) {
+        memcpy(out, t, len);
+        if (out[len - 1] != '\n') {
+            out[len++] = '\n';
+        }
+    }
+    sprintf(out + len, "%s shares the clipboard with the host (quits at once without\n"
+                       "; the Celeritas device). Undo: CelInstall UNINSTALL\n"
+                       "Run >NIL: C:celclip\n%s",
+            US_MARK, US_END);
+    int ok = write_text(US, out);
+    printf(ok ? "%s now starts celclip.\n" : "Writing %s failed: start C:celclip yourself.\n", US);
+    IExec->FreeVec(out);
+    IExec->FreeVec(t);
+    return ok;
+}
+
+/* the celclip block out of S:User-Startup again */
+static void unpatch_user_startup(void)
+{
+    char *t = read_text(US);
+    char *a = t ? strstr(t, US_MARK) : NULL;
+    char *b = a ? strstr(a, US_END) : NULL;
+    if (b) {
+        memmove(a, b + strlen(US_END), strlen(b + strlen(US_END)) + 1);
+        if (write_text(US, t)) {
+            printf("%s no longer starts celclip.\n", US);
+        }
+    }
+    IExec->FreeVec(t);
+}
+
 /* celfs.kmod into SYS:Kickstart, its line after fastfilesystem in the Kicklayout */
 static int install_kickstart(void)
 {
@@ -323,7 +376,7 @@ static int install(void)
         snprintf(to, sizeof to, "SYS:Celeritas/%s", libs[i]);
         ok &= copy_file(from, to);
     }
-    for (int i = 0; i < 2; i++) {
+    for (size_t i = 0; i < NCMDS; i++) {
         snprintf(from, sizeof from, "PROGDIR:C/%s", cmds[i]);
         snprintf(to, sizeof to, "C:%s", cmds[i]);
         ok &= copy_file(from, to);
@@ -334,7 +387,8 @@ static int install(void)
     }
     int ns = patch_startup();
     int ss = patch_startup_sequence();
-    if (!ns || !ss) {
+    int us = patch_user_startup();
+    if (!ns || !ss || !us) {
         return 5;
     }
     printf("Done. After the next boot, celeritasprobe shows what is active.\n");
@@ -361,13 +415,14 @@ static int uninstall(void)
             printf("%s restored.\n", SS);
         }
     }
+    unpatch_user_startup();
     for (size_t i = 0; i < sizeof libs / sizeof libs[0]; i++) {
         snprintf(path, sizeof path, "SYS:Celeritas/%s", libs[i]);
         IDOS->Delete(path);
     }
     IDOS->Delete("SYS:Celeritas");
     IDOS->Delete("SYS:Celeritas.info"); /* the drawer icon the Installer makes */
-    for (int i = 0; i < 2; i++) {
+    for (size_t i = 0; i < NCMDS; i++) {
         snprintf(path, sizeof path, "C:%s", cmds[i]);
         IDOS->Delete(path);
     }
@@ -402,7 +457,8 @@ int main(void)
             printf("%s: startup changes\n", VSTRING);
             int ns = patch_startup();
             int ss = patch_startup_sequence();
-            rc = ns && ss ? 0 : 5;
+            int us = patch_user_startup();
+            rc = ns && ss && us ? 0 : 5;
         }
         if (args[2]) {
             printf("%s: celfs in the Kickstart\n", VSTRING);

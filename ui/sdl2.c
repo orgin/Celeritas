@@ -663,6 +663,7 @@ static void handle_windowevent(SDL_Event *ev)
         sdl2_redraw(scon);
         break;
     case SDL_WINDOWEVENT_FOCUS_GAINED:
+        sdl2_clipboard_check(); /* text copied on the host meanwhile */
         /* fall through */
     case SDL_WINDOWEVENT_ENTER:
         if (!gui_grab && (qemu_input_is_absolute(scon->dcl.con) || absolute_enabled)) {
@@ -768,6 +769,9 @@ void sdl2_poll_events(struct sdl2_console *scon)
             break;
         case SDL_WINDOWEVENT:
             handle_windowevent(ev);
+            break;
+        case SDL_CLIPBOARDUPDATE:
+            sdl2_clipboard_check();
             break;
         default:
             break;
@@ -1055,6 +1059,8 @@ static void sdl2_display_init(DisplayState *ds, DisplayOptions *o)
     if (gui_fullscreen) {
         sdl_grab_start(&sdl2_console[0]);
     }
+
+    sdl2_clipboard_init();
 
     atexit(sdl_cleanup);
 

@@ -1,4 +1,4 @@
-; $VER: Install 1.1 (4.12.2026)
+; $VER: Install 1.2 (9.12.2026)
 ; Install script for the Celeritas AmigaOS parts (AmigaOS 4 Installation Utility).
 ; The startup file and Kicklayout changes are made by CelInstall (in this
 ; drawer), which keeps copies of the originals and undoes them on uninstall.
@@ -16,7 +16,7 @@
 (welcome
   (cat "Celeritas makes AmigaOS 4.1 faster on QEMU: work is handed to the PC "
        "(memory copies, the network, the file system, JPEG and PNG pictures, "
-       "z.library) through the Celeritas QEMU devices.\n\n"
+       "z.library, the clipboard) through the Celeritas QEMU devices.\n\n"
        "Every part starts only when its device is there. On standard QEMU or "
        "on real hardware nothing changes, so this system keeps booting there.\n\n"
        "Celeritas.guide in this drawer explains everything."))
@@ -41,8 +41,9 @@
     (run (cat "\"" #celinstall "\" UNINSTALL")
       (prompt "Restoring the startup files and removing the Celeritas files")
       (help "CelInstall UNINSTALL restores S:Startup-Sequence, S:Network-Startup "
-            "and SYS:Kickstart/Kicklayout from the copies it kept, and deletes "
-            "SYS:Celeritas, C:CelProbe, C:celeritasprobe and "
+            "and SYS:Kickstart/Kicklayout from the copies it kept, takes the "
+            "celclip lines out of S:User-Startup, and deletes "
+            "SYS:Celeritas, C:CelProbe, C:celeritasprobe, C:celclip and "
             "SYS:Kickstart/celfs.kmod.")
       (confirm "average"))
     (if (exists #docdir)
@@ -66,10 +67,11 @@
     (prompt "Which parts should be installed?")
     (help (cat "Libraries and commands: the Celeritas bsdsocket.library, "
                "celaccel.library, celdt.library and celxad.library (in SYS:Celeritas), "
-               "C:CelProbe and C:celeritasprobe. Always installed.\n\n"
+               "C:CelProbe, C:celeritasprobe and C:celclip. Always installed.\n\n"
                "Startup changes: S:Startup-Sequence runs CelProbe before the "
                "DOS drivers are mounted, and S:Network-Startup starts Roadshow "
-               "only when there is no Celeritas network device. Without them "
+               "only when there is no Celeritas network device, and "
+               "S:User-Startup starts celclip. Without them "
                "nothing loads the libraries at boot. Recommended.\n\n"
                "celfs in SYS:Kickstart: copies celfs.kmod to SYS:Kickstart and "
                "adds it to SYS:Kickstart/Kicklayout. Only for a system that "
@@ -129,18 +131,26 @@
   (dest "C:")
   (confirm "expert"))
 
+(copylib
+  (prompt "Copying celclip (the clipboard shared with the PC)")
+  (help @copylib-help)
+  (source "C/celclip")
+  (dest "C:")
+  (confirm "expert"))
+
 ; --- startup files ------------------------------------------------------
 
 (if (IN #parts 1)
   (run (cat "\"" #celinstall "\" STARTUP")
-    (prompt (cat "Changing S:Startup-Sequence and S:Network-Startup.\n\n"
+    (prompt (cat "Changing S:Startup-Sequence, S:Network-Startup and S:User-Startup.\n\n"
                  "The originals are kept as S:Startup-Sequence.pre-celeritas "
                  "and S:Network-Startup.pre-celeritas."))
     (help (cat "S:Startup-Sequence gets \"C:CelProbe >NIL:\" right before the "
                "line that mounts DEVS:DOSDrivers, so the Celeritas "
                "bsdsocket.library is loaded before any handler opens one. In "
                "S:Network-Startup, each AddNetInterface line runs only when "
-               "CelProbe finds no Celeritas network device. Running this again "
+               "CelProbe finds no Celeritas network device. S:User-Startup gets "
+               "\"Run >NIL: C:celclip\" (the shared clipboard). Running this again "
                "changes nothing that is already done."))
     (confirm "average")))
 

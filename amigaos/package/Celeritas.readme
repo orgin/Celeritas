@@ -9,7 +9,7 @@ Celeritas is a version of QEMU made for AmigaOS 4. This archive holds its
 AmigaOS parts: they hand work to the PC through the Celeritas QEMU devices
 (memory copies and fills, the network, the file system, JPEG and PNG
 pictures, z.library, unpacking LhA, LZX, Zip and gzip archives for
-xadmaster.library). The results are exactly what AmigaOS itself would
+xadmaster.library) and share the clipboard with the PC. The results are exactly what AmigaOS itself would
 produce; programs run unmodified.
 
 Every part starts only when its QEMU device is there. On standard QEMU or
@@ -32,6 +32,7 @@ Contents
   Libs/celxad.library     archive unpacking by the PC                @XAD@
   C/CelProbe              loads the parts at boot                    @PROBE@
   C/celeritasprobe        status and benchmarks                      @CP@
+  C/celclip               the clipboard shared with the PC           @CLIP@
   Kickstart/celfs.kmod    the Celeritas file system                  @FS@
   (CelInstall                                                        @INST@)
 
