@@ -1,5 +1,5 @@
 @database Celeritas.guide
-@$VER: Celeritas.guide 1.3 (9.12.2026)
+@$VER: Celeritas.guide 1.4 (9.12.2026)
 @author "orgin"
 @(c) "Celeritas contributors, GPL-2.0-or-later"
 @wordwrap
@@ -201,6 +201,8 @@ unmodified.
   - Add host-loopback=off to keep Amiga programs away from services on
     the PC's 127.0.0.0/8 (-device celeritas-net,host-loopback=off).
   - IPv4 TCP, UDP and ICMP echo (ping).
+  - Names are looked up with the PC's own DNS servers; nothing needs to
+    be entered in DEVS:Internet/name_resolution.
 
 Without the device, Roadshow starts as before on the emulated network
 card; the installed startup files take care of that.
@@ -385,6 +387,12 @@ software under the GNU General Public License, version 2 or later.
 @node History "History"
 
 @{b}History@{ub}
+
+@{b}1.4 (9.12.2026)@{ub}
+  bsdsocket.library 4.902: programs built with clib4 that use threads
+  (Quasar and other curl programs) now connect on celeritas-net, also
+  with https; the PC's DNS servers are handed to the Amiga, so name
+  lookups work without an entry in name_resolution.
 
 @{b}1.3 (9.12.2026)@{ub}
   celclip 1.0: the clipboard shared with the PC (text, through the SDL

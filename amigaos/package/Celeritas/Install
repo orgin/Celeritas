@@ -1,4 +1,4 @@
-; $VER: Install 1.3 (9.12.2026)
+; $VER: Install 1.4 (9.12.2026)
 ; Install script for the Celeritas AmigaOS parts (AmigaOS 4 Installation Utility).
 ; The startup file and Kicklayout changes are made by CelInstall (in this
 ; drawer), which keeps copies of the originals and undoes them on uninstall.
