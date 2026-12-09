@@ -19,6 +19,7 @@ common_ss.add(files('cpu-common.c'))
 common_ss.add(files('machine-smp.c'))
 system_ss.add(when: 'CONFIG_GENERIC_LOADER', if_true: files('generic-loader.c'))
 system_ss.add(when: 'CONFIG_GUEST_LOADER', if_true: files('guest-loader.c'))
+system_ss.add(when: 'CONFIG_OR_IRQ', if_true: files('or-irq.c'))
 
 system_ss.add(files(
   'cpu-system.c',
@@ -28,7 +29,6 @@ system_ss.add(files(
   'machine-hmp-cmds.c',
   'machine-qmp-cmds.c',
   'machine.c',
-  'or-irq.c',
   'nmi.c',
   'null-machine.c',
   'numa.c',
