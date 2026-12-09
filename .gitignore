@@ -19,4 +19,6 @@ GTAGS
 *.depend_raw
 *.swp
 *.patch
+# the macOS build patches for libepoxy and virglrenderer are needed by tools/macos/build-deps.sh
+!tools/macos/patches/*.patch
 *.gcov

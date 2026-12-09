@@ -64,26 +64,100 @@ The result is `build/qemu-system-ppc`. Run it from the build directory with
 
 ### macOS (Apple Silicon)
 
-Homebrew provides the libraries. Display is Cocoa (`-display cocoa`) or SDL
-(`-display sdl`, with `gl=off`). OpenGL, virglrenderer and GTK are off: they
-need EGL/GBM, which macOS does not have. The configure flags turn off vmnet
-and VNC SASL, which Celeritas does not use; their sources are not in this
-tree. virtfs (9p) is on.
+Celeritas builds on macOS arm64 with Homebrew. It was tested on an Apple M1
+Pro with macOS 26.5: AmigaOS 4.1 boots on the `pegasos2` machine, and Mesa GL
+programs run through `virtio-gpu-gl-pci` on Apple's OpenGL 4.1 (Chaos Theory
+renders correctly). Programs that need OpenGL ES 3.1 cannot run (see the
+limits below).
+
+**1. Libraries and tools** (Homebrew):
 
 ```
-brew install pkg-config ninja sdl2 dtc glib pixman libslirp openssl@3 jpeg-turbo libpng
+brew install pkg-config ninja meson sdl2 dtc glib pixman libslirp openssl@3 \
+    jpeg-turbo libpng mesa
+python3 -m pip install --user --break-system-packages pyyaml
+```
+
+**2. libepoxy and virglrenderer, patched** (needed for OpenGL only). Homebrew's
+libepoxy has no EGL on macOS, and virglrenderer 1.3.0 does not work with
+Apple's OpenGL as it is. The script downloads the pinned upstream releases
+(libepoxy 1.5.10, virglrenderer 1.3.0), checks their SHA-256, applies the
+patches in `tools/macos/patches` and installs both to
+`~/.local/celeritas-deps` (set `CELERITAS_DEPS_PREFIX` to change it):
+
+```
+tools/macos/build-deps.sh
+```
+
+`./configure` and `make` do not run it: run it first, again whenever a patch
+changes. The patches are written for macOS only (`#ifdef __APPLE__`); built
+for another host, the same files are identical to upstream.
+
+| Patch | What it fixes |
+|---|---|
+| libepoxy | EGL on Apple, loaded from Homebrew's Mesa |
+| virglrenderer: shaders | blit shaders and `ARB_fragment_coord_conventions` for GLSL 1.50; `#extension ... require` becomes `enable` (Apple does not list the ARB names of features that are core in GL 3.1-4.1); the `clip_dist_temp` declaration |
+| virglrenderer: multisample | the 4-sample capability (guest `samples 4`), with GL 3.2 calls instead of GL 4.3's |
+| virglrenderer: blits | a depth blit between different depth formats uses the shader path (Apple's GL rejects it) |
+| virglrenderer: contexts | a `glFlush` when virgl switches GL contexts; without it, copies used as textures were read half done and frames came out white |
+| virglrenderer: vertex inputs | packed integer vertex data is declared as integer in the shader (the colours of such inputs were wrong) |
+
+Not yet confirmed with a program: the vertex-input change, RGTC compressed
+formats offered from GL 3.0, and writing user clip planes to
+`gl_ClipDistance`.
+
+**3. Configure and build.** Set `PKG_CONFIG_PATH` so the patched libraries are
+found first:
+
+```
+PKG_CONFIG_PATH=$HOME/.local/celeritas-deps/lib/pkgconfig \
 ./configure --target-list=ppc-softmmu --enable-sdl --enable-slirp --enable-vnc \
-    --disable-vnc-sasl --disable-vmnet \
-    --disable-opengl --disable-virglrenderer --disable-gtk \
-    --disable-docs --disable-rust --disable-tools --disable-guest-agent
-make -C build -j$(sysctl -n hw.ncpu)
-make -C build qemu-system-ppc
+    --disable-vnc-sasl --disable-vmnet --enable-opengl --enable-virglrenderer \
+    --disable-gtk --disable-docs --disable-rust --disable-tools --disable-guest-agent
+PKG_CONFIG_PATH=$HOME/.local/celeritas-deps/lib/pkgconfig \
+make -C build -j$(sysctl -n hw.ncpu) qemu-system-ppc
+otool -L build/qemu-system-ppc | grep -i virgl
 ```
 
-`make` alone builds `build/qemu-system-ppc-unsigned`; `make -C build
-qemu-system-ppc` makes the signed `build/qemu-system-ppc` the command line in
-section 6 uses. Run it with `-display cocoa` (or `-display sdl`) and the
-`-L <source>/pc-bios` option.
+The last line must show `~/.local/celeritas-deps`: with another libvirglrenderer
+(Homebrew's, for example) the 3D parts misbehave. For the 2D displays only,
+use `--disable-opengl --disable-virglrenderer`, drop `PKG_CONFIG_PATH`, and skip
+step 2. vmnet and VNC SASL are off because their sources are not in this
+tree; virtfs (9p) is on.
+
+`make -C build qemu-system-ppc` makes the signed `build/qemu-system-ppc`;
+plain `make -C build` makes `build/qemu-system-ppc-unsigned`.
+
+**4. Run it.** Without `make install`, pass the firmware directory:
+
+```
+build/qemu-system-ppc -L <source>/pc-bios -M pegasos2 ... \
+    -display sdl,gl=on -device virtio-gpu-gl-pci,addr=0x0F
+```
+
+`sudo make -C build install` puts the firmware in `/usr/local` (it leaves
+root-owned files in `build/`: run `sudo chown -R $USER build` afterwards). For a
+home-directory install, configure with `--prefix=$HOME/celeritas`.
+
+**Displays:**
+
+- `-display sdl,gl=on`: the 3D display, on a macOS OpenGL 4.1 core context
+  (CGL). Use it with `virtio-gpu-gl-pci`.
+- `-display sdl,gl=off` or `-display cocoa`: 2D only, with `virtio-gpu-pci`.
+  The Cocoa display has no OpenGL.
+- `-display egl-headless` does not work on macOS.
+
+**Limits:**
+
+- **OpenGL ES 3.1.** Apple's OpenGL stops at 4.1 and has no compute shaders.
+  ANGLE on Metal does not help: the builds in VS Code, OBS and Firefox gave
+  ES 3.0 only. A program that asks for an ES 3.1 context (WordCraft does) is
+  refused by `mesa.library`. Programs that ask for ES 2.0, ES 3.0 or desktop GL
+  up to 4.1 are not affected.
+- **No `blob=true` or `hostmem=`.** CGL has no buffer storage; QEMU stops
+  with an error if you add them.
+- The debug switches `VREND_DEBUG` of virglrenderer are compiled out in this
+  build (they are off in upstream release builds too).
 
 ## 3. The parts and what each one gives
 
@@ -301,6 +375,21 @@ display (`-display sdl,gl=on`); it passes the monitor's rate. With
 `egl-headless` or VNC there is no monitor: set it with
 `-device virtio-gpu-gl-pci,...,refresh_rate=<mHz>` (for example
 `refresh_rate=144000`).
+
+**macOS: "Could not find firmware 'vof.bin'" or "Could not find dtb file
+'pegasos2.dtb'".** The binary looks for its files in the install directory.
+Pass `-L <source>/pc-bios`, or run `sudo make -C build install`.
+
+**macOS: "The display backend does not have OpenGL support enabled".**
+`virtio-gpu-gl-pci` needs the SDL display with GL: `-display sdl,gl=on`.
+
+**macOS: "virtio-gpu blob=true needs GL buffer storage".** Remove `blob=true`
+and `hostmem=` from the device (section 2, macOS part).
+
+**macOS: frames flash white, or a GL program shows wrong colours.** Check
+that QEMU loads the patched libraries: `otool -L build/qemu-system-ppc | grep
+-i virgl` must show `~/.local/celeritas-deps`. Run `tools/macos/build-deps.sh`
+again after a patch changes, then rebuild QEMU.
 
 **A speed-up seems to misbehave.** Every one of them can be switched off
 with an environment variable when starting QEMU, for example

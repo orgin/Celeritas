@@ -146,9 +146,11 @@ firmware files.
 
 ### macOS (Apple Silicon)
 
-Builds on macOS arm64 with Homebrew. Tested: build, install, and
-`pegasos2` boots to BBoot; `amigaone` starts. Not tested: a full guest
-session with 3D.
+Builds on macOS arm64 with Homebrew (tested on an Apple M1 Pro, macOS 26.5):
+AmigaOS 4.1 boots on `pegasos2`, and Mesa GL programs run through
+`virtio-gpu-gl-pci` (Chaos Theory renders correctly). The steps below are
+the short version; [docs/setup.md](docs/setup.md#macos-apple-silicon) has
+the details.
 
 Install the build tools and libraries:
 
@@ -158,8 +160,9 @@ brew install mesa
 ```
 
 OpenGL needs two upstream libraries built with small macOS patches
-(`tools/macos/patches`): libepoxy (EGL on Apple) and virglrenderer (no
-`ARB_fragment_coord_conventions` requirement for GLSL 1.50 and later). The
+(`tools/macos/patches`): libepoxy (EGL on Apple) and virglrenderer (shaders,
+multisample, blits and GL context handling for Apple's OpenGL, listed in
+docs/setup.md). The patches are written for macOS only. The
 script downloads the pinned upstream releases, checks their SHA-256, applies
 the patches and installs them to `~/.local/celeritas-deps`:
 
@@ -217,8 +220,9 @@ Known limits on macOS:
 - OpenGL runs through CGL 4.1 core, not Mesa. The blit shaders are rewritten
   to desktop GLSL 1.50 at compile time (`ui/shader.c`).
 - Blob resources (`blob=true`, `hostmem`) are not supported.
-- The guest's own 3D context creation is not confirmed working yet; the
-  guest reported `MesaCreateContext failed` in testing.
+- Programs that ask for an OpenGL ES 3.1 context cannot run: Apple's OpenGL
+  4.1 has no compute shaders, and ANGLE on Metal gives ES 3.0 only (tested
+  with three builds). ES 2.0, ES 3.0 and desktop GL up to 4.1 are not affected.
 - `-display egl-headless` (EGL without a window) does not work on macOS:
   EGL display setup is only done for Windows and GBM hosts.
 
