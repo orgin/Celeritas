@@ -85,10 +85,14 @@ static BOOL find_device(void)
     return ok;
 }
 
-/* one request; m is CA_CL_WORDS words on our stack or in our memory */
+/* one request; m is CA_CL_WORDS words on our stack or in our memory. The
+   barriers make the compiler write m (and the buffer) before and read
+   the device's answer after. */
 static void clip_req(uint32 *m)
 {
+    __asm__ volatile("sync" ::: "memory");
     regs[CA_REG_CLIP / 4] = (uint32)m;
+    __asm__ volatile("sync" ::: "memory");
 }
 
 /* ------------------------------------------------------------- charset */
@@ -457,7 +461,7 @@ int main(void)
                 int32 cid;
                 uint8 *t = read_clip(io, &n, &cid);
                 if (t && n <= CA_CL_MAX && cid != own_id) {
-                    uint32 m[CA_CL_WORDS] = { CA_CLOP_SET, 0, (uint32)t, n, 0 };
+                    uint32 m[CA_CL_WORDS] = { CA_CLOP_SET, CA_REFUSED, (uint32)t, n, 0 };
                     clip_req(m);
                 }
                 IExec->FreeVec(t);
@@ -465,7 +469,7 @@ int main(void)
         }
         if (check_host && regs[CA_REG_CLIPSEQ / 4] != seen) {
             /* new host text: into the guest's clipboard */
-            uint32 m[CA_CL_WORDS] = { CA_CLOP_GET, 0, (uint32)buf, room, 0 };
+            uint32 m[CA_CL_WORDS] = { CA_CLOP_GET, CA_REFUSED, (uint32)buf, room, 0 };
             clip_req(m);
             if (m[CA_CL_STATUS] != CA_DONE && m[CA_CL_LEN] <= CA_CL_MAX && m[CA_CL_LEN] > room) {
                 uint8 *nb = IExec->AllocVecTags(m[CA_CL_LEN], AVT_Type, MEMF_SHARED, TAG_DONE);
@@ -474,6 +478,7 @@ int main(void)
                     buf = nb;
                     room = m[CA_CL_LEN];
                     m[CA_CL_OP] = CA_CLOP_GET;
+                    m[CA_CL_STATUS] = CA_REFUSED;
                     m[CA_CL_BUF] = (uint32)buf;
                     m[CA_CL_LEN] = room;
                     clip_req(m);
