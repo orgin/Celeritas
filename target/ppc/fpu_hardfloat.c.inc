@@ -431,8 +431,14 @@ HF_TARGET static inline bool hf_lz_add(uint64_t a, uint64_t b, bool single,
 HF_TARGET static inline bool hf_lz_mul(uint64_t a, uint64_t b, bool single,
                                        uint64_t *res)
 {
-    return hf_lz_fin(hf_d(a) * hf_d(b), single, res, HF_LZ_MUL, hf_d(a),
-                     hf_d(b));
+    double r = hf_d(a) * hf_d(b);
+
+    /* a zero product with a zero factor is exact, with the IEEE sign */
+    if (!(hf_u(r) << 1) && (!(a << 1) || !(b << 1))) {
+        *res = hf_u(r);
+        return true;
+    }
+    return hf_lz_fin(r, single, res, HF_LZ_MUL, hf_d(a), hf_d(b));
 }
 
 HF_TARGET static inline bool hf_lz_div(uint64_t a, uint64_t b, bool single,
@@ -447,6 +453,11 @@ HF_TARGET static inline bool hf_lz_madd(uint64_t a, uint64_t b, uint64_t c,
 {
     double r = __builtin_fma(hf_d(a), hf_d(b), hf_d(c));
 
+    /* zero product and zero addend: exact, with the IEEE sign */
+    if (!(hf_u(r) << 1) && (!(a << 1) || !(b << 1))) {
+        *res = hf_u(negr ? -r : r);
+        return true;
+    }
     return hf_lz_fin(negr ? -r : r, single, res, HF_LZ_NONE, 0, 0);
 }
 
