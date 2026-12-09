@@ -92,7 +92,11 @@ static GLuint qemu_gl_create_compile_shader(GLenum type, const GLchar *src)
     g_autofree char *nomp = g_strjoinv("", parts);
     g_autofree char *desk = g_strdup_printf("#version 150%s",
                                             nomp + strlen("#version 300 es"));
-    src = desk;
+    /* the guest's alpha channel must not reach the window: macOS composites it with the
+     * window's alpha (a frame cleared to alpha 0 showed white) */
+    g_auto(GStrv) tex = g_strsplit(desk, "texture(image, ex_tex_coord);", -1);
+    g_autofree char *opaque = g_strjoinv("vec4(texture(image, ex_tex_coord).rgb, 1.0);", tex);
+    src = opaque;
 #endif
 
     shader = glCreateShader(type);
