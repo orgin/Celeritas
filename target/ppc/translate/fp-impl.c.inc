@@ -446,6 +446,10 @@ static void gen_mcrfs(DisasContext *ctx)
         gen_exception(ctx, POWERPC_EXCP_FPU);
         return;
     }
+    if (hf_on()) {
+        /* lazy FPSCR: FI/FPRF of the last fast operation */
+        gen_helper_HF_SYNC(tcg_env);
+    }
     bfa = crfS(ctx->opcode);
     nibble = 7 - bfa;
     shift = 4 * nibble;

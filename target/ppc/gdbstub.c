@@ -325,7 +325,7 @@ static int gdb_get_float_reg(CPUState *cs, GByteArray *buf, int n)
         return 8;
     }
     if (n == 32) {
-        gdb_get_reg32(buf, env->fpscr);
+        gdb_get_reg32(buf, celeritas_fpscr_read(env));
         mem_buf = gdb_get_reg_ptr(buf, 4);
         ppc_maybe_bswap_register(env, mem_buf, 4);
         return 4;

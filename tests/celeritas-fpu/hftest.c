@@ -10,6 +10,13 @@
  * A third run in check mode counts how often the fast path was taken (and
  * checks again, aborting on a difference).
  *
+ * Lazy FPSCR (CELERITAS_HF_LAZY, on by default): a fast operation with
+ * FPSCR[XX] and [FX] already set may leave FI, FPRF and the inexact flag
+ * pending; the hardfloat run is followed by celeritas_fpscr_sync() before
+ * comparing, and half the cases first run another random operation on all
+ * three CPUs, so a pending record meets every next path (lazy, eager fast
+ * path, softfloat, fcmpu, fctiw*).
+ *
  * It links the objects of a QEMU build, so it tests the code as compiled:
  *   sh tests/celeritas-fpu/build.sh BUILD_DIR && ./hftest [millions] [seed]
  *
@@ -270,6 +277,7 @@ int main(int argc, char **argv)
 {
     uint64_t millions = argc > 1 ? strtoull(argv[1], NULL, 0) : 40;
     uint64_t n = millions * 1000000, i, bad = 0, total_fast = 0;
+    uint64_t pairs = 0, lazy_before = 0, lazy_after = 0, total_lazy = 0;
     CPUPPCState *ef = &cpus[0].env, *es = &cpus[1].env, *ec = &cpus[2].env;
     int k;
 
@@ -289,7 +297,7 @@ int main(int argc, char **argv)
         int op = rr(O_COUNT);
         uint64_t a = gval();
         uint64_t b = rr(3) ? grel(a) : gval();
-        uint64_t c, fpscr;
+        uint64_t c, fpscr, cr1;
         int excp = rr(64) ? POWERPC_EXCP_NONE : POWERPC_EXCP_PROGRAM;
         int flags = rr(4) ? 0 : (int)(rnd() & 0x7fff);
 
@@ -315,14 +323,37 @@ int main(int argc, char **argv)
         setup(ef, fpscr, excp, flags);
         setup(es, fpscr, excp, flags);
         setup(ec, fpscr, excp, flags);
+        ef->hf_lz_op = 0;
+        if (excp == POWERPC_EXCP_NONE && rr(2)) {
+            /* a preceding operation, often lazy (XX and FX set) */
+            int op0 = rr(O_COUNT);
+            uint64_t a0 = rr(2) ? grel(a) : gval(), b0 = grel(a0);
+            uint64_t c0 = rr(2) ? grel(b0) : gval();
+
+            celeritas_hf_mode = 1;
+            hardfloat(ef, op0, a0, b0, c0);
+            if (ef->hf_lz_op) {
+                lazy_before++;
+            }
+            reference(es, op0, a0, b0, c0);
+            celeritas_hf_mode = 2;
+            hardfloat(ec, op0, a0, b0, c0);
+            pairs++;
+        }
         celeritas_hf_mode = 1;
         hardfloat(ef, op, a, b, c);
+        if (ef->hf_lz_op) {
+            lazy_after++;
+        }
+        /* a record form reads CR1 = FPSCR[FX FEX VX OX] without a sync */
+        cr1 = (ef->fpscr >> 28) & 0xf;
+        celeritas_fpscr_sync(ef);
         reference(es, op, a, b, c);
         celeritas_hf_mode = 2;
         hardfloat(ec, op, a, b, c);
 
         if (*cpu_fpr_ptr(ef, FRT) != *cpu_fpr_ptr(es, FRT) ||
-            ef->fpscr != es->fpscr ||
+            ef->fpscr != es->fpscr || cr1 != ((es->fpscr >> 28) & 0xf) ||
             memcmp(&ef->fp_status, &es->fp_status, sizeof(es->fp_status)) ||
             memcmp(ef->crf, es->crf, sizeof(es->crf)) ||
             env_cpu(ef)->exception_index != env_cpu(es)->exception_index ||
@@ -343,14 +374,20 @@ int main(int argc, char **argv)
         }
     }
 
-    printf("%-8s %12s %12s %7s\n", "op", "cases", "fast", "fast%");
+    printf("%-8s %12s %12s %7s %7s\n", "op", "cases", "fast", "fast%",
+           "lazy%");
     for (k = 0; k < O_COUNT; k++) {
         uint64_t f = celeritas_hf_stat_fast[k], t = f + celeritas_hf_stat_slow[k];
+        uint64_t l = celeritas_hf_stat_lazy[k];
         total_fast += f;
-        printf("%-8s %12" PRIu64 " %12" PRIu64 " %6.1f%%\n", names[k], t, f,
-               t ? 100.0 * f / t : 0.0);
+        total_lazy += l;
+        printf("%-8s %12" PRIu64 " %12" PRIu64 " %6.1f%% %6.1f%%\n", names[k],
+               t, f, t ? 100.0 * f / t : 0.0, t ? 100.0 * l / t : 0.0);
     }
-    printf("%" PRIu64 " cases, %" PRIu64 " on the fast path, %" PRIu64
-           " mismatches\n", n, total_fast, bad);
+    printf("%" PRIu64 " cases (%" PRIu64 " after another operation), %" PRIu64
+           " on the fast path, %" PRIu64 " lazy (check mode); records left "
+           "pending: %" PRIu64 " by the first operation, %" PRIu64
+           " by the second; %" PRIu64 " mismatches\n", n, pairs, total_fast,
+           total_lazy, lazy_before, lazy_after, bad);
     return bad ? 1 : 0;
 }
