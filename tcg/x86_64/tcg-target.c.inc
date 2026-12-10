@@ -2747,7 +2747,11 @@ static const TCGOutOpUnary outop_ctpop = {
 #define OPC_VDIVSD      (0x5e | P_EXT | P_SIMDF2)
 #define OPC_VCVTSD2SS   (0x5a | P_EXT | P_SIMDF2)
 #define OPC_VCVTSS2SD   (0x5a | P_EXT | P_SIMDF3)
+#define OPC_VSUBSD      (0x5c | P_EXT | P_SIMDF2)
 #define OPC_VFMADD231SD (0xb9 | P_EXT38 | P_DATA16 | P_VEXW)
+#define OPC_VFMSUB231SD (0xbb | P_EXT38 | P_DATA16 | P_VEXW)
+#define OPC_VFNMADD231SD (0xbd | P_EXT38 | P_DATA16 | P_VEXW)
+#define OPC_VFNMSUB231SD (0xbf | P_EXT38 | P_DATA16 | P_VEXW)
 
 static TCGConstraintSetIndex cset_hostfp2(TCGType type, unsigned flags)
 {
@@ -2773,6 +2777,12 @@ static void tgen_fadd64(TCGContext *s, TCGType type,
     tcg_out_vex_modrm(s, OPC_VADDSD, a0, a1, a2);
 }
 
+static void tgen_fsub64(TCGContext *s, TCGType type,
+                        TCGReg a0, TCGReg a1, TCGReg a2)
+{
+    tcg_out_vex_modrm(s, OPC_VSUBSD, a0, a1, a2);
+}
+
 static void tgen_fmul64(TCGContext *s, TCGType type,
                         TCGReg a0, TCGReg a1, TCGReg a2)
 {
@@ -2785,20 +2795,48 @@ static void tgen_fdiv64(TCGContext *s, TCGType type,
     tcg_out_vex_modrm(s, OPC_VDIVSD, a0, a1, a2);
 }
 
-/* a0 = a1 * a2 + a3, rounded once */
+/* a0 = (+-)(a1 * a2) (+-) a3, rounded once: the 231 form accumulates in a0 */
+static void tgen_fma231(TCGContext *s, int opc,
+                        TCGReg a0, TCGReg a1, TCGReg a2, TCGReg a3)
+{
+    if (a0 == a3) {
+        tcg_out_vex_modrm(s, opc, a0, a1, a2);
+    } else if (a0 != a1 && a0 != a2) {
+        tcg_out_mov(s, TCG_TYPE_I64, a0, a3);
+        tcg_out_vex_modrm(s, opc, a0, a1, a2);
+    } else {
+        tcg_out_mov(s, TCG_TYPE_I64, TCG_TMP_VEC, a3);
+        tcg_out_vex_modrm(s, opc, TCG_TMP_VEC, a1, a2);
+        tcg_out_mov(s, TCG_TYPE_I64, a0, TCG_TMP_VEC);
+    }
+}
+
+/* a0 = a1 * a2 + a3 */
 static void tgen_fma64(TCGContext *s, TCGType type,
                        TCGReg a0, TCGReg a1, TCGReg a2, TCGReg a3)
 {
-    if (a0 == a3) {
-        tcg_out_vex_modrm(s, OPC_VFMADD231SD, a0, a1, a2);
-    } else if (a0 != a1 && a0 != a2) {
-        tcg_out_mov(s, TCG_TYPE_I64, a0, a3);
-        tcg_out_vex_modrm(s, OPC_VFMADD231SD, a0, a1, a2);
-    } else {
-        tcg_out_mov(s, TCG_TYPE_I64, TCG_TMP_VEC, a3);
-        tcg_out_vex_modrm(s, OPC_VFMADD231SD, TCG_TMP_VEC, a1, a2);
-        tcg_out_mov(s, TCG_TYPE_I64, a0, TCG_TMP_VEC);
-    }
+    tgen_fma231(s, OPC_VFMADD231SD, a0, a1, a2, a3);
+}
+
+/* a0 = a1 * a2 - a3 */
+static void tgen_fms64(TCGContext *s, TCGType type,
+                       TCGReg a0, TCGReg a1, TCGReg a2, TCGReg a3)
+{
+    tgen_fma231(s, OPC_VFMSUB231SD, a0, a1, a2, a3);
+}
+
+/* a0 = -(a1 * a2) + a3 */
+static void tgen_fnma64(TCGContext *s, TCGType type,
+                        TCGReg a0, TCGReg a1, TCGReg a2, TCGReg a3)
+{
+    tgen_fma231(s, OPC_VFNMADD231SD, a0, a1, a2, a3);
+}
+
+/* a0 = -(a1 * a2) - a3 */
+static void tgen_fnms64(TCGContext *s, TCGType type,
+                        TCGReg a0, TCGReg a1, TCGReg a2, TCGReg a3)
+{
+    tgen_fma231(s, OPC_VFNMSUB231SD, a0, a1, a2, a3);
 }
 
 /* round to single and back to double */
@@ -2837,6 +2875,12 @@ static const TCGOutOpBinary outop_fadd64 = {
     .out_rrr = tgen_fadd64,
 };
 
+static const TCGOutOpBinary outop_fsub64 = {
+    .base.static_constraint = C_Dynamic,
+    .base.dynamic_constraint = cset_hostfp2,
+    .out_rrr = tgen_fsub64,
+};
+
 static const TCGOutOpBinary outop_fmul64 = {
     .base.static_constraint = C_Dynamic,
     .base.dynamic_constraint = cset_hostfp2,
@@ -2853,6 +2897,24 @@ static const TCGOutOpTernary outop_fma64 = {
     .base.static_constraint = C_Dynamic,
     .base.dynamic_constraint = cset_fma64,
     .out_rrrr = tgen_fma64,
+};
+
+static const TCGOutOpTernary outop_fms64 = {
+    .base.static_constraint = C_Dynamic,
+    .base.dynamic_constraint = cset_fma64,
+    .out_rrrr = tgen_fms64,
+};
+
+static const TCGOutOpTernary outop_fnma64 = {
+    .base.static_constraint = C_Dynamic,
+    .base.dynamic_constraint = cset_fma64,
+    .out_rrrr = tgen_fnma64,
+};
+
+static const TCGOutOpTernary outop_fnms64 = {
+    .base.static_constraint = C_Dynamic,
+    .base.dynamic_constraint = cset_fma64,
+    .out_rrrr = tgen_fnms64,
 };
 
 static const TCGOutOpUnary outop_frsp64 = {

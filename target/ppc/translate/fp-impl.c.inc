@@ -60,8 +60,9 @@ static inline bool hf_on(void)
  */
 static TCGLabel *gen_hf_inline(int opn, int frt, int fa, int fb, int fc)
 {
-    static int ok = -1;
+    static int ok = -1, fused_ok = -1;
     int base = opn & ~1;
+    bool fused;
     bool single = opn & 1, three = fc >= 0;
     TCGLabel *slow, *done;
     TCGv t;
@@ -78,6 +79,20 @@ static TCGLabel *gen_hf_inline(int opn, int frt, int fa, int fb, int fc)
         (three && !tcg_op_supported(INDEX_op_fma64, TCG_TYPE_I64, 0))) {
         return NULL;
     }
+    if (fused_ok < 0) {
+        fused_ok = tcg_op_supported(INDEX_op_fsub64, TCG_TYPE_I64, 0) &&
+                   tcg_op_supported(INDEX_op_fms64, TCG_TYPE_I64, 0) &&
+                   tcg_op_supported(INDEX_op_fnma64, TCG_TYPE_I64, 0) &&
+                   tcg_op_supported(INDEX_op_fnms64, TCG_TYPE_I64, 0);
+    }
+    /*
+     * CELERITAS_HF_FUSED (default on): the host's own subtract and fused
+     * negate forms instead of sign flips in general registers. Same
+     * values: a - b is a + -b, and round to nearest is symmetric, so
+     * -(a * c) - b is -(a * c + b) and -(a * c) + b is -(a * c - b) for
+     * every result that stays inline (zero and NaN results never do).
+     */
+    fused = fused_ok && celeritas_hf_fused;
     slow = gen_new_label();
     done = gen_new_label();
 
@@ -131,6 +146,10 @@ static TCGLabel *gen_hf_inline(int opn, int frt, int fa, int fb, int fc)
         tcg_gen_fadd64(r, a, b);
         break;
     case HF_FSUB:
+        if (fused) {
+            tcg_gen_fsub64(r, a, b);
+            break;
+        }
         tcg_gen_xori_i64(x, b, INT64_MIN);
         tcg_gen_fadd64(r, a, x);
         break;
@@ -141,11 +160,25 @@ static TCGLabel *gen_hf_inline(int opn, int frt, int fa, int fb, int fc)
         tcg_gen_fdiv64(r, a, b);
         break;
     case HF_FMADD:
-    case HF_FNMADD:
         tcg_gen_fma64(r, a, b, c);
+        break;
+    case HF_FNMADD:
+        if (fused) {
+            tcg_gen_fnms64(r, a, b, c);
+        } else {
+            tcg_gen_fma64(r, a, b, c);
+        }
         break;
     case HF_FMSUB:
     case HF_FNMSUB:
+        if (fused) {
+            if (base == HF_FMSUB) {
+                tcg_gen_fms64(r, a, b, c);
+            } else {
+                tcg_gen_fnma64(r, a, b, c);
+            }
+            break;
+        }
         tcg_gen_xori_i64(x, c, INT64_MIN);
         tcg_gen_fma64(r, a, b, x);
         break;
@@ -198,7 +231,7 @@ static TCGLabel *gen_hf_inline(int opn, int frt, int fa, int fb, int fc)
         tcg_gen_subi_i64(e, e, 2);
         tcg_gen_brcondi_i64(TCG_COND_GTU, e, 0x7fe - 2, slow);
     }
-    if (base == HF_FNMADD || base == HF_FNMSUB) {
+    if (!fused && (base == HF_FNMADD || base == HF_FNMSUB)) {
         tcg_gen_xori_i64(r, r, INT64_MIN);
     }
 
