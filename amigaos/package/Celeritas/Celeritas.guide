@@ -257,7 +257,8 @@ through celeritas-accel. Text copied on the PC can be pasted on the Amiga,
 and text copied on the Amiga can be pasted on the PC.
 
   - With the SDL window (-display sdl, on Linux, Windows and macOS) it is
-    the clipboard of your desktop.
+    the clipboard of your desktop. On Windows a copy made while the QEMU
+    window is in front reaches the Amiga within about a quarter second.
   - With VNC it is the VNC viewer's clipboard, if the viewer supports the
     extended clipboard (TigerVNC, for example).
 
@@ -268,13 +269,17 @@ the line does no harm on other QEMUs or real hardware.
   celclip         start it (a second start does nothing)
   celclip QUIT    stop the running one (Ctrl-C or Break work too)
 
-Only text is shared, up to 1 MB. The PC's side is UTF-8; on the Amiga the
-text is in the system's character set (Locale/Font prefs; ISO-8859-1 when
-none is set). Characters the Amiga's set does not have become look-alikes
-where there is one (the euro sign is "EUR" in ISO-8859-1, but the real
-sign in ISO-8859-15; typographic quotes and dashes become ' " -) and "?"
-otherwise. Line ends become LF on the Amiga. An empty clipboard on one side
-does not empty the other.
+Only text is shared, at most 1 MB in each direction (counted as UTF-8 on
+the PC's side). A larger text is not passed at all: the other side keeps
+its previous text.
+
+The PC's side is UTF-8; on the Amiga the text is in the system's character
+set (Locale/Font prefs; ISO-8859-1 when none is set). Characters the
+Amiga's set does not have become look-alikes where there is one
+(typographic quotes and dashes become ' " -) and "?" otherwise. The euro
+sign only passes when the Amiga's character set is ISO-8859-15; in
+ISO-8859-1 it becomes "EUR". Line ends become LF on the Amiga. An empty
+clipboard on one side does not empty the other.
 
 To keep the clipboards apart, start QEMU with CELERITAS_CLIPBOARD=0 in the
 environment, or remove the celclip line from S:User-Startup.

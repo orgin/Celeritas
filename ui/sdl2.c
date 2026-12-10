@@ -785,6 +785,7 @@ void sdl2_poll_events(struct sdl2_console *scon)
             break;
         }
     }
+    sdl2_clipboard_poll(); /* Windows: copies made while the window is in front */
 
     if (idle) {
         if (scon->idle_counter < SDL2_MAX_IDLE_COUNT) {

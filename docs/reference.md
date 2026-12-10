@@ -34,7 +34,7 @@ The register layout is in `include/hw/misc/celeritas_accel.h`.
 | 6 | JPEG and PNG decoding (`CA_REG_IMAGE`), with libjpeg and libpng | celdt.library (jpeg.datatype, png.datatype) |
 | 7 | zlib decompression (`CA_REG_ZLIB`) | celdt.library (z.library's Uncompress/Uncompress2) |
 | 8 | archive decoding (`CA_REG_XAD`): LhA lh4-lh7, LZX, deflate (Zip, gzip), with zlib | celxad.library (xadmaster.library's LhA, LZX, Zip and GZip clients) |
-| 9 | shared clipboard (`CA_REG_CLIP`, `CA_REG_CLIPSEQ`): UTF-8 text up to 1 MB, both ways, as a peer of QEMU's clipboard (the SDL window's desktop, VNC viewers with the extended clipboard) | celclip |
+| 9 | shared clipboard (`CA_REG_CLIP`, `CA_REG_CLIPSEQ`): UTF-8 text both ways, at most 1 MB in each direction (a larger text is not passed and the other side keeps its old text; the euro sign passes only when the guest's charset is ISO-8859-15, else it becomes `EUR`), as a peer of QEMU's clipboard (the SDL window's desktop, VNC viewers with the extended clipboard) | celclip |
 
 Capabilities depend on the build: crypto needs libcrypto, pictures need
 libjpeg and libpng. The device reports what it has (`CA_REG_CAPS`), and the
