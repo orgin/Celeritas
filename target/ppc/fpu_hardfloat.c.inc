@@ -58,6 +58,7 @@
 int celeritas_hf_mode = -1; /* 0 off, 1 on, 2 check */
 int celeritas_hf_lazy = 1;  /* lazy FI/FPRF (CELERITAS_HF_LAZY=0: off) */
 int celeritas_hf_inline = 1; /* inline lazy path (CELERITAS_HF_INLINE) */
+int celeritas_hf_fused = 1; /* host subtract and fused negate forms (CELERITAS_HF_FUSED=0: off) */
 int celeritas_hf_tbcheck = 1; /* inline entry test once per TB (CELERITAS_HF_TBCHECK=0: per op) */
 
 /* check mode: operations done on the fast path and in softfloat */
@@ -127,6 +128,8 @@ int celeritas_hardfloat_mode(void)
         }
         e = getenv("CELERITAS_HF_TBCHECK");
         celeritas_hf_tbcheck = !(e && *e == '0');
+        e = getenv("CELERITAS_HF_FUSED");
+        celeritas_hf_fused = !(e && *e == '0');
         if (celeritas_hf_inline == 2) {
             atexit(hf_print_istats);
         }

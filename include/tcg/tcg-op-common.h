@@ -223,9 +223,13 @@ void tcg_gen_clrsb_i64(TCGv_i64 ret, TCGv_i64 arg);
 void tcg_gen_ctpop_i64(TCGv_i64 a1, TCGv_i64 a2);
 /* Celeritas: optional host floating point, see tcg-opc.h */
 void tcg_gen_fadd64(TCGv_i64 ret, TCGv_i64 a, TCGv_i64 b);
+void tcg_gen_fsub64(TCGv_i64 ret, TCGv_i64 a, TCGv_i64 b);
 void tcg_gen_fmul64(TCGv_i64 ret, TCGv_i64 a, TCGv_i64 b);
 void tcg_gen_fdiv64(TCGv_i64 ret, TCGv_i64 a, TCGv_i64 b);
 void tcg_gen_fma64(TCGv_i64 ret, TCGv_i64 a, TCGv_i64 b, TCGv_i64 c);
+void tcg_gen_fms64(TCGv_i64 ret, TCGv_i64 a, TCGv_i64 b, TCGv_i64 c);
+void tcg_gen_fnma64(TCGv_i64 ret, TCGv_i64 a, TCGv_i64 b, TCGv_i64 c);
+void tcg_gen_fnms64(TCGv_i64 ret, TCGv_i64 a, TCGv_i64 b, TCGv_i64 c);
 void tcg_gen_frsp64(TCGv_i64 ret, TCGv_i64 a);
 void tcg_gen_rotl_i64(TCGv_i64 ret, TCGv_i64 arg1, TCGv_i64 arg2);
 void tcg_gen_rotli_i64(TCGv_i64 ret, TCGv_i64 arg1, int64_t arg2);

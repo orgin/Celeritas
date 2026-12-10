@@ -2015,6 +2015,11 @@ void tcg_gen_fadd64(TCGv_i64 ret, TCGv_i64 a, TCGv_i64 b)
     tcg_gen_op3_i64(INDEX_op_fadd64, ret, a, b);
 }
 
+void tcg_gen_fsub64(TCGv_i64 ret, TCGv_i64 a, TCGv_i64 b)
+{
+    tcg_gen_op3_i64(INDEX_op_fsub64, ret, a, b);
+}
+
 void tcg_gen_fmul64(TCGv_i64 ret, TCGv_i64 a, TCGv_i64 b)
 {
     tcg_gen_op3_i64(INDEX_op_fmul64, ret, a, b);
@@ -2028,6 +2033,21 @@ void tcg_gen_fdiv64(TCGv_i64 ret, TCGv_i64 a, TCGv_i64 b)
 void tcg_gen_fma64(TCGv_i64 ret, TCGv_i64 a, TCGv_i64 b, TCGv_i64 c)
 {
     tcg_gen_op4_i64(INDEX_op_fma64, ret, a, b, c);
+}
+
+void tcg_gen_fms64(TCGv_i64 ret, TCGv_i64 a, TCGv_i64 b, TCGv_i64 c)
+{
+    tcg_gen_op4_i64(INDEX_op_fms64, ret, a, b, c);
+}
+
+void tcg_gen_fnma64(TCGv_i64 ret, TCGv_i64 a, TCGv_i64 b, TCGv_i64 c)
+{
+    tcg_gen_op4_i64(INDEX_op_fnma64, ret, a, b, c);
+}
+
+void tcg_gen_fnms64(TCGv_i64 ret, TCGv_i64 a, TCGv_i64 b, TCGv_i64 c)
+{
+    tcg_gen_op4_i64(INDEX_op_fnms64, ret, a, b, c);
 }
 
 void tcg_gen_frsp64(TCGv_i64 ret, TCGv_i64 a)

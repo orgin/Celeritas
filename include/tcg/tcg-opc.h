@@ -98,12 +98,17 @@ DEF(xor, 1, 2, 0, TCG_OPF_INT)
  * patterns, rounding to nearest with the host's default environment.
  * Optional: only hosts that define TCG_TARGET_HAS_HOSTFP implement them,
  * and a front end asks tcg_op_supported() before it emits one.
- * fma64 is a * b + c rounded once; frsp64 rounds to single and back.
+ * fma64 is a * b + c rounded once, fms64 a * b - c, fnma64 -(a * b) + c,
+ * fnms64 -(a * b) - c; frsp64 rounds to single and back.
  */
 DEF(fadd64, 1, 2, 0, 0)
+DEF(fsub64, 1, 2, 0, 0)
 DEF(fmul64, 1, 2, 0, 0)
 DEF(fdiv64, 1, 2, 0, 0)
 DEF(fma64, 1, 3, 0, 0)
+DEF(fms64, 1, 3, 0, 0)
+DEF(fnma64, 1, 3, 0, 0)
+DEF(fnms64, 1, 3, 0, 0)
 DEF(frsp64, 1, 1, 0, 0)
 
 DEF(addco, 1, 2, 0, TCG_OPF_INT | TCG_OPF_CARRY_OUT)

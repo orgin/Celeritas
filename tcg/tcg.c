@@ -1222,6 +1222,9 @@ static const TCGOutOp outop_goto_ptr = {
 static const TCGOutOpBinary outop_fadd64 = {
     .base.static_constraint = C_NotImplemented,
 };
+static const TCGOutOpBinary outop_fsub64 = {
+    .base.static_constraint = C_NotImplemented,
+};
 static const TCGOutOpBinary outop_fmul64 = {
     .base.static_constraint = C_NotImplemented,
 };
@@ -1229,6 +1232,15 @@ static const TCGOutOpBinary outop_fdiv64 = {
     .base.static_constraint = C_NotImplemented,
 };
 static const TCGOutOpTernary outop_fma64 = {
+    .base.static_constraint = C_NotImplemented,
+};
+static const TCGOutOpTernary outop_fms64 = {
+    .base.static_constraint = C_NotImplemented,
+};
+static const TCGOutOpTernary outop_fnma64 = {
+    .base.static_constraint = C_NotImplemented,
+};
+static const TCGOutOpTernary outop_fnms64 = {
     .base.static_constraint = C_NotImplemented,
 };
 static const TCGOutOpUnary outop_frsp64 = {
@@ -1274,6 +1286,10 @@ static const TCGOutOp * const all_outop[NB_OPS] = {
     OUTOP(INDEX_op_fadd64, TCGOutOpBinary, outop_fadd64),
     OUTOP(INDEX_op_fdiv64, TCGOutOpBinary, outop_fdiv64),
     OUTOP(INDEX_op_fma64, TCGOutOpTernary, outop_fma64),
+    OUTOP(INDEX_op_fms64, TCGOutOpTernary, outop_fms64),
+    OUTOP(INDEX_op_fnma64, TCGOutOpTernary, outop_fnma64),
+    OUTOP(INDEX_op_fnms64, TCGOutOpTernary, outop_fnms64),
+    OUTOP(INDEX_op_fsub64, TCGOutOpBinary, outop_fsub64),
     OUTOP(INDEX_op_fmul64, TCGOutOpBinary, outop_fmul64),
     OUTOP(INDEX_op_frsp64, TCGOutOpUnary, outop_frsp64),
     OUTOP(INDEX_op_extract2, TCGOutOpExtract2, outop_extract2),
@@ -5873,6 +5889,7 @@ static void tcg_reg_alloc_op(TCGContext *s, const TCGOp *op)
         break;
 
     case INDEX_op_fadd64:
+    case INDEX_op_fsub64:
     case INDEX_op_fmul64:
     case INDEX_op_fdiv64:
         {
@@ -5885,6 +5902,9 @@ static void tcg_reg_alloc_op(TCGContext *s, const TCGOp *op)
         break;
 
     case INDEX_op_fma64:
+    case INDEX_op_fms64:
+    case INDEX_op_fnma64:
+    case INDEX_op_fnms64:
         {
             const TCGOutOpTernary *out =
                 container_of(all_outop[op->opc], TCGOutOpTernary, base);
