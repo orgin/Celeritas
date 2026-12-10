@@ -2035,6 +2035,12 @@ void tcg_gen_frsp64(TCGv_i64 ret, TCGv_i64 a)
     tcg_gen_op2_i64(INDEX_op_frsp64, ret, a);
 }
 
+void tcg_gen_fcvts2d(TCGv_i64 ret, TCGv_i32 a)
+{
+    tcg_gen_op2(INDEX_op_fcvts2d, TCG_TYPE_I64, tcgv_i64_arg(ret),
+                tcgv_i32_arg(a));
+}
+
 void tcg_gen_ctpop_i64(TCGv_i64 ret, TCGv_i64 arg1)
 {
     if (tcg_op_supported(INDEX_op_ctpop, TCG_TYPE_I64, 0)) {

@@ -1069,6 +1069,22 @@ static int fpls2(void)
 }
 
 /*
+ * CELERITAS_LFS_CVT (default on, where the backend has fcvts2d): lfs
+ * converts with the host's single-to-double conversion
+ */
+static bool lfs_cvt(void)
+{
+    static int on = -1;
+
+    if (on < 0) {
+        const char *e = getenv("CELERITAS_LFS_CVT");
+        on = !(e && *e == '0') &&
+             tcg_op_supported(INDEX_op_fcvts2d, TCG_TYPE_I64, 0);
+    }
+    return on;
+}
+
+/*
  * lfs: the normal formula of gen_todouble_short goes to FPR rt before the
  * class test. Other values (zero, Inf, NaN, denormal) rebuild the loaded
  * word from that FPR, which is exact: the and cleared only copies of the
@@ -1086,6 +1102,24 @@ static void gen_lfs_fast(DisasContext *ctx, int rt, int ra, TCGv addr)
     tcg_gen_qemu_ld_i32(x, addr, ctx->mem_idx, DEF_MEMOP(MO_UL));
     if (ra >= 0) {
         tcg_gen_mov_tl(cpu_gpr[ra], addr);
+    }
+    if (lfs_cvt()) {
+        /*
+         * the host's single-to-double conversion is exact for every value
+         * (denormals included: no DAZ) and quiets a signaling NaN, whose
+         * quiet bit is then cleared again; Inf takes the same few
+         * instructions (nothing to clear). Checked for all 2^32 words.
+         */
+        tcg_gen_fcvts2d(d, x);
+        set_fpr(rt, d);
+        tcg_gen_andi_i32(t, x, 0x7fc00000);
+        tcg_gen_brcondi_i32(TCG_COND_NE, t, 0x7f800000, done);
+        d = tcg_temp_new_i64();
+        get_fpr(d, rt);
+        tcg_gen_andi_i64(d, d, ~(1ull << 51));
+        set_fpr(rt, d);
+        gen_set_label(done);
+        return;
     }
     tcg_gen_ext_i32_i64(d, x);
     tcg_gen_shli_i64(d, d, 29);

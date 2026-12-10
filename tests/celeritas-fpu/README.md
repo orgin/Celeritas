@@ -18,6 +18,14 @@ starts. That covers the lazy path and its softfloat replay of records whose
 operands are outside the eager band. It prints per-operation fast and lazy
 rates; the last line must say `0 mismatches`.
 
+## lfscvt (host, x86-64)
+
+    cc -O2 -mavx -o lfscvt lfscvt.c && ./lfscvt
+
+lfs through the host's single-to-double conversion (TCG's fcvts2d) with the
+signaling-NaN fixup, against the exact conversion, for all 2^32 words; the
+last line must say `0 differences`.
+
 ## fpscrtest (guest)
 
     sh build-guest.sh          # AmigaOS 4 binary in build/

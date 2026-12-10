@@ -2277,6 +2277,18 @@ static void tgen_frsp64(TCGContext *s, TCGType type, TCGReg a0, TCGReg a1)
     tcg_out32(s, A64_FCVT_DS | (a0 & 31) << 5 | (a0 & 31));
 }
 
+/* a single's bits in a general register to its double in a0 (FMOV, FCVT) */
+static TCGConstraintSetIndex cset_fcvts2d(TCGType type, unsigned flags)
+{
+    return type == TCG_TYPE_I64 ? C_O1_I1(w, r) : C_NotImplemented;
+}
+
+static void tgen_fcvts2d(TCGContext *s, TCGType type, TCGReg a0, TCGReg a1)
+{
+    tcg_out32(s, 0x1e270000u | (a1 & 31) << 5 | (a0 & 31));
+    tcg_out32(s, A64_FCVT_DS | (a0 & 31) << 5 | (a0 & 31));
+}
+
 #define TCG_TARGET_HAS_HOSTFP 1
 
 static bool tcg_hostfp_ldx(void);
@@ -2315,6 +2327,12 @@ static const TCGOutOpUnary outop_frsp64 = {
     .base.static_constraint = C_Dynamic,
     .base.dynamic_constraint = cset_hostfp1,
     .out_rr = tgen_frsp64,
+};
+
+static const TCGOutOpUnary outop_fcvts2d = {
+    .base.static_constraint = C_Dynamic,
+    .base.dynamic_constraint = cset_fcvts2d,
+    .out_rr = tgen_fcvts2d,
 };
 
 static void tgen_ctz(TCGContext *s, TCGType type,

@@ -1234,6 +1234,9 @@ static const TCGOutOpTernary outop_fma64 = {
 static const TCGOutOpUnary outop_frsp64 = {
     .base.static_constraint = C_NotImplemented,
 };
+static const TCGOutOpUnary outop_fcvts2d = {
+    .base.static_constraint = C_NotImplemented,
+};
 #endif
 
 #ifdef TCG_TARGET_HAS_HOSTFP
@@ -1301,6 +1304,7 @@ static const TCGOutOp * const all_outop[NB_OPS] = {
     OUTOP(INDEX_op_fma64, TCGOutOpTernary, outop_fma64),
     OUTOP(INDEX_op_fmul64, TCGOutOpBinary, outop_fmul64),
     OUTOP(INDEX_op_frsp64, TCGOutOpUnary, outop_frsp64),
+    OUTOP(INDEX_op_fcvts2d, TCGOutOpUnary, outop_fcvts2d),
     OUTOP(INDEX_op_extract2, TCGOutOpExtract2, outop_extract2),
     OUTOP(INDEX_op_ld8u, TCGOutOpLoad, outop_ld8u),
     OUTOP(INDEX_op_ld8s, TCGOutOpLoad, outop_ld8s),
@@ -5697,6 +5701,7 @@ static void tcg_reg_alloc_op(TCGContext *s, const TCGOp *op)
     case INDEX_op_extrh_i64_i32:
     case INDEX_op_ctpop:
     case INDEX_op_frsp64:
+    case INDEX_op_fcvts2d:
     case INDEX_op_neg:
     case INDEX_op_not:
         {

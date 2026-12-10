@@ -105,6 +105,8 @@ DEF(fmul64, 1, 2, 0, 0)
 DEF(fdiv64, 1, 2, 0, 0)
 DEF(fma64, 1, 3, 0, 0)
 DEF(frsp64, 1, 1, 0, 0)
+/* a single's bits (I32) to the double of the same value; an SNaN is quieted */
+DEF(fcvts2d, 1, 1, 0, 0)
 
 DEF(addco, 1, 2, 0, TCG_OPF_INT | TCG_OPF_CARRY_OUT)
 DEF(addc1o, 1, 2, 0, TCG_OPF_INT | TCG_OPF_CARRY_OUT)
