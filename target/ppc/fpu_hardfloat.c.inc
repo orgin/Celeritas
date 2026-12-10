@@ -43,6 +43,8 @@
  */
 
 #include <math.h>
+#include "exec/translation-block.h"
+#include "qemu/log.h"
 
 #if defined(__x86_64__) || defined(__i386__)
 #define HF_TARGET __attribute__((target("fma")))
@@ -58,6 +60,7 @@
 int celeritas_hf_mode = -1; /* 0 off, 1 on, 2 check */
 int celeritas_hf_lazy = 1;  /* lazy FI/FPRF (CELERITAS_HF_LAZY=0: off) */
 int celeritas_hf_inline = 1; /* inline lazy path (CELERITAS_HF_INLINE) */
+int celeritas_hf_ool = 1; /* out-of-line slow paths, FPR globals (CELERITAS_HF_OOL=0: off) */
 int celeritas_hf_fused = 1; /* host subtract and fused negate forms (CELERITAS_HF_FUSED=0: off) */
 int celeritas_hf_tbcheck = 1; /* inline entry test once per TB (CELERITAS_HF_TBCHECK=0: per op) */
 
@@ -130,6 +133,11 @@ int celeritas_hardfloat_mode(void)
         celeritas_hf_tbcheck = !(e && *e == '0');
         e = getenv("CELERITAS_HF_FUSED");
         celeritas_hf_fused = !(e && *e == '0');
+        e = getenv("CELERITAS_HF_OOL");
+        celeritas_hf_ool = !(e && *e == '0') && celeritas_hf_inline;
+        if (celeritas_hf_ool && e && !strcmp(e, "debug")) {
+            celeritas_hf_ool = 2;
+        }
         if (celeritas_hf_inline == 2) {
             atexit(hf_print_istats);
         }
@@ -1033,5 +1041,47 @@ HF_TARGET void helper_HF_ICHK(CPUPPCState *env, uint32_t op, uint64_t a,
         hf_istat_half[opn]++;
     } else {
         hf_istat_other[opn]++;
+    }
+}
+
+/*
+ * Celeritas: bit 1 of a block's cs_base (ppc_get_tb_cpu_state). Set, the
+ * block is translated with out-of-line slow paths and the FPRs as TCG
+ * globals (translate/fp-impl.c.inc, gen_hf_ool_paths): every inline
+ * operation may then take the lazy path, and no helper an inline
+ * operation's slow path calls can raise an exception (no exception is
+ * enabled). Instructions that write the FPSCR end their block, so the
+ * bit holds for the whole block.
+ */
+bool celeritas_hf_ool_state(CPUPPCState *env)
+{
+    return celeritas_hardfloat_mode() == 1 && celeritas_hf_ool &&
+           !(env->insns_flags2 & PPC2_VSX) && hf_lz_ok(env);
+}
+
+/*
+ * Celeritas: an out-of-line slow path that may fault (stfs of a value that
+ * needs the conversion helper) runs its instruction again as a one
+ * instruction block, which has the usual inline slow paths. NIP is set.
+ */
+void helper_HF_STEP(CPUPPCState *env)
+{
+    CPUState *cs = env_cpu(env);
+
+    cs->cflags_next_tb = (cs->tcg_cflags & ~CF_COUNT_MASK) | 1;
+    cpu_loop_exit(cs);
+}
+
+/* CELERITAS_HF_OOL=debug: a block with cs_base bit 1 entered in another state */
+void helper_HF_OOLCHK(CPUPPCState *env, uint32_t pc)
+{
+    static int n;
+
+    if (!hf_lz_ok(env) && n++ < 20) {
+        fprintf(stderr, "celeritas ool: block %08x entered with fpscr %08x "
+                "exception_index %d nip %08x\n", pc, (uint32_t)env->fpscr,
+                env_cpu(env)->exception_index, (uint32_t)env->nip);
+        qemu_log("celeritas ool: block %08x entered with fpscr %08x\n", pc,
+                 (uint32_t)env->fpscr);
     }
 }

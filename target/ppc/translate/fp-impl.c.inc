@@ -44,6 +44,62 @@ static inline bool hf_on(void)
 }
 
 /*
+ * Celeritas: out-of-line slow paths (DisasContext.hf_ool). The fast path
+ * of an inline operation, lfs or stfs branches to a slow path emitted
+ * after the block's end and goes on without a label, so TCG keeps the
+ * FPR globals in host registers across instructions (a label would end
+ * the extended basic block and drop them). A slow path does its work
+ * from env (the branch stored the globals) and continues at the next
+ * instruction through a lookup; one that may fault (stfs) runs its
+ * instruction again as a one-instruction block instead (helper_HF_STEP).
+ */
+enum { HF_OOL_ARITH, HF_OOL_LFS, HF_OOL_STEP };
+
+typedef struct HfOolPath {
+    TCGLabel *label;
+    int kind, opn, frt, fa, fb, fc;
+    void *hf;
+    target_ulong pc;    /* next instruction; STEP: this instruction */
+} HfOolPath;
+
+static __thread GArray *hf_ool_list;
+
+/* the inline operation and its slow path are complete */
+#define HF_INLINE_ALL ((TCGLabel *)&hf_ool_list)
+
+static void hf_ool_reset(void)
+{
+    if (!hf_ool_list) {
+        hf_ool_list = g_array_new(false, false, sizeof(HfOolPath));
+    }
+    g_array_set_size(hf_ool_list, 0);
+}
+
+static void hf_ool_add(TCGLabel *l, int kind, int opn, int frt, int fa,
+                       int fb, int fc, void *hf, target_ulong pc)
+{
+    HfOolPath p = { l, kind, opn, frt, fa, fb, fc, hf, pc };
+
+    g_array_append_val(hf_ool_list, p);
+}
+
+/*
+ * An instruction that writes the FPSCR: the per-TB entry test is unknown
+ * again, and with out-of-line paths enabled the block ends so that the
+ * next one is looked up with the new FPU state (cs_base bit 1).
+ */
+static void gen_fpscr_written(void)
+{
+    DisasContext *ctx = cel_ctx;
+
+    ctx->hf_ok = NULL;
+    if (celeritas_hf_ool &&
+        (ctx->base.is_jmp == DISAS_NEXT || ctx->base.is_jmp == DISAS_TOO_MANY)) {
+        ctx->base.is_jmp = DISAS_CHAIN_UPDATE;
+    }
+}
+
+/*
  * Celeritas: the lazy path of an arithmetic HF helper as TCG ops on the
  * host FPU (fadd64 & co., tcg-opc.h), where the backend has them. The
  * conditions are those of hf_lz_ok() and the LAZY expression of the helper
@@ -58,11 +114,12 @@ static inline bool hf_on(void)
  * emits, then sets the label). Returns NULL when nothing was emitted.
  * Operands: fa, fb, fc as the helper gets them (fc < 0: two operands).
  */
-static TCGLabel *gen_hf_inline(int opn, int frt, int fa, int fb, int fc)
+static TCGLabel *gen_hf_inline(int opn, int frt, int fa, int fb, int fc,
+                               void *hf, bool rc)
 {
     static int ok = -1, fused_ok = -1;
     int base = opn & ~1;
-    bool fused;
+    bool fused, ool;
     bool single = opn & 1, three = fc >= 0;
     TCGLabel *slow, *done;
     TCGv t;
@@ -93,6 +150,8 @@ static TCGLabel *gen_hf_inline(int opn, int frt, int fa, int fb, int fc)
      * every result that stays inline (zero and NaN results never do).
      */
     fused = fused_ok && celeritas_hf_fused;
+    /* out of line: no label here, the slow path after the block (rc: CR1) */
+    ool = cel_ctx->hf_ool && !rc;
     slow = gen_new_label();
     done = gen_new_label();
 
@@ -106,7 +165,12 @@ static TCGLabel *gen_hf_inline(int opn, int frt, int fa, int fb, int fc)
      * forget the temp, and a deferred program exception needs an enabled
      * exception).
      */
-    if (celeritas_hf_tbcheck && cel_ctx->hf_ok) {
+    if (cel_ctx->hf_ool) {
+        /*
+         * the block was looked up in this state, and the instructions
+         * that could change it end their block (gen_fpscr_written)
+         */
+    } else if (celeritas_hf_tbcheck && cel_ctx->hf_ok) {
         tcg_gen_brcondi_tl(TCG_COND_EQ, cel_ctx->hf_ok, 0, slow);
     } else {
         t = tcg_temp_new();
@@ -189,6 +253,23 @@ static TCGLabel *gen_hf_inline(int opn, int frt, int fa, int fb, int fc)
     /* hf_lz_fin() */
     e = tcg_temp_new_i64();
     tcg_gen_extract_i64(e, r, 52, 11);
+    if (ool && (base == HF_FMUL || base == HF_FMADD || base == HF_FMSUB)) {
+        /*
+         * a zero result with a zero factor is exact (hf_lz_mul and
+         * hf_lz_madd take it lazily): give it an exponent in range. Out of
+         * line only, where a slow path costs a block exit; not for the
+         * negated forms, whose fused host forms may differ in a zero's sign.
+         */
+        TCGv_i64 z = tcg_temp_new_i64(), f = tcg_temp_new_i64();
+
+        tcg_gen_shli_i64(z, a, 1);
+        tcg_gen_shli_i64(f, b, 1);
+        tcg_gen_umin_i64(f, z, f);
+        tcg_gen_shli_i64(z, r, 1);
+        tcg_gen_or_i64(z, z, f);
+        tcg_gen_movcond_i64(TCG_COND_EQ, e, z, tcg_constant_i64(0),
+                            tcg_constant_i64(1023), e);
+    }
     if (base == HF_FADD || base == HF_FSUB) {
         /* a zero sum is exact: give it an exponent in range */
         TCGv_i64 z = tcg_temp_new_i64();
@@ -240,7 +321,7 @@ static TCGLabel *gen_hf_inline(int opn, int frt, int fa, int fb, int fc)
                            three ? c : tcg_constant_i64(0), r);
     }
     /* the result and the lazy record (as helper_HF_* stores them) */
-    tcg_gen_st_i64(r, tcg_env, fpr_offset(frt));
+    set_fpr(frt, r);
     tcg_gen_st_i32(tcg_constant_i32(opn + 1), tcg_env,
                    offsetof(CPUPPCState, hf_lz_op));
     tcg_gen_st_i64(a, tcg_env, offsetof(CPUPPCState, hf_lz_in[0]));
@@ -250,6 +331,11 @@ static TCGLabel *gen_hf_inline(int opn, int frt, int fa, int fb, int fc)
         tcg_gen_st_i64(c, tcg_env, offsetof(CPUPPCState, hf_lz_in[2]));
     }
     tcg_gen_st_i64(r, tcg_env, offsetof(CPUPPCState, hf_lz_res));
+    if (ool) {
+        hf_ool_add(slow, HF_OOL_ARITH, opn, frt, fa, fb, fc, hf,
+                   cel_ctx->base.pc_next);
+        return HF_INLINE_ALL;
+    }
     tcg_gen_br(done);
 
     gen_set_label(slow);
@@ -284,7 +370,12 @@ static bool do_helper_acb(DisasContext *ctx, arg_A *a,
     t2 = tcg_temp_new_i64();
     t3 = tcg_temp_new_i64();
     if (hf_on()) {
-        TCGLabel *done = gen_hf_inline(opn, a->frt, a->fra, a->frc, a->frb);
+        TCGLabel *done = gen_hf_inline(opn, a->frt, a->fra, a->frc, a->frb,
+                                       hf, a->rc);
+
+        if (done == HF_INLINE_ALL) {
+            return true;
+        }
 
         get_fpr(t0, a->fra);
         get_fpr(t1, a->frc);
@@ -323,7 +414,12 @@ static bool do_helper_ab(DisasContext *ctx, arg_A_tab *a,
     t1 = tcg_temp_new_i64();
     t2 = tcg_temp_new_i64();
     if (hf_on()) {
-        TCGLabel *done = gen_hf_inline(opn, a->frt, a->fra, a->frb, -1);
+        TCGLabel *done = gen_hf_inline(opn, a->frt, a->fra, a->frb, -1,
+                                       hf, a->rc);
+
+        if (done == HF_INLINE_ALL) {
+            return true;
+        }
 
         get_fpr(t0, a->fra);
         get_fpr(t1, a->frb);
@@ -360,7 +456,12 @@ static bool do_helper_ac(DisasContext *ctx, arg_A_tac *a,
     t1 = tcg_temp_new_i64();
     t2 = tcg_temp_new_i64();
     if (hf_on()) {
-        TCGLabel *done = gen_hf_inline(opn, a->frt, a->fra, a->frc, -1);
+        TCGLabel *done = gen_hf_inline(opn, a->frt, a->fra, a->frc, -1,
+                                       hf, a->rc);
+
+        if (done == HF_INLINE_ALL) {
+            return true;
+        }
 
         get_fpr(t0, a->fra);
         get_fpr(t1, a->frc);
@@ -705,7 +806,7 @@ static void gen_mcrfs(DisasContext *ctx)
                      ~(MAKE_64BIT_MASK(shift, 4) & FP_EX_CLEAR_BITS));
     /* FEX and VX need to be updated, so don't set fpscr directly */
     tmask = tcg_constant_i32(1 << nibble);
-    cel_ctx->hf_ok = NULL;
+    gen_fpscr_written();
     gen_helper_store_fpscr(tcg_env, tnew_fpscr, tmask);
 }
 
@@ -729,7 +830,7 @@ static void store_fpscr_masked(TCGv_i64 fpscr, uint64_t clear_mask,
 
     tcg_gen_andi_i64(fpscr_masked, fpscr, ~clear_mask);
     tcg_gen_or_i64(fpscr_masked, fpscr_masked, set_mask);
-    cel_ctx->hf_ok = NULL;
+    gen_fpscr_written();
     gen_helper_store_fpscr(tcg_env, fpscr_masked, st_mask);
 }
 
@@ -856,7 +957,7 @@ static void gen_mtfsb0(DisasContext *ctx)
     crb = 31 - crbD(ctx->opcode);
     gen_reset_fpstatus();
     if (likely(crb != FPSCR_FEX && crb != FPSCR_VX)) {
-        cel_ctx->hf_ok = NULL;
+        gen_fpscr_written();
         gen_helper_fpscr_clrbit(tcg_env, tcg_constant_i32(crb));
     }
     if (unlikely(Rc(ctx->opcode) != 0)) {
@@ -877,7 +978,7 @@ static void gen_mtfsb1(DisasContext *ctx)
     crb = 31 - crbD(ctx->opcode);
     /* XXX: we pretend we can only do IEEE floating-point computations */
     if (likely(crb != FPSCR_FEX && crb != FPSCR_VX && crb != FPSCR_NI)) {
-        cel_ctx->hf_ok = NULL;
+        gen_fpscr_written();
         gen_helper_fpscr_setbit(tcg_env, tcg_constant_i32(crb));
     }
     if (unlikely(Rc(ctx->opcode) != 0)) {
@@ -915,7 +1016,7 @@ static void gen_mtfsf(DisasContext *ctx)
     }
     t1 = tcg_temp_new_i64();
     get_fpr(t1, rB(ctx->opcode));
-    cel_ctx->hf_ok = NULL;
+    gen_fpscr_written();
     gen_helper_store_fpscr(tcg_env, t1, t0);
     if (unlikely(Rc(ctx->opcode) != 0)) {
         tcg_gen_trunc_tl_i32(cpu_crf[1], cpu_fpscr);
@@ -945,7 +1046,7 @@ static void gen_mtfsfi(DisasContext *ctx)
     sh = (8 * w) + 7 - bf;
     t0 = tcg_constant_i64(((uint64_t)FPIMM(ctx->opcode)) << (4 * sh));
     t1 = tcg_constant_i32(1 << sh);
-    cel_ctx->hf_ok = NULL;
+    gen_fpscr_written();
     gen_helper_store_fpscr(tcg_env, t0, t1);
     if (unlikely(Rc(ctx->opcode) != 0)) {
         tcg_gen_trunc_tl_i32(cpu_crf[1], cpu_fpscr);
@@ -1127,6 +1228,14 @@ static void gen_lfs_fast(DisasContext *ctx, int rt, int ra, TCGv addr)
     set_fpr(rt, d);
     tcg_gen_andi_i32(t, x, 0x7f800000);
     tcg_gen_subi_i32(t, t, 0x00800000);
+    if (ctx->hf_ool) {
+        TCGLabel *other = gen_new_label();
+
+        tcg_gen_brcondi_i32(TCG_COND_GEU, t, 0x7f000000, other);
+        hf_ool_add(other, HF_OOL_LFS, 0, rt, 0, 0, 0, NULL,
+                   ctx->base.pc_next);
+        return;
+    }
     tcg_gen_brcondi_i32(TCG_COND_LTU, t, 0x7f000000, done);
 
     /* fresh temps: these live across gen_todouble's labels */
@@ -1172,6 +1281,11 @@ static void gen_stfs_fast(DisasContext *ctx, int rt, int ra, TCGv displ,
     tcg_gen_qemu_st_i32(v, ea, ctx->mem_idx, DEF_MEMOP(MO_UL));
     if (update) {
         tcg_gen_mov_tl(cpu_gpr[ra], ea);
+    }
+    if (ctx->hf_ool) {
+        /* the store may fault: the slow path steps the instruction again */
+        hf_ool_add(slow, HF_OOL_STEP, 0, 0, 0, 0, 0, NULL, ctx->cia);
+        return;
     }
     tcg_gen_br(done);
 
@@ -1591,3 +1705,83 @@ TRANS(PSTFD, do_lsfp_PLS_D, false, true, false)
 #undef GEN_STUXF
 #undef GEN_STXF
 #undef GEN_STFS
+
+/*
+ * Celeritas: on to the next instruction from an out-of-line slow path,
+ * through a site cache (gen_lookup_site_and_goto_ptr): the target never
+ * changes, and neither does the block's FPU state.
+ */
+static void gen_hf_ool_exit(DisasContext *ctx, target_ulong pc)
+{
+    TBSite *site = NULL;
+
+    gen_update_nip(ctx, pc);
+    if (direct_sites_ok() &&
+        !(tb_cflags(ctx->base.tb) & (CF_NO_GOTO_PTR | CF_USE_ICOUNT | CF_PCREL))) {
+        site = tb_site_new();
+    }
+    if (!site) {
+        tcg_gen_lookup_and_goto_ptr();
+        return;
+    }
+    site->from = pc - 4;
+    tcg_gen_lookup_site_and_goto_ptr(site, tcg_constant_i64(pc));
+}
+
+/* Celeritas: the out-of-line slow paths of a block (see HfOolPath) */
+static void gen_hf_ool_paths(DisasContext *ctx)
+{
+    guint i;
+
+    for (i = 0; hf_ool_list && i < hf_ool_list->len; i++) {
+        HfOolPath *p = &g_array_index(hf_ool_list, HfOolPath, i);
+        TCGv_i64 a = tcg_temp_new_i64(), b = tcg_temp_new_i64();
+        TCGv_i64 c = tcg_temp_new_i64();
+
+        gen_set_label(p->label);
+        switch (p->kind) {
+        case HF_OOL_ARITH:
+            tcg_gen_ld_i64(a, tcg_env, fpr_offset(p->fa));
+            tcg_gen_ld_i64(b, tcg_env, fpr_offset(p->fb));
+            if (p->fc >= 0) {
+                tcg_gen_ld_i64(c, tcg_env, fpr_offset(p->fc));
+            } else {
+                tcg_gen_movi_i64(c, 0);
+            }
+            if (celeritas_hf_inline == 2) {
+                gen_helper_HF_ICHK(tcg_env, tcg_constant_i32(p->opn), a, b, c,
+                                   tcg_constant_i64(0));
+            }
+            if (p->fc >= 0) {
+                ((hf_helper3 *)p->hf)(tcg_env, a, b, c,
+                                      tcg_constant_i32(p->frt));
+            } else {
+                ((hf_helper2 *)p->hf)(tcg_env, a, b,
+                                      tcg_constant_i32(p->frt));
+            }
+            gen_hf_ool_exit(ctx, p->pc);
+            break;
+        case HF_OOL_LFS: {
+            /* the loaded word from the normal formula's double (lfs) */
+            TCGv_i32 x = tcg_temp_new_i32();
+
+            tcg_gen_ld_i64(a, tcg_env, fpr_offset(p->frt));
+            tcg_gen_subi_i64(a, a, 0x3800000000000000ull);
+            tcg_gen_shri_i64(b, a, 32);
+            tcg_gen_andi_i64(b, b, 0x80000000u);
+            tcg_gen_shri_i64(a, a, 29);
+            tcg_gen_andi_i64(a, a, 0x7fffffffu);
+            tcg_gen_or_i64(a, a, b);
+            tcg_gen_extrl_i64_i32(x, a);
+            gen_todouble(c, x);
+            tcg_gen_st_i64(c, tcg_env, fpr_offset(p->frt));
+            gen_hf_ool_exit(ctx, p->pc);
+            break;
+        }
+        case HF_OOL_STEP:
+            gen_update_nip(ctx, p->pc);
+            gen_helper_HF_STEP(tcg_env);
+            break;
+        }
+    }
+}

@@ -355,5 +355,7 @@ extern int celeritas_hf_lazy;
 extern int celeritas_hf_inline;
 extern int celeritas_hf_tbcheck;
 extern int celeritas_hf_fused;
+extern int celeritas_hf_ool;
+bool celeritas_hf_ool_state(CPUPPCState *env);
 
 #endif /* PPC_INTERNAL_H */

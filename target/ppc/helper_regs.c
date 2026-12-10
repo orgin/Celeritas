@@ -304,8 +304,13 @@ TCGTBCPUState ppc_get_tb_cpu_state(CPUState *cs)
      * whole block (compares need not read it); instructions that change
      * SO end their block (translate.c, DisasContext.so_known)
      */
+    /*
+     * Celeritas: bit 1, the FPU state that lets the block keep the FPRs in
+     * host registers (celeritas_hf_ool_state)
+     */
     return (TCGTBCPUState){ .pc = env->nip, .flags = hflags_current,
-                            .cs_base = ppc_cel_so_flag ? (env->so & 1) : 0 };
+                            .cs_base = (ppc_cel_so_flag ? (env->so & 1) : 0) |
+                                       (celeritas_hf_ool_state(env) ? 2 : 0) };
 }
 
 #ifndef CONFIG_USER_ONLY

@@ -82,6 +82,12 @@ static TCGv cpu_reserve_val;
 static TCGv cpu_reserve_val2;
 #endif
 static TCGv cpu_fpscr;
+/*
+ * Celeritas: the FPRs as globals, used by blocks with out-of-line FP slow
+ * paths only (DisasContext.hf_ool); other blocks load and store env.
+ */
+static TCGv_i64 cpu_fprg[32];
+static char cpu_fprg_names[32][6];
 static TCGv_i32 cpu_access_type;
 
 /* Celeritas: CELERITAS_CR_FUSE=0 / CELERITAS_SO_FLAG=0 turn these off */
@@ -190,6 +196,12 @@ void ppc_translate_init(void)
     cpu_fpscr = tcg_global_mem_new(tcg_env,
                                    offsetof(CPUPPCState, fpscr), "fpscr");
 
+    for (i = 0; i < 32; i++) {
+        snprintf(cpu_fprg_names[i], sizeof(cpu_fprg_names[i]), "fpr%d", i);
+        cpu_fprg[i] = tcg_global_mem_new_i64(tcg_env, fpr_offset(i),
+                                             cpu_fprg_names[i]);
+    }
+
     cpu_access_type = tcg_global_mem_new_i32(tcg_env,
                                              offsetof(CPUPPCState, access_type),
                                              "access_type");
@@ -201,6 +213,8 @@ struct DisasContext {
     target_ulong cia;  /* current instruction address */
     uint32_t opcode;
     TCGv hf_ok;        /* Celeritas: hf_lz_ok() of this TB, NULL if unknown */
+    bool hf_ool;       /* Celeritas: out-of-line FP slow paths, FPR globals */
+    bool hf_nochain;   /* Celeritas: may change cs_base bit 1, no goto_tb */
     /* Routine used to access memory */
     bool pr, hv, dr, le_mode;
     bool lazy_tlb_flush;
@@ -3819,6 +3833,9 @@ static inline bool use_goto_tb(DisasContext *ctx, target_ulong dest)
     if (unlikely(ctx->singlestep_enabled)) {
         return false;
     }
+    if (ctx->hf_nochain) {
+        return false;
+    }
     return translator_use_goto_tb(&ctx->base, dest);
 }
 
@@ -3853,7 +3870,11 @@ static void gen_lookup_site_and_goto_ptr(DisasContext *ctx)
 {
     TBSite *site = NULL;
 
-    if (!ctx->singlestep_enabled &&
+    /*
+     * (hf_nochain: this block may end in another FPU state than it began,
+     * cs_base bit 1, so its targets' flags are not its own)
+     */
+    if (!ctx->singlestep_enabled && !ctx->hf_nochain &&
         !(tb_cflags(ctx->base.tb) & (CF_NO_GOTO_PTR | CF_USE_ICOUNT | CF_PCREL))) {
         site = tb_site_new();
     }
@@ -5978,6 +5999,10 @@ GEN_TM_PRIV_NOOP(trechkpt);
 
 static inline void get_fpr(TCGv_i64 dst, int regno)
 {
+    if (cel_ctx && cel_ctx->hf_ool) {
+        tcg_gen_mov_i64(dst, cpu_fprg[regno]);
+        return;
+    }
     tcg_gen_ld_i64(dst, tcg_env, fpr_offset(regno));
 }
 
@@ -5994,6 +6019,11 @@ static bool cel_fpr_dw1(DisasContext *ctx)
 
 static inline void set_fpr(int regno, TCGv_i64 src)
 {
+    if (cel_ctx && cel_ctx->hf_ool) {
+        /* no VSX in such a block: doubleword 1 is never read */
+        tcg_gen_mov_i64(cpu_fprg[regno], src);
+        return;
+    }
     tcg_gen_st_i64(src, tcg_env, fpr_offset(regno));
     /*
      * Before PowerISA v3.1 the result of doubleword 1 of the VSR
@@ -6990,10 +7020,26 @@ static void ppc_tr_init_disas_context(DisasContextBase *dcbase, CPUState *cs)
     if ((hflags >> HFLAGS_BE) & 1) {
         ctx->singlestep_enabled |= CPU_BRANCH_STEP;
     }
+    /*
+     * Celeritas: out-of-line FP slow paths and the FPRs as globals, when
+     * the block was looked up in that FPU state (bit 1 of cs_base) and
+     * nothing needs the instructions counted one by one
+     */
+    ctx->hf_ool = (ctx->base.tb->cs_base & 2) &&
+                  !(tb_cflags(ctx->base.tb) & CF_USE_ICOUNT) &&
+                  !ctx->pmu_insn_cnt && !ctx->singlestep_enabled &&
+                  ctx->base.max_insns > 1 && !cel_fpr_dw1(ctx);
+    ctx->hf_nochain = false;
+    hf_ool_reset();
 }
 
 static void ppc_tr_tb_start(DisasContextBase *db, CPUState *cs)
 {
+    DisasContext *ctx = container_of(db, DisasContext, base);
+
+    if (ctx->hf_ool && celeritas_hf_ool == 2) {
+        gen_helper_HF_OOLCHK(tcg_env, tcg_constant_i32(ctx->base.pc_first));
+    }
 }
 
 static void ppc_tr_insn_start(DisasContextBase *dcbase, CPUState *cs)
@@ -7024,6 +7070,17 @@ static void ppc_tr_translate_insn(DisasContextBase *dcbase, CPUState *cs)
     ctx->cia = pc = ctx->base.pc_next;
     insn = translator_ldl_end(env, dcbase, pc, mo_endian);
     ctx->base.pc_next = pc += 4;
+    /*
+     * Celeritas: a block looked up without cs_base bit 1 whose floating-point
+     * instructions may set FPSCR[XX, FX] could end in that state: it must
+     * not be chained to a block of the other state, so it ends in lookups
+     * (blocks with the bit cannot change the state; integer instructions
+     * never do).
+     */
+    if (!ctx->hf_ool && celeritas_hf_ool && !(ctx->insns_flags2 & PPC2_VSX) &&
+        (opc1(insn) == 59 || opc1(insn) == 63)) {
+        ctx->hf_nochain = true;
+    }
     if (ctx->fuse.pending &&
         (ctx->cia != ctx->fuse.next_pc || insn != ctx->fuse.next_insn)) {
         gen_fuse_flush(ctx);
@@ -7098,6 +7155,7 @@ static void ppc_tr_tb_stop(DisasContextBase *dcbase, CPUState *cs)
         gen_update_nip(ctx, ctx->vr_exc_cia);
         gen_helper_raise_exception(tcg_env, tcg_constant_i32(POWERPC_EXCP_VPU));
     }
+    gen_hf_ool_paths(ctx);
 }
 
 static void ppc_tr_tb_stop_main(DisasContextBase *dcbase, CPUState *cs)
