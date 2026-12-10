@@ -2279,6 +2279,14 @@ static void tgen_frsp64(TCGContext *s, TCGType type, TCGReg a0, TCGReg a1)
 
 #define TCG_TARGET_HAS_HOSTFP 1
 
+static bool tcg_hostfp_ldx(void);
+
+static TCGConstraintSetIndex cset_hostfp_ld(TCGType type, unsigned flags)
+{
+    return type == TCG_TYPE_I64 && tcg_hostfp_ldx()
+           ? C_O1_I1(rw, r) : C_O1_I1(r, r);
+}
+
 static const TCGOutOpBinary outop_fadd64 = {
     .base.static_constraint = C_Dynamic,
     .base.dynamic_constraint = cset_hostfp2,
@@ -2985,8 +2993,16 @@ static const TCGOutOpStore outop_st16 = {
     .out_r = tgen_st16_r,
 };
 
+/* I64 stores may come from a vector register (see tcg_hostfp_ldx) */
+static TCGConstraintSetIndex cset_st(TCGType type, unsigned flags)
+{
+    return type == TCG_TYPE_I64 && tcg_hostfp_ldx()
+           ? C_O0_I2(rzw, r) : C_O0_I2(rz, r);
+}
+
 static const TCGOutOpStore outop_st = {
-    .base.static_constraint = C_O0_I2(rz, r),
+    .base.static_constraint = C_Dynamic,
+    .base.dynamic_constraint = cset_st,
     .out_r = tcg_out_st,
 };
 

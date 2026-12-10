@@ -1236,10 +1236,35 @@ static const TCGOutOpUnary outop_frsp64 = {
 };
 #endif
 
+#ifdef TCG_TARGET_HAS_HOSTFP
+/*
+ * Celeritas: with host floating point, an I64 load may target a vector
+ * register (tcg_out_ld handles both), so a value used by fadd64 & co.
+ * goes straight there instead of through a general register.
+ * CELERITAS_TCG_LDX=0: general registers only.
+ */
+static bool tcg_hostfp_ldx(void)
+{
+    static int on = -1;
+
+    if (on < 0) {
+        const char *e = getenv("CELERITAS_TCG_LDX");
+        on = !(e && *e == '0');
+    }
+    return on;
+}
+
+static const TCGOutOpLoad outop_ld = {
+    .base.static_constraint = C_Dynamic,
+    .base.dynamic_constraint = cset_hostfp_ld,
+    .out = tcg_out_ld,
+};
+#else
 static const TCGOutOpLoad outop_ld = {
     .base.static_constraint = C_O1_I1(r, r),
     .out = tcg_out_ld,
 };
+#endif
 
 /*
  * Register V as the TCGOutOp for O.
