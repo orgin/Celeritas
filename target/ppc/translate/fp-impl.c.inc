@@ -81,15 +81,39 @@ static TCGLabel *gen_hf_inline(int opn, int frt, int fa, int fb, int fc)
     slow = gen_new_label();
     done = gen_new_label();
 
-    /* hf_lz_ok(): no enabled exception, round to nearest, XX and FX set */
-    t = tcg_temp_new();
-    tcg_gen_andi_tl(t, cpu_fpscr, FP_ENABLES | FP_RN | FP_XX | FP_FX);
-    tcg_gen_brcondi_tl(TCG_COND_NE, t, FP_XX | FP_FX, slow);
-    /* a deferred program exception stays pending while MSR[FE] is 0 */
-    ex = tcg_temp_new_i32();
-    tcg_gen_ld_i32(ex, tcg_env, offsetof(PowerPCCPU, parent_obj.exception_index) -
-                   offsetof(PowerPCCPU, env));
-    tcg_gen_brcondi_i32(TCG_COND_EQ, ex, POWERPC_EXCP_PROGRAM, slow);
+    /*
+     * hf_lz_ok(): no enabled exception, round to nearest, XX and FX set,
+     * and no deferred program exception (it stays pending while MSR[FE]
+     * is 0). With CELERITAS_HF_TBCHECK (default on) the test is done once
+     * per TB into a temp and re-tested by later operations: nothing an
+     * arithmetic helper does can make it false (XX and FX are sticky, the
+     * enables and RN change only through the FPSCR stores below, which
+     * forget the temp, and a deferred program exception needs an enabled
+     * exception).
+     */
+    if (celeritas_hf_tbcheck && cel_ctx->hf_ok) {
+        tcg_gen_brcondi_tl(TCG_COND_EQ, cel_ctx->hf_ok, 0, slow);
+    } else {
+        t = tcg_temp_new();
+        tcg_gen_andi_tl(t, cpu_fpscr, FP_ENABLES | FP_RN | FP_XX | FP_FX);
+        ex = tcg_temp_new_i32();
+        tcg_gen_ld_i32(ex, tcg_env,
+                       offsetof(PowerPCCPU, parent_obj.exception_index) -
+                       offsetof(PowerPCCPU, env));
+        if (celeritas_hf_tbcheck) {
+            TCGv exl = tcg_temp_new();
+
+            tcg_gen_setcondi_tl(TCG_COND_EQ, t, t, FP_XX | FP_FX);
+            tcg_gen_setcondi_i32(TCG_COND_NE, ex, ex, POWERPC_EXCP_PROGRAM);
+            tcg_gen_extu_i32_tl(exl, ex);
+            tcg_gen_and_tl(t, t, exl);
+            cel_ctx->hf_ok = t;
+            tcg_gen_brcondi_tl(TCG_COND_EQ, t, 0, slow);
+        } else {
+            tcg_gen_brcondi_tl(TCG_COND_NE, t, FP_XX | FP_FX, slow);
+            tcg_gen_brcondi_i32(TCG_COND_EQ, ex, POWERPC_EXCP_PROGRAM, slow);
+        }
+    }
 
     a = tcg_temp_new_i64();
     b = tcg_temp_new_i64();
@@ -648,6 +672,7 @@ static void gen_mcrfs(DisasContext *ctx)
                      ~(MAKE_64BIT_MASK(shift, 4) & FP_EX_CLEAR_BITS));
     /* FEX and VX need to be updated, so don't set fpscr directly */
     tmask = tcg_constant_i32(1 << nibble);
+    cel_ctx->hf_ok = NULL;
     gen_helper_store_fpscr(tcg_env, tnew_fpscr, tmask);
 }
 
@@ -671,6 +696,7 @@ static void store_fpscr_masked(TCGv_i64 fpscr, uint64_t clear_mask,
 
     tcg_gen_andi_i64(fpscr_masked, fpscr, ~clear_mask);
     tcg_gen_or_i64(fpscr_masked, fpscr_masked, set_mask);
+    cel_ctx->hf_ok = NULL;
     gen_helper_store_fpscr(tcg_env, fpscr_masked, st_mask);
 }
 
@@ -797,6 +823,7 @@ static void gen_mtfsb0(DisasContext *ctx)
     crb = 31 - crbD(ctx->opcode);
     gen_reset_fpstatus();
     if (likely(crb != FPSCR_FEX && crb != FPSCR_VX)) {
+        cel_ctx->hf_ok = NULL;
         gen_helper_fpscr_clrbit(tcg_env, tcg_constant_i32(crb));
     }
     if (unlikely(Rc(ctx->opcode) != 0)) {
@@ -817,6 +844,7 @@ static void gen_mtfsb1(DisasContext *ctx)
     crb = 31 - crbD(ctx->opcode);
     /* XXX: we pretend we can only do IEEE floating-point computations */
     if (likely(crb != FPSCR_FEX && crb != FPSCR_VX && crb != FPSCR_NI)) {
+        cel_ctx->hf_ok = NULL;
         gen_helper_fpscr_setbit(tcg_env, tcg_constant_i32(crb));
     }
     if (unlikely(Rc(ctx->opcode) != 0)) {
@@ -854,6 +882,7 @@ static void gen_mtfsf(DisasContext *ctx)
     }
     t1 = tcg_temp_new_i64();
     get_fpr(t1, rB(ctx->opcode));
+    cel_ctx->hf_ok = NULL;
     gen_helper_store_fpscr(tcg_env, t1, t0);
     if (unlikely(Rc(ctx->opcode) != 0)) {
         tcg_gen_trunc_tl_i32(cpu_crf[1], cpu_fpscr);
@@ -883,6 +912,7 @@ static void gen_mtfsfi(DisasContext *ctx)
     sh = (8 * w) + 7 - bf;
     t0 = tcg_constant_i64(((uint64_t)FPIMM(ctx->opcode)) << (4 * sh));
     t1 = tcg_constant_i32(1 << sh);
+    cel_ctx->hf_ok = NULL;
     gen_helper_store_fpscr(tcg_env, t0, t1);
     if (unlikely(Rc(ctx->opcode) != 0)) {
         tcg_gen_trunc_tl_i32(cpu_crf[1], cpu_fpscr);
