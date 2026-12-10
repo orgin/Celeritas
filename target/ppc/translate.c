@@ -200,6 +200,7 @@ struct DisasContext {
     DisasContextBase base;
     target_ulong cia;  /* current instruction address */
     uint32_t opcode;
+    TCGv hf_ok;        /* Celeritas: hf_lz_ok() of this TB, NULL if unknown */
     /* Routine used to access memory */
     bool pr, hv, dr, le_mode;
     bool lazy_tlb_flush;
@@ -6940,6 +6941,7 @@ static void ppc_tr_init_disas_context(DisasContextBase *dcbase, CPUState *cs)
     ctx->so_val = ctx->base.tb->cs_base & 1;
     ctx->so_changed = false;
     ctx->fuse.pending = false;
+    ctx->hf_ok = NULL;
     cel_ctx = ctx;
     ctx->pr = (hflags >> HFLAGS_PR) & 1;
     ctx->mem_idx = (hflags >> HFLAGS_DMMU_IDX) & 7;

@@ -353,5 +353,6 @@ extern uint64_t celeritas_hf_stat_fast[], celeritas_hf_stat_slow[],
 extern int celeritas_hf_lazy;
 /* inline lazy path: 0 off, 1 on, 2 check (valid after the mode is known) */
 extern int celeritas_hf_inline;
+extern int celeritas_hf_tbcheck;
 
 #endif /* PPC_INTERNAL_H */
