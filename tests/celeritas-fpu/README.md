@@ -28,6 +28,17 @@ mtfsf, mtfsfi, fcmpu, fctiw[z] and frsp, with the FPSCR hashed after each
 step. The hash must be the same with `CELERITAS_HARDFLOAT=0` (softfloat),
 `CELERITAS_HF_LAZY=0`, `CELERITAS_HF_INLINE=0` and the default.
 
+## lsconvtest (guest)
+
+    sh build-guest.sh          # builds lsconvtest too
+    lsconvtest [COUNT] [SEED]
+
+lfs, lfsx, lfsu, stfs, stfsx and stfsu on edge and random values of every
+class (zero, denormal, Inf, NaN, and doubles in, below and above the single
+range), with the results and updated base registers hashed. The hash must
+be the same with `CELERITAS_FPCONV=0` (helpers), `CELERITAS_FPLS2=0` and the
+default.
+
 ## Check modes (guest)
 
 - `CELERITAS_HARDFLOAT=check`: every operation runs on softfloat as well,

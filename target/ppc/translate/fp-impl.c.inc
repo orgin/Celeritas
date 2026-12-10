@@ -1052,6 +1052,109 @@ static void gen_todouble_short(TCGv_i64 dest, TCGv_i32 x, int rt)
     gen_set_label(done);
 }
 
+/*
+ * CELERITAS_FPLS2 (default on): lfs and stfs without values live across a
+ * label, so TCG keeps them in registers (liveness reduces such temps to
+ * the extended basic block) instead of syncing them to stack slots.
+ */
+static int fpls2(void)
+{
+    static int mode = -1;
+
+    if (mode < 0) {
+        const char *e = getenv("CELERITAS_FPLS2");
+        mode = !(e && *e == '0');
+    }
+    return mode;
+}
+
+/*
+ * lfs: the normal formula of gen_todouble_short goes to FPR rt before the
+ * class test. Other values (zero, Inf, NaN, denormal) rebuild the loaded
+ * word from that FPR, which is exact: the and cleared only copies of the
+ * sign, and the bias sum cannot carry into bit 63, so
+ * x = (d - bias) >> 29 for bits 30:0 and bit 63 of d for the sign. Guest
+ * memory is read once. ra >= 0: the update of lfsu/lfsux, done after
+ * the load, which is the only access that can fault.
+ */
+static void gen_lfs_fast(DisasContext *ctx, int rt, int ra, TCGv addr)
+{
+    TCGLabel *done = gen_new_label();
+    TCGv_i32 x = tcg_temp_new_i32(), t = tcg_temp_new_i32();
+    TCGv_i64 d = tcg_temp_new_i64(), y = tcg_temp_new_i64();
+
+    tcg_gen_qemu_ld_i32(x, addr, ctx->mem_idx, DEF_MEMOP(MO_UL));
+    if (ra >= 0) {
+        tcg_gen_mov_tl(cpu_gpr[ra], addr);
+    }
+    tcg_gen_ext_i32_i64(d, x);
+    tcg_gen_shli_i64(d, d, 29);
+    tcg_gen_andi_i64(d, d, 0x8fffffffffffffffull);
+    tcg_gen_addi_i64(d, d, 0x3800000000000000ull);
+    set_fpr(rt, d);
+    tcg_gen_andi_i32(t, x, 0x7f800000);
+    tcg_gen_subi_i32(t, t, 0x00800000);
+    tcg_gen_brcondi_i32(TCG_COND_LTU, t, 0x7f000000, done);
+
+    /* fresh temps: these live across gen_todouble's labels */
+    d = tcg_temp_new_i64();
+    x = tcg_temp_new_i32();
+    get_fpr(d, rt);
+    tcg_gen_subi_i64(d, d, 0x3800000000000000ull);
+    tcg_gen_shri_i64(y, d, 32);
+    tcg_gen_andi_i64(y, y, 0x80000000u);
+    tcg_gen_shri_i64(d, d, 29);
+    tcg_gen_andi_i64(d, d, 0x7fffffffu);
+    tcg_gen_or_i64(d, d, y);
+    tcg_gen_extrl_i64_i32(x, d);
+    d = tcg_temp_new_i64();
+    gen_todouble(d, x);
+    set_fpr(rt, d);
+    gen_set_label(done);
+}
+
+/*
+ * stfs: each path stores itself and the rare one re-reads FPR rt and
+ * recomputes the address (from globals and constants only), so nothing
+ * lives across its label. ra >= 0: the update of stfsu/stfsux.
+ */
+static void gen_stfs_fast(DisasContext *ctx, int rt, int ra, TCGv displ,
+                          bool update)
+{
+    TCGLabel *slow = gen_new_label(), *done = gen_new_label();
+    TCGv ea = do_ea_calc(ctx, ra, displ);
+    TCGv_i64 a = tcg_temp_new_i64(), t = tcg_temp_new_i64();
+    TCGv_i32 v = tcg_temp_new_i32(), u = tcg_temp_new_i32();
+
+    get_fpr(a, rt);
+    /* 0 < |a| < 2^-126 (exponent <= 896): denormal or zero result */
+    tcg_gen_andi_i64(t, a, INT64_MAX);
+    tcg_gen_subi_i64(t, t, 1);
+    tcg_gen_brcondi_i64(TCG_COND_LTU, t, (897ull << 52) - 1, slow);
+    tcg_gen_extract_i64(t, a, 29, 30);
+    tcg_gen_extrl_i64_i32(v, t);
+    tcg_gen_extrh_i64_i32(u, a);
+    tcg_gen_andi_i32(u, u, 0xc0000000u);
+    tcg_gen_or_i32(v, v, u);
+    tcg_gen_qemu_st_i32(v, ea, ctx->mem_idx, DEF_MEMOP(MO_UL));
+    if (update) {
+        tcg_gen_mov_tl(cpu_gpr[ra], ea);
+    }
+    tcg_gen_br(done);
+
+    gen_set_label(slow);
+    ea = do_ea_calc(ctx, ra, displ);
+    a = tcg_temp_new_i64();
+    v = tcg_temp_new_i32();
+    get_fpr(a, rt);
+    gen_helper_tosingle(v, a);
+    tcg_gen_qemu_st_i32(v, ea, ctx->mem_idx, DEF_MEMOP(MO_UL));
+    if (update) {
+        tcg_gen_mov_tl(cpu_gpr[ra], ea);
+    }
+    gen_set_label(done);
+}
+
 /* lfs/lfsx/lfsu/lfsux into FPR rt; false: the caller loads and converts */
 static bool gen_lfs_fpr(DisasContext *ctx, int rt, TCGv addr)
 {
@@ -1363,6 +1466,17 @@ static bool do_lsfpsd(DisasContext *ctx, int rt, int ra, TCGv displ,
         return true;
     }
     gen_set_access_type(ctx, ACCESS_FLOAT);
+    if (single && fpconv_mode() == 1 && fpls2()) {
+        if (store) {
+            gen_stfs_fast(ctx, rt, ra, displ, update);
+        } else if (fpconv_short()) {
+            gen_lfs_fast(ctx, rt, update ? ra : -1, do_ea_calc(ctx, ra, displ));
+        } else {
+            goto general;
+        }
+        return true;
+    }
+general:
     t0 = tcg_temp_new_i64();
     ea = do_ea_calc(ctx, ra, displ);
     if (store) {
