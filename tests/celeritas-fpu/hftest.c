@@ -377,7 +377,9 @@ static MODEL_TARGET bool inline_model(CPUPPCState *env, int op, uint64_t a,
             return false;
         }
         lo = r & 0x1fffffff;
-        if (celeritas_hf_singleops && (!three || model_break)) {
+        if ((celeritas_hf_singleops && (base == O_ADD || base == O_SUB)) ||
+            (celeritas_hf_singleops == 2 && (base == O_MUL || base == O_DIV)) ||
+            (celeritas_hf_singleops && model_break)) {
             uint64_t ops = three ? a | b | c : a | b;
 
             if (lo == 0x10000000 && (ops & 0x1fffffff)) {

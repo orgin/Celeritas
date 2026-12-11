@@ -1,7 +1,8 @@
 /*
  * singleops: host test of the inline path's single-operand rule
  * (gen_hf_inline() in target/ppc/translate/fp-impl.c.inc,
- * CELERITAS_HF_SINGLEOPS). For fadds, fsubs, fmuls and fdivs the inline
+ * CELERITAS_HF_SINGLEOPS: fadds and fsubs by default, fmuls and fdivs with
+ * =all; all four are tested here). For these operations the inline
  * path runs the operation in double precision, rounds the double to single
  * (frsp) and sends a result to the helper only when it is out of range or
  * when its double is halfway between two singles and an operand is not a
