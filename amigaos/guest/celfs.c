@@ -41,7 +41,7 @@
 #include <stddef.h>
 #include "celeritas_fs.h"
 
-#define VSTRING "celfs-handler 0.14 (11.12.2026) Celeritas"
+#define VSTRING "celfs-handler 0.15 (11.12.2026) Celeritas"
 static const char USED verstag[] = "$VER: " VSTRING;
 
 struct ExecIFace *IExec;
@@ -220,6 +220,7 @@ struct OpenFile {
     int64 pos;
     int64 size;
     BOOL changed; /* created, truncated or written: notify at close */
+    BOOL created; /* made by this Open(): the notification at close is an ADD */
 };
 
 /* is key used by a lock or an open file (exclusive_only: by an exclusive one) */
@@ -777,14 +778,14 @@ static void notify(struct Vol *v, uint32 dir, const char *name, int32 action)
 }
 
 /* the change of an object known by key (a file closed after writing) */
-static void notify_key(struct Vol *v, uint32 key)
+static void notify_key(struct Vol *v, uint32 key, int32 action)
 {
     uint32 par;
     struct Info in;
     if (!v->nnreqs || key == v->rootkey || h_parent(v, key, &par) || h_examine(v, key, &in)) {
         return;
     }
-    notify(v, par, in.name, NHM_ACTION_CHANGE);
+    notify(v, par, in.name, action);
 }
 
 /* a request on 'full' (a path; anything up to a colon is the volume) */
@@ -906,7 +907,7 @@ static void close_file(struct Vol *v, struct OpenFile *f)
 {
     IExec->Remove((struct Node *)f);
     if (f->changed) {
-        notify_key(v, f->key);
+        notify_key(v, f->key, f->created ? NHM_ACTION_ADD : NHM_ACTION_CHANGE);
     }
     IExec->FreeVec(f);
 }
@@ -967,6 +968,7 @@ static struct OpenFile *open_write(struct Vol *v, uint32 dir, const char *name, 
     struct OpenFile *f = open_file(v, key, truncate ? EXCLUSIVE_LOCK : SHARED_LOCK, err);
     if (f && (created || truncate)) {
         f->changed = TRUE;
+        f->created = created;
     }
     if (f && truncate && f->size) {
         struct Req rq;
@@ -2730,7 +2732,10 @@ static BPTR fast_open_write(struct DOSIFace *Self, CONST_STRPTR name, LONG mode,
 
 static BPTR APICALL fast_Open(struct DOSIFace *Self, CONST_STRPTR name, LONG mode)
 {
-    if (fast_modify && (mode == MODE_NEWFILE || mode == MODE_READWRITE)) {
+    /* MODE_READWRITE stays with dos.library: its own notification tells
+       an Open(MODE_READWRITE) apart (an ADD at close, as with FFS), which
+       a handle from OpenFromLock() is not */
+    if (fast_modify && mode == MODE_NEWFILE) {
         BOOL done;
         BPTR fh = fast_open_write(Self, name, mode, &done);
         if (done) {
@@ -3535,7 +3540,7 @@ static void APICALL fast_MatchEnd(struct DOSIFace *Self, struct AnchorPath *ap)
 
 /*
  * Calls that change the disk, by name: Delete, Rename, CreateDir,
- * SetProtection, SetComment, SetDate and Open for writing. Through
+ * SetProtection, SetComment, SetDate and Open(MODE_NEWFILE). Through
  * dos.library each costs 40-110 us in the guest; here the name is split
  * into its directory and last part (the host walks the path) and the same
  * internal functions as dos.library's route are called, so results and
@@ -3795,7 +3800,7 @@ static BOOL APICALL fast_Rename(struct DOSIFace *Self, CONST_STRPTR from, CONST_
     return fast_result(e);
 }
 
-/* Open() for MODE_NEWFILE and MODE_READWRITE: the file is made (or
+/* Open() for MODE_NEWFILE (fast_Open): the file is made (or
    truncated) here, the handle comes from dos.library's OpenFromLock() */
 static BPTR fast_open_write(struct DOSIFace *Self, CONST_STRPTR name, LONG mode, BOOL *done)
 {
@@ -3860,6 +3865,7 @@ static BPTR fast_open_write(struct DOSIFace *Self, CONST_STRPTR name, LONG mode,
     struct OpenFile *f = fh_file(h);
     if (f && (created || truncate)) {
         f->changed = TRUE;
+        f->created = created;
     }
     return fh;
 }
@@ -3911,7 +3917,7 @@ static void fast_add(struct Vol *v)
     IExec->Permit();
     IExec->DebugPrintF("[celfs] dos.library fast paths for celfs volumes: Lock, Open, ExamineObject, "
                        "%s%sExamineData cache\n", match ? "MatchFirst/Next/End, " : "",
-                       modify ? "Delete/Rename/CreateDir/SetProtection/SetComment/SetDate/Open for writing, "
+                       modify ? "Delete/Rename/CreateDir/SetProtection/SetComment/SetDate/Open MODE_NEWFILE, "
                                 "StartNotify/EndNotify, " : "");
 }
 

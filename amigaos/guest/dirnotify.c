@@ -4,7 +4,7 @@
  * NRF_DOS_NOTIFY_ONLY (dos.library's own notification, Filer's default)
  * and once by the file system, plus file A/f both ways. Each change that
  * a copy, move or delete makes is done in turn and the messages each
- * request got are printed. A(dos) and A(fs) are also watched with a hook:
+ * request got are printed. A and B are also watched with hooks, both ways:
  * its actions and nhm_Name are printed (+ add, ~ change, - delete,
  * ! initial). Run it on FFS and on celfs and compare.
  *
@@ -18,16 +18,17 @@
 #include <proto/dos.h>
 
 #define NREQ 6
-#define NHOOK 2
+#define NHOOK 4
 static const char *label = "A(dos) A(fs) B(dos) B(fs) A/f(dos) A/f(fs)";
 static char watch[NREQ][300];
 static struct NotifyRequest *nr[NREQ], *hr[NHOOK];
 static struct Hook hook[NHOOK];
 static char got[NHOOK][400];
+static const char *hname[NHOOK] = {"A(dos)", "A(fs)", "B(dos)", "B(fs)"};
 
 static uint32 hookfunc(struct Hook *h, APTR reserved, struct NotifyHookMsg *m)
 {
-    int i = h == &hook[1];
+    int i = (int)(h - hook);
     uint32 l = strlen(got[i]);
     const char *a = m->nhm_Action == NHM_ACTION_ADD      ? "+"
                     : m->nhm_Action == NHM_ACTION_CHANGE ? "~"
@@ -72,7 +73,7 @@ static void drain(const char *what)
     printf("\n");
     for (int i = 0; i < NHOOK; i++) {
         if (got[i][0]) {
-            printf("    hook A(%s):%s\n", i ? "fs" : "dos", got[i]);
+            printf("    hook %s:%s\n", hname[i], got[i]);
             got[i][0] = 0;
         }
     }
@@ -123,10 +124,11 @@ int main(int argc, char **argv)
     }
     for (int i = 0; i < NHOOK; i++) {
         hook[i].h_Entry = (HOOKFUNC)hookfunc;
-        hr[i] = IDOS->AllocDosObjectTags(DOS_NOTIFYREQUEST, ADO_NotifyName, watch[0], ADO_NotifyHook, &hook[i],
-                                         ADO_NotifyMethod, NRF_CALL_HOOK, ADO_DOSMethodOnly, i == 0, TAG_END);
+        const char *w = watch[i < 2 ? 0 : 2];
+        hr[i] = IDOS->AllocDosObjectTags(DOS_NOTIFYREQUEST, ADO_NotifyName, w, ADO_NotifyHook, &hook[i],
+                                         ADO_NotifyMethod, NRF_CALL_HOOK, ADO_DOSMethodOnly, (i & 1) == 0, TAG_END);
         if (!hr[i] || !IDOS->StartNotify(hr[i])) {
-            printf("StartNotify (hook) %s failed %ld\n", watch[0], (long)IDOS->IoErr());
+            printf("StartNotify (hook) %s failed %ld\n", w, (long)IDOS->IoErr());
         }
     }
     printf("requests: %s\n", label);
@@ -139,6 +141,22 @@ int main(int argc, char **argv)
     drain("oldfile+write A/c");
     wr(P("A/c"), MODE_READWRITE, "yy");
     drain("readwrite+write A/c");
+    wr(P("A/c"), MODE_READWRITE, NULL);
+    drain("readwrite A/c, no write");
+    wr(P("A/c"), MODE_OLDFILE, NULL);
+    drain("oldfile A/c, no write");
+    wr(P("A/c"), MODE_NEWFILE, "over");
+    drain("newfile+write over A/c");
+    wr(P("A/c"), MODE_NEWFILE, NULL);
+    drain("newfile over A/c, no write");
+    wr(P("A/r"), MODE_READWRITE, "rw");
+    drain("readwrite+write new A/r");
+    wr(P("A/r2"), MODE_READWRITE, NULL);
+    drain("readwrite new A/r2, no write");
+    IDOS->Delete(P("A/r"));
+    drain("delete A/r");
+    IDOS->Delete(P("A/r2"));
+    drain("delete A/r2");
     IDOS->Rename(P("A/c"), P("A/d"));
     drain("rename A/c -> A/d");
     IDOS->Rename(P("A/d"), P("B/d"));
