@@ -64,7 +64,7 @@ static TCGLabel *gen_hf_inline(int opn, int frt, int fa, int fb, int fc)
 {
     static int ok = -1;
     int base = opn & ~1;
-    bool single = opn & 1, three = fc >= 0;
+    bool single = opn & 1, three = fc >= 0, sum, opstest;
     TCGLabel *slow, *done;
     TCGv t;
     TCGv_i32 ex;
@@ -156,6 +156,25 @@ static TCGLabel *gen_hf_inline(int opn, int frt, int fa, int fb, int fc)
     }
 
     /* hf_lz_fin() */
+    sum = base == HF_FADD || base == HF_FSUB;
+    opstest = single && ((celeritas_hf_singleops && sum) ||
+                         (celeritas_hf_singleops == 2 &&
+                          (base == HF_FMUL || base == HF_FDIV)));
+    if (celeritas_hf_checkops && (!single || !sum || opstest) &&
+        tcg_op_supported(INDEX_op_hfchk, TCG_TYPE_I64, 0)) {
+        /*
+         * The same tests as below, as one op: the backend keeps them in
+         * the host's FP registers (no moves to general registers on x86).
+         * The old exact-sum test (CELERITAS_HF_SINGLEOPS=0) has no op form.
+         */
+        tcg_gen_hfchk(r, a, b, (single ? TCG_HFCHK_SINGLE : 0) |
+                      (sum ? TCG_HFCHK_ZERO : 0) |
+                      (opstest ? TCG_HFCHK_OPS : 0), slow);
+        if (single) {
+            tcg_gen_frsp64(r, r);
+        }
+        goto checked;
+    }
     e = tcg_temp_new_i64();
     tcg_gen_extract_i64(e, r, 52, 11);
     if (base == HF_FADD || base == HF_FSUB) {
@@ -225,6 +244,7 @@ static TCGLabel *gen_hf_inline(int opn, int frt, int fa, int fb, int fc)
         tcg_gen_subi_i64(e, e, 2);
         tcg_gen_brcondi_i64(TCG_COND_GTU, e, 0x7fe - 2, slow);
     }
+ checked:
     if (base == HF_FNMADD || base == HF_FNMSUB) {
         tcg_gen_xori_i64(r, r, INT64_MIN);
     }

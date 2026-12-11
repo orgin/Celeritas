@@ -61,6 +61,8 @@ int celeritas_hf_inline = 1; /* inline lazy path (CELERITAS_HF_INLINE) */
 int celeritas_hf_tbcheck = 1; /* inline entry test once per TB (CELERITAS_HF_TBCHECK=0: per op) */
 /* single-operand test: 1 fadds/fsubs, 2 also fmuls/fdivs (CELERITAS_HF_SINGLEOPS=all), 0 off */
 int celeritas_hf_singleops = 1;
+/* result checks as one backend op (hfchk) where the host has it; 0 off */
+int celeritas_hf_checkops = 1;
 
 /* check mode: operations done on the fast path and in softfloat */
 uint64_t celeritas_hf_stat_fast[HF_OP_COUNT];
@@ -132,6 +134,8 @@ int celeritas_hardfloat_mode(void)
         e = getenv("CELERITAS_HF_SINGLEOPS");
         celeritas_hf_singleops = e && *e == '0' ? 0 :
                                  e && !strcmp(e, "all") ? 2 : 1;
+        e = getenv("CELERITAS_HF_CHECKOPS");
+        celeritas_hf_checkops = !(e && *e == '0');
         if (celeritas_hf_inline == 2) {
             atexit(hf_print_istats);
         }

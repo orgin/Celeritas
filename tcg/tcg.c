@@ -1069,6 +1069,13 @@ typedef struct TCGOutOpBrcond {
                    TCGReg a1, tcg_target_long a2, TCGLabel *label);
 } TCGOutOpBrcond;
 
+/* Celeritas: hfchk (include/tcg/tcg-opc.h) */
+typedef struct TCGOutOpHfchk {
+    TCGOutOp base;
+    void (*out)(TCGContext *s, unsigned kind, TCGReg r, TCGReg a, TCGReg b,
+                TCGLabel *label);
+} TCGOutOpHfchk;
+
 typedef struct TCGOutOpBswap {
     TCGOutOp base;
     void (*out_rr)(TCGContext *s, TCGType type,
@@ -1238,6 +1245,11 @@ static const TCGOutOpUnary outop_fcvts2d = {
     .base.static_constraint = C_NotImplemented,
 };
 #endif
+#ifndef TCG_TARGET_HAS_HFCHK
+static const TCGOutOpHfchk outop_hfchk = {
+    .base.static_constraint = C_NotImplemented,
+};
+#endif
 
 #ifdef TCG_TARGET_HAS_HOSTFP
 /*
@@ -1305,6 +1317,7 @@ static const TCGOutOp * const all_outop[NB_OPS] = {
     OUTOP(INDEX_op_fmul64, TCGOutOpBinary, outop_fmul64),
     OUTOP(INDEX_op_frsp64, TCGOutOpUnary, outop_frsp64),
     OUTOP(INDEX_op_fcvts2d, TCGOutOpUnary, outop_fcvts2d),
+    OUTOP(INDEX_op_hfchk, TCGOutOpHfchk, outop_hfchk),
     OUTOP(INDEX_op_extract2, TCGOutOpExtract2, outop_extract2),
     OUTOP(INDEX_op_ld8u, TCGOutOpLoad, outop_ld8u),
     OUTOP(INDEX_op_ld8s, TCGOutOpLoad, outop_ld8s),
@@ -3116,6 +3129,11 @@ void tcg_dump_ops(TCGContext *s, FILE *f, bool have_prefs)
                                   arg_label(op->args[k])->id);
                 i++, k++;
                 break;
+            case INDEX_op_hfchk:
+                col += ne_fprintf(f, ",$0x%" TCG_PRIlx ",$L%d",
+                                  op->args[k], arg_label(op->args[k + 1])->id);
+                i += 2, k += 2;
+                break;
             case INDEX_op_mb:
                 {
                     TCGBar membar = op->args[k];
@@ -3581,6 +3599,9 @@ void tcg_op_remove(TCGContext *s, TCGOp *op)
     case INDEX_op_brcond:
         remove_label_use(op, 3);
         break;
+    case INDEX_op_hfchk:
+        remove_label_use(op, 4);
+        break;
     default:
         break;
     }
@@ -3678,6 +3699,9 @@ static void move_label_uses(TCGLabel *to, TCGLabel *from)
             break;
         case INDEX_op_brcond:
             op->args[3] = label_arg(to);
+            break;
+        case INDEX_op_hfchk:
+            op->args[4] = label_arg(to);
             break;
         default:
             g_assert_not_reached();
@@ -5912,6 +5936,12 @@ static void tcg_reg_alloc_op(TCGContext *s, const TCGOp *op)
             tcg_debug_assert(!const_args[1] && !const_args[2]);
             out->out_rrr(s, type, new_args[0], new_args[1], new_args[2]);
         }
+        break;
+
+    case INDEX_op_hfchk:
+        tcg_debug_assert(!const_args[0] && !const_args[1] && !const_args[2]);
+        outop_hfchk.out(s, new_args[3], new_args[0], new_args[1],
+                        new_args[2], arg_label(new_args[4]));
         break;
 
     case INDEX_op_fma64:

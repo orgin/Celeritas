@@ -3064,6 +3064,10 @@ void tcg_optimize(TCGContext *s)
         case INDEX_op_brcond:
             done = fold_brcond(&ctx, op);
             break;
+        case INDEX_op_hfchk:
+            finish_bb(&ctx);
+            done = true;
+            break;
         case INDEX_op_bswap16:
         case INDEX_op_bswap32:
         case INDEX_op_bswap64:

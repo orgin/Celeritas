@@ -2335,6 +2335,72 @@ static const TCGOutOpUnary outop_fcvts2d = {
     .out_rr = tgen_fcvts2d,
 };
 
+/*
+ * hfchk (include/tcg/tcg-opc.h): one FMOV of r (two more for a | b with
+ * OPS), then the integer tests on the exponent field and the low bits.
+ */
+#define TCG_TARGET_HAS_HFCHK 1
+
+static TCGConstraintSetIndex cset_hfchk(TCGType type, unsigned flags)
+{
+    return type == TCG_TYPE_I64 ? C_O0_I3(w, w, w) : C_NotImplemented;
+}
+
+static void tcg_out_bc_label(TCGContext *s, TCGCond c, TCGLabel *l)
+{
+    tcg_out_reloc(s, s->code_ptr, R_AARCH64_CONDBR19, l, 0);
+    tcg_out_insn(s, 3202, B_C, c, 0);
+}
+
+static void tgen_hfchk(TCGContext *s, unsigned kind, TCGReg r, TCGReg a,
+                       TCGReg b, TCGLabel *l)
+{
+    bool single = kind & TCG_HFCHK_SINGLE;
+    TCGReg t = TCG_REG_TMP0, e = TCG_REG_TMP1, d = TCG_REG_TMP2;
+    tcg_insn_unit *zero = NULL;
+
+    tcg_out_mov(s, TCG_TYPE_I64, t, r);
+    if (kind & TCG_HFCHK_ZERO) {
+        /* +-0 (all 64 bits) passes every test */
+        tcg_out_logicali(s, I3404_ANDSI, TCG_TYPE_I64, TCG_REG_XZR, t,
+                         INT64_MAX);
+        zero = s->code_ptr;
+        tcg_out_insn(s, 3202, B_C, TCG_COND_EQ, 0);
+    }
+    /* exponent field in [898, 1149] (single) or [2, 0x7fe] (double) */
+    tcg_out_ubfm(s, TCG_TYPE_I64, e, t, 52, 62);
+    tcg_out_insn(s, 3401, SUBI, TCG_TYPE_I64, e, e, single ? 898 : 2);
+    tgen_cmpi(s, TCG_TYPE_I64, TCG_COND_GTU, e, single ? 251 : 0x7fc);
+    tcg_out_bc_label(s, TCG_COND_GTU, l);
+    if (single) {
+        /* halfway: the low 29 bits of r are 0x10000000 */
+        tcg_out_logicali(s, I3404_EORI, TCG_TYPE_I64, e, t, 0x10000000);
+        tcg_out_logicali(s, I3404_ANDSI, TCG_TYPE_I64, TCG_REG_XZR, e,
+                         0x1fffffff);
+        if (kind & TCG_HFCHK_OPS) {
+            /* halfway fails only if a or b is not a single */
+            tcg_out_insn(s, 3616, ORR, 0, 0, TCG_VEC_TMP0, a, b);
+            tcg_out_mov(s, TCG_TYPE_I64, d, TCG_VEC_TMP0);
+            tcg_out_insn(s, 3506, CSEL, TCG_TYPE_I64, d, d, TCG_REG_XZR,
+                         TCG_COND_EQ);
+            tcg_out_logicali(s, I3404_ANDSI, TCG_TYPE_I64, TCG_REG_XZR, d,
+                             0x1fffffff);
+            tcg_out_bc_label(s, TCG_COND_NE, l);
+        } else {
+            tcg_out_bc_label(s, TCG_COND_EQ, l);
+        }
+    }
+    if (zero) {
+        reloc_pc19(zero, tcg_splitwx_to_rx(s->code_ptr));
+    }
+}
+
+static const TCGOutOpHfchk outop_hfchk = {
+    .base.static_constraint = C_Dynamic,
+    .base.dynamic_constraint = cset_hfchk,
+    .out = tgen_hfchk,
+};
+
 static void tgen_ctz(TCGContext *s, TCGType type,
                      TCGReg a0, TCGReg a1, TCGReg a2)
 {

@@ -2867,6 +2867,93 @@ static const TCGOutOpUnary outop_fcvts2d = {
     .out_rr = tgen_fcvts2d,
 };
 
+/*
+ * hfchk (include/tcg/tcg-opc.h) in the xmm registers: no movq to general
+ * registers. Constants come from the pool; 128-bit ones have a zero high
+ * half, so the high halves of r, a and b never matter. AVX1 only.
+ */
+#define OPC_VANDPD      (0x54 | P_EXT | P_DATA16)
+#define OPC_VUCOMISD    (0x2e | P_EXT | P_DATA16)
+#define OPC_VPTEST      (0x17 | P_EXT38 | P_DATA16)
+
+#define TCG_TARGET_HAS_HFCHK 1
+
+static TCGConstraintSetIndex cset_hfchk(TCGType type, unsigned flags)
+{
+    return type == TCG_TYPE_I64 && have_avx1 ? C_O0_I3(x, x, x)
+                                             : C_NotImplemented;
+}
+
+/* opc r, v, [pool]: a 64-bit constant, or d0 and a zero high half */
+static void tcg_out_vex_pool(TCGContext *s, int opc, int r, int v,
+                             uint64_t d0, bool l2)
+{
+    tcg_out_vex_opc(s, opc, r, v, 0, 0);
+    tcg_out8(s, LOWREGMASK(r) << 3 | 5);
+    tcg_out32(s, 0);
+    if (l2) {
+        new_pool_l2(s, R_386_PC32, s->code_ptr - 4, -4, d0, 0);
+    } else {
+        new_pool_label(s, d0, R_386_PC32, s->code_ptr - 4, -4);
+    }
+}
+
+static void tgen_hfchk(TCGContext *s, unsigned kind, TCGReg r, TCGReg a,
+                       TCGReg b, TCGLabel *l)
+{
+    bool single = kind & TCG_HFCHK_SINGLE;
+    TCGReg t = TCG_TMP_VEC;
+
+    /* t = |r|; fail unless lo <= t <= hi (unordered: NaN fails) */
+    tcg_out_vex_pool(s, OPC_VANDPD, t, r, INT64_MAX, true);
+    tcg_out_vex_pool(s, OPC_VUCOMISD, t, 0,
+                     single ? 0x3820000000000000ull     /* 2^-125 */
+                            : 0x0020000000000000ull,    /* 2^-1021 */
+                     false);
+    if (kind & TCG_HFCHK_ZERO) {
+        /* below lo or NaN: passes only as +-0 (the whole 64 bits zero) */
+        tcg_insn_unit *jae;
+
+        tcg_out8(s, OPC_JCC_short + JCC_JAE);
+        jae = s->code_ptr;
+        tcg_out8(s, 0);
+        tcg_out_vex_modrm(s, OPC_VPTEST, t, 0, t);
+        tcg_out_jxx(s, JCC_JNE, l, false);
+        *jae = s->code_ptr - jae - 1;
+    } else {
+        tcg_out_jxx(s, JCC_JB, l, false);
+    }
+    tcg_out_vex_pool(s, OPC_VUCOMISD, t, 0,
+                     single ? 0x47dfffffffffffffull     /* below 2^127 */
+                            : 0x7fefffffffffffffull,    /* largest */
+                     false);
+    tcg_out_jxx(s, JCC_JA, l, false);
+    if (!single) {
+        return;
+    }
+    /* halfway: the low 29 bits of r are 0x10000000 */
+    tcg_out_vex_pool(s, OPC_PXOR, t, r, 0x10000000, true);
+    if (!(kind & TCG_HFCHK_OPS)) {
+        tcg_out_vex_pool(s, OPC_VPTEST, t, 0, 0x1fffffff, true);
+        tcg_out_jxx(s, JCC_JE, l, false);
+        return;
+    }
+    /* halfway fails only if a or b is not a single: branch free */
+    tcg_out_vex_pool(s, OPC_PAND, t, t, 0x1fffffff, true);
+    tcg_out_vex_pool(s, OPC_PCMPEQQ, t, t, 0, true);
+    tcg_out_vex_pool(s, OPC_PAND, t, t, 0x1fffffff, true);
+    tcg_out_vex_modrm(s, OPC_VPTEST, t, 0, a);
+    tcg_out_jxx(s, JCC_JNE, l, false);
+    tcg_out_vex_modrm(s, OPC_VPTEST, t, 0, b);
+    tcg_out_jxx(s, JCC_JNE, l, false);
+}
+
+static const TCGOutOpHfchk outop_hfchk = {
+    .base.static_constraint = C_Dynamic,
+    .base.dynamic_constraint = cset_hfchk,
+    .out = tgen_hfchk,
+};
+
 static void tgen_ctz(TCGContext *s, TCGType type,
                      TCGReg a0, TCGReg a1, TCGReg a2)
 {

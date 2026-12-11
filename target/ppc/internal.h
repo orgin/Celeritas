@@ -355,5 +355,6 @@ extern int celeritas_hf_lazy;
 extern int celeritas_hf_inline;
 extern int celeritas_hf_tbcheck;
 extern int celeritas_hf_singleops;
+extern int celeritas_hf_checkops;
 
 #endif /* PPC_INTERNAL_H */

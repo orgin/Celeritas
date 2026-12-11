@@ -227,6 +227,12 @@ void tcg_gen_fmul64(TCGv_i64 ret, TCGv_i64 a, TCGv_i64 b);
 void tcg_gen_fdiv64(TCGv_i64 ret, TCGv_i64 a, TCGv_i64 b);
 void tcg_gen_fma64(TCGv_i64 ret, TCGv_i64 a, TCGv_i64 b, TCGv_i64 c);
 void tcg_gen_frsp64(TCGv_i64 ret, TCGv_i64 a);
+/* Celeritas: kinds of hfchk (include/tcg/tcg-opc.h) */
+#define TCG_HFCHK_SINGLE  1
+#define TCG_HFCHK_ZERO    2
+#define TCG_HFCHK_OPS     4
+void tcg_gen_hfchk(TCGv_i64 r, TCGv_i64 a, TCGv_i64 b, unsigned kind,
+                   TCGLabel *l);
 void tcg_gen_fcvts2d(TCGv_i64 ret, TCGv_i32 a);
 void tcg_gen_rotl_i64(TCGv_i64 ret, TCGv_i64 arg1, TCGv_i64 arg2);
 void tcg_gen_rotli_i64(TCGv_i64 ret, TCGv_i64 arg1, int64_t arg2);

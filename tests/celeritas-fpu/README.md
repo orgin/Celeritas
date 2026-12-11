@@ -42,6 +42,20 @@ against the operation done directly in single precision. On AArch64 the rule
 is the instruction sequence the TCG backend emits for it. The last line must
 say `0 differences`.
 
+## hfchk (host, x86-64 and AArch64)
+
+    cc -O2 -mavx -o hfchk hfchk.c && ./hfchk [MILLIONS]
+    aarch64-linux-gnu-gcc -O2 -static -o hfchk-a64 hfchk.c
+    qemu-aarch64 ./hfchk-a64
+
+The result checks of the inline path as one TCG op (hfchk, on by default;
+`CELERITAS_HF_CHECKOPS=0` gives the integer TCG ops, as other hosts always
+do). The instruction sequences the x86-64 and AArch64 backends emit for it,
+copied as inline asm, against the integer tests, for every kind of the op
+(single or double, zero sum, operand test), on edge and random values; on
+x86-64 with random bits in the high halves of the xmm registers. The last
+line must say `0 differences`.
+
 ## lfscvt (host, x86-64)
 
     cc -O2 -mavx -o lfscvt lfscvt.c && ./lfscvt
@@ -58,7 +72,8 @@ last line must say `0 differences`.
 Random arithmetic mixed with mffs, mcrfs, record forms, mtfsb0/mtfsb1,
 mtfsf, mtfsfi, fcmpu, fctiw[z] and frsp, with the FPSCR hashed after each
 step. The hash must be the same with `CELERITAS_HARDFLOAT=0` (softfloat),
-`CELERITAS_HF_LAZY=0`, `CELERITAS_HF_INLINE=0`, `CELERITAS_HF_SINGLEOPS=0`
+`CELERITAS_HF_LAZY=0`, `CELERITAS_HF_INLINE=0`, `CELERITAS_HF_SINGLEOPS=0`,
+`CELERITAS_HF_CHECKOPS=0`
 and the default.
 
 ## lsconvtest (guest)

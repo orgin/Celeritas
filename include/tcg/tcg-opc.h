@@ -107,6 +107,15 @@ DEF(fma64, 1, 3, 0, 0)
 DEF(frsp64, 1, 1, 0, 0)
 /* a single's bits (I32) to the double of the same value; an SNaN is quieted */
 DEF(fcvts2d, 1, 1, 0, 0)
+/*
+ * hfchk r, a, b, kind, label: branch to label unless the double r is a
+ * result the PowerPC inline FP path may keep (TCG_HFCHK_* in tcg.h):
+ * r normal and finite, at least 2^-1021 (double) or in [2^-125, 2^127)
+ * and not halfway between two singles (single); with ZERO a +-0 r passes;
+ * with OPS a halfway r passes when a and b are singles (low 29 bits 0).
+ * Optional like the ops above; the front end emits integer ops otherwise.
+ */
+DEF(hfchk, 0, 3, 2, TCG_OPF_BB_END | TCG_OPF_COND_BRANCH)
 
 DEF(addco, 1, 2, 0, TCG_OPF_INT | TCG_OPF_CARRY_OUT)
 DEF(addc1o, 1, 2, 0, TCG_OPF_INT | TCG_OPF_CARRY_OUT)

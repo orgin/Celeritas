@@ -2035,6 +2035,16 @@ void tcg_gen_frsp64(TCGv_i64 ret, TCGv_i64 a)
     tcg_gen_op2_i64(INDEX_op_frsp64, ret, a);
 }
 
+/* only when tcg_op_supported(INDEX_op_hfchk, TCG_TYPE_I64, 0) */
+void tcg_gen_hfchk(TCGv_i64 r, TCGv_i64 a, TCGv_i64 b, unsigned kind,
+                   TCGLabel *l)
+{
+    TCGOp *op = tcg_gen_op5(INDEX_op_hfchk, TCG_TYPE_I64, tcgv_i64_arg(r),
+                            tcgv_i64_arg(a), tcgv_i64_arg(b), kind,
+                            label_arg(l));
+    add_as_label_use(l, op);
+}
+
 void tcg_gen_fcvts2d(TCGv_i64 ret, TCGv_i32 a)
 {
     tcg_gen_op2(INDEX_op_fcvts2d, TCG_TYPE_I64, tcgv_i64_arg(ret),
