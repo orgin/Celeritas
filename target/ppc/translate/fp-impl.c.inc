@@ -48,8 +48,9 @@ static inline bool hf_on(void)
  * host FPU (fadd64 & co., tcg-opc.h), where the backend has them. The
  * conditions are those of hf_lz_ok() and the LAZY expression of the helper
  * (fpu_hardfloat.c.inc), with one case left to the helper: a single result
- * whose double is halfway between two singles (it may be exact; a sum of
- * two singles is checked here). The
+ * whose double is halfway between two singles, unless double rounding is
+ * provably harmless (fadds/fsubs/fmuls/fdivs of two singles; with
+ * CELERITAS_HF_SINGLEOPS=0, a sum of two singles with close exponents). The
  * fp_status rounding mode always follows FPSCR[RN] between instructions and
  * fp_status never flushes, so the FPSCR test covers those fields.
  *
@@ -169,7 +170,28 @@ static TCGLabel *gen_hf_inline(int opn, int frt, int fa, int fb, int fc)
         tcg_gen_subi_i64(e, e, 1023 - 125);
         tcg_gen_brcondi_i64(TCG_COND_GTU, e, 251, slow);
         tcg_gen_andi_i64(e, r, 0x1fffffff);
-        if (base == HF_FADD || base == HF_FSUB) {
+        if (celeritas_hf_singleops && base != HF_FMADD &&
+            base != HF_FMSUB && base != HF_FNMADD && base != HF_FNMSUB) {
+            /*
+             * fadds, fsubs, fmuls, fdivs: a halfway double is right when
+             * both operands are singles (at most 24 significant bits: the
+             * low 29 bits of the double are zero, at any exponent). For
+             * + - * / of p-bit operands, rounding to a format of at least
+             * 2p+2 bits and then to p bits gives the one rounding to p bits
+             * (Figueroa; Roux 2014 with underflow: 53 >= 2*24+2). The range
+             * test above still sends zero, tiny and huge results to the
+             * helper. Not for the fused forms (a*b+c is not covered).
+             * Branchless: an out-of-line operand test splits the block and
+             * spills (measured slower).
+             */
+            TCGv_i64 h = tcg_temp_new_i64(), d = tcg_temp_new_i64();
+
+            tcg_gen_setcondi_i64(TCG_COND_EQ, h, e, 0x10000000);
+            tcg_gen_or_i64(d, a, b);
+            tcg_gen_setcondi_i64(TCG_COND_TSTNE, d, d, 0x1fffffff);
+            tcg_gen_and_i64(h, h, d);
+            tcg_gen_brcondi_i64(TCG_COND_NE, h, 0, slow);
+        } else if (base == HF_FADD || base == HF_FSUB) {
             /*
              * A halfway sum is right when it is exact, as it is for two
              * operands of 24 significant bits (singles) whose exponents
