@@ -354,6 +354,5 @@ extern int celeritas_hf_lazy;
 /* inline lazy path: 0 off, 1 on, 2 check (valid after the mode is known) */
 extern int celeritas_hf_inline;
 extern int celeritas_hf_tbcheck;
-extern int celeritas_hf_singleops;
 
 #endif /* PPC_INTERNAL_H */

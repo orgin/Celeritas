@@ -18,30 +18,6 @@ starts. That covers the lazy path and its softfloat replay of records whose
 operands are outside the eager band. It prints per-operation fast and lazy
 rates; the last line must say `0 mismatches`.
 
-A fourth CPU runs the inline path the translator emits (`gen_hf_inline()`,
-modelled operation by operation) and the helper where that path falls back,
-with the same comparison. A quarter of the fadds/fsubs/fmuls/fdivs cases use
-two singles at any exponent distance, so halfway results of single operands
-(kept inline by `CELERITAS_HF_SINGLEOPS`: fadds and fsubs by default,
-fmuls and fdivs too with `=all`) are covered; their count is printed.
-`CELERITAS_HF_SINGLEOPS=0` models the code before that rule.
-`HFTEST_BREAK=1` applies the rule to the fused forms too, which is wrong: the
-run must then stop with a record that does not replay (a control that the
-test sees the difference).
-
-## singleops (host, any architecture)
-
-    cc -O2 -ffp-contract=off -o singleops singleops.c && ./singleops [MILLIONS]
-    aarch64-linux-gnu-gcc -O2 -ffp-contract=off -static -o singleops-a64 singleops.c
-    qemu-aarch64 ./singleops-a64
-
-The single-operand rule of the inline path (a halfway double goes to the
-helper only when an operand is not a single; fadds and fsubs by default,
-fmuls and fdivs with `CELERITAS_HF_SINGLEOPS=all`), for all four operations,
-against the operation done directly in single precision. On AArch64 the rule
-is the instruction sequence the TCG backend emits for it. The last line must
-say `0 differences`.
-
 ## lfscvt (host, x86-64)
 
     cc -O2 -mavx -o lfscvt lfscvt.c && ./lfscvt
@@ -58,8 +34,7 @@ last line must say `0 differences`.
 Random arithmetic mixed with mffs, mcrfs, record forms, mtfsb0/mtfsb1,
 mtfsf, mtfsfi, fcmpu, fctiw[z] and frsp, with the FPSCR hashed after each
 step. The hash must be the same with `CELERITAS_HARDFLOAT=0` (softfloat),
-`CELERITAS_HF_LAZY=0`, `CELERITAS_HF_INLINE=0`, `CELERITAS_HF_SINGLEOPS=0`
-and the default.
+`CELERITAS_HF_LAZY=0`, `CELERITAS_HF_INLINE=0` and the default.
 
 ## lsconvtest (guest)
 

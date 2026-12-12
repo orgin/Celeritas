@@ -741,3 +741,30 @@ fill are at main's speed again (0.14 and 0.10-0.11 s).
 - **vexptefp/vlogefp on the host:** they stay softfloat's own algorithms,
   since a host version must give the same results; only gamma uses them
   (60% of its time).
+
+## Failed: single-operand test for fadds/fsubs (removed 2026-12-12)
+
+The inline hardfloat path sends a double result that lies halfway between
+two singles to a 15-op exact-sum test (fadds, fsubs) or to the helper
+(fmuls, fdivs). With two single operands double rounding is harmless
+(53 >= 2*24+2), so a cheaper test on the operands' low 29 bits was tried
+(commits 48fdea3 and df053f6, reverted). It was exact in every check, but
+its speed was mixed. A/B on the same binary in a quiet window, default
+against `CELERITAS_HF_SINGLEOPS=0`, medians of 2-3 rounds:
+
+| Workload | off | on | change |
+| --- | --- | --- | --- |
+| boot (s) | 8.80 | 8.92 | -2.0% |
+| coremark (iter/s) | 7352 | 7469 | +1.6% |
+| gcc (s) | 54.09 | 54.63 | -1.0% |
+| gcc2 (s) | 50.51 | 50.69 | -0.4% |
+| mp3 (s) | 6.53 | 6.31 | +3.4% |
+| drawers (s) | 12.73 | 13.11 | -3.0% |
+| drawers2 (s) | 12.35 | 12.54 | -1.5% |
+| odyssey (s) | 16.96 | 17.15 | -1.1% |
+| odyssey2 (s) | 16.77 | 18.16 | -6 to -8% |
+
+MP3 gained, the general workloads lost, so it was removed. Applying the
+test to fmuls and fdivs as well was slower still (MP3 6.78 s against 6.65 s
+for sums only). Do not retry this without first explaining the losses in
+workloads that do little single-precision arithmetic.
