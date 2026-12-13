@@ -43,9 +43,19 @@ static UncompressFn oUncompress;
 static Uncompress2Fn oUncompress2;
 static SumFn oCRC32, oAdler32;
 
-/* the timers are for this test only: one program at a time uses icons here */
+/* the interface is shared: other tasks' calls go straight through, only
+   zshare's own are timed and counted */
+static struct Task *me;
+static volatile uint32 inside; /* calls of any task inside a wrapper */
+
 static int32 APICALL wInflate(struct ZIFace *s, z_stream *z, int32 f)
 {
+    if (IExec->FindTask(NULL) != me) {
+        inside++;
+        int32 r = oInflate(s, z, f);
+        inside--;
+        return r;
+    }
     uint32 before = z->total_out;
     double t0 = eclock_now();
     int32 r = oInflate(s, z, f);
@@ -57,6 +67,12 @@ static int32 APICALL wInflate(struct ZIFace *s, z_stream *z, int32 f)
 
 static int32 APICALL wUncompress(struct ZIFace *s, APTR d, uint32 *dl, CONST_APTR src, uint32 sl)
 {
+    if (IExec->FindTask(NULL) != me) {
+        inside++;
+        int32 r = oUncompress(s, d, dl, src, sl);
+        inside--;
+        return r;
+    }
     double t0 = eclock_now();
     int32 r = oUncompress(s, d, dl, src, sl);
     t_uncompress += eclock_now() - t0;
@@ -69,6 +85,12 @@ static int32 APICALL wUncompress(struct ZIFace *s, APTR d, uint32 *dl, CONST_APT
 
 static int32 APICALL wUncompress2(struct ZIFace *s, APTR d, uint32 *dl, CONST_APTR src, uint32 *sl)
 {
+    if (IExec->FindTask(NULL) != me) {
+        inside++;
+        int32 r = oUncompress2(s, d, dl, src, sl);
+        inside--;
+        return r;
+    }
     double t0 = eclock_now();
     int32 r = oUncompress2(s, d, dl, src, sl);
     t_uncompress += eclock_now() - t0;
@@ -81,6 +103,12 @@ static int32 APICALL wUncompress2(struct ZIFace *s, APTR d, uint32 *dl, CONST_AP
 
 static uint32 APICALL wCRC32(struct ZIFace *s, uint32 c, const uint8 *b, uint32 l)
 {
+    if (IExec->FindTask(NULL) != me) {
+        inside++;
+        uint32 r = oCRC32(s, c, b, l);
+        inside--;
+        return r;
+    }
     double t0 = eclock_now();
     uint32 r = oCRC32(s, c, b, l);
     t_crc += eclock_now() - t0;
@@ -90,6 +118,12 @@ static uint32 APICALL wCRC32(struct ZIFace *s, uint32 c, const uint8 *b, uint32 
 
 static uint32 APICALL wAdler32(struct ZIFace *s, uint32 c, const uint8 *b, uint32 l)
 {
+    if (IExec->FindTask(NULL) != me) {
+        inside++;
+        uint32 r = oAdler32(s, c, b, l);
+        inside--;
+        return r;
+    }
     double t0 = eclock_now();
     uint32 r = oAdler32(s, c, b, l);
     t_adler += eclock_now() - t0;
@@ -124,6 +158,17 @@ static void load_drawer(const char *dir)
     IDOS->ReleaseDirContext(ctx);
 }
 
+/* SetMethod back to the original, if the method is still ours; 1 if not */
+static int restore(struct ZIFace *IZ, uint32 off, APTR ours, APTR orig)
+{
+    APTR now = IExec->SetMethod((struct Interface *)IZ, off, orig);
+    if (now != ours) {
+        IExec->SetMethod((struct Interface *)IZ, off, now); /* someone else's: left */
+        return 1;
+    }
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     struct Library *ZBase = IExec->OpenLibrary("z.library", 53);
@@ -139,6 +184,10 @@ int main(int argc, char **argv)
             rounds = atoi(argv[i] + 7);
         }
     }
+    if (rounds < 1) {
+        rounds = 1;
+    }
+    me = IExec->FindTask(NULL);
     eclock_now();
     IExec->Forbid();
     oInflate = (InflateFn)IExec->SetMethod((struct Interface *)IZ, offsetof(struct ZIFace, Inflate), (APTR)wInflate);
@@ -159,6 +208,11 @@ int main(int argc, char **argv)
             bytes_out = 0;
             icons = 0;
         }
+        if (IExec->SetSignal(0, SIGBREAKF_CTRL_C) & SIGBREAKF_CTRL_C) {
+            printf("ZSHARE ***Break\n");
+            rounds = r > 1 ? r - 1 : 0;
+            break;
+        }
         double t0 = eclock_now();
         for (int i = 1; i < argc; i++) {
             if (strncasecmp(argv[i], "ROUNDS=", 7)) {
@@ -169,13 +223,25 @@ int main(int argc, char **argv)
             total += eclock_now() - t0;
         }
     }
+    /* the originals back, unless another program patched over ours since:
+       its patch is left as it is, and as it may still call our wrapper
+       (gone when zshare ends), zshare says to reboot */
+    int lost = 0;
     IExec->Forbid();
-    IExec->SetMethod((struct Interface *)IZ, offsetof(struct ZIFace, Inflate), (APTR)oInflate);
-    IExec->SetMethod((struct Interface *)IZ, offsetof(struct ZIFace, Uncompress), (APTR)oUncompress);
-    IExec->SetMethod((struct Interface *)IZ, offsetof(struct ZIFace, Uncompress2), (APTR)oUncompress2);
-    IExec->SetMethod((struct Interface *)IZ, offsetof(struct ZIFace, CRC32), (APTR)oCRC32);
-    IExec->SetMethod((struct Interface *)IZ, offsetof(struct ZIFace, Adler32), (APTR)oAdler32);
+    lost += restore(IZ, offsetof(struct ZIFace, Inflate), (APTR)wInflate, (APTR)oInflate);
+    lost += restore(IZ, offsetof(struct ZIFace, Uncompress), (APTR)wUncompress, (APTR)oUncompress);
+    lost += restore(IZ, offsetof(struct ZIFace, Uncompress2), (APTR)wUncompress2, (APTR)oUncompress2);
+    lost += restore(IZ, offsetof(struct ZIFace, CRC32), (APTR)wCRC32, (APTR)oCRC32);
+    lost += restore(IZ, offsetof(struct ZIFace, Adler32), (APTR)wAdler32, (APTR)oAdler32);
     IExec->Permit();
+    /* another task may still be inside a wrapper: its code must stay */
+    for (int i = 0; inside && i < 250; i++) {
+        IDOS->Delay(1);
+    }
+    if (lost) {
+        printf("ZSHARE %d z.library functions were patched again while zshare ran: reboot before the next run\n",
+               lost);
+    }
     double z = t_inflate + t_uncompress + t_crc + t_adler;
     printf("ZSHARE %lu icons in %d rounds: %.1f ms per round, %.2f ms per icon, output hash %08lx\n", icons, rounds,
            total * 1000 / rounds, icons ? total * 1000 / icons : 0, out_hash);
