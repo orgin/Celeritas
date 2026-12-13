@@ -52,8 +52,8 @@
 
 #define LIBNAME "celdt.library"
 #define VERSION 1
-#define REVISION 1
-#define VSTRING "celdt.library 1.1 (2.12.2026) Celeritas"
+#define REVISION 2
+#define VSTRING "celdt.library 1.2 (13.12.2026) Celeritas"
 static const char __attribute__((used)) verstag[] = "$VER: " VSTRING;
 
 struct ExecIFace *IExec;
@@ -191,7 +191,13 @@ static BOOL new_object(struct IClass *cl, Object *o, struct opSet *ops, uint32 *
     IDataTypes->SetDTAttrs(obj, NULL, NULL, DTA_ObjName, name, DTA_NominalHoriz, w, DTA_NominalVert, h,
                            PDTA_SourceMode, PMODE_V43, kind == CA_IK_ARGB ? PDTA_AlphaChannel : TAG_IGNORE, TRUE,
                            TAG_DONE);
-    IIntuition->IDoMethod(obj, PDTM_WRITEPIXELARRAY, px, pbpafmt[kind], w * bpp, 0, 0, w, h);
+    if (!IIntuition->IDoMethod(obj, PDTM_WRITEPIXELARRAY, px, pbpafmt[kind], w * bpp, 0, 0, w, h)) {
+        /* no room for the pixels (a big picture): no object with empty
+           pixels; the datatype's own code tries (and fails as it would) */
+        IIntuition->IDoMethod(obj, OM_DISPOSE);
+        IExec->FreeVec(px);
+        return FALSE;
+    }
     /* the palette after the pixels: writing LUT8 pixels sets 256 colours */
     if (kind == CA_IK_LUT8) {
         uint32 n = m[CA_IM_NCOLORS];

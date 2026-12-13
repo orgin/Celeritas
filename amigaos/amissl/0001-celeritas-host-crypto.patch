@@ -28,7 +28,7 @@ index d2b7437cd..ea7b2074a 100644
 +    PROV_AES_GCM_CTX *actx = (PROV_AES_GCM_CTX *)ctx;
 +    size_t bulk = 0;
 +
-+    if (len >= CEL_MIN) {
++    if (len >= CEL_MIN && ctx->gcm.mres < 16) {
 +        size_t res = (16 - ctx->gcm.mres) % 16;
 +
 +        /* the partial block first (and the AAD's last GHASH step) */

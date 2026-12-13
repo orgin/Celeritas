@@ -20,6 +20,7 @@
 #include <exec/resident.h>
 #include <exec/exectags.h>
 #include <exec/interrupts.h>
+#include <exec/emulation.h>
 #include <expansion/pci.h>
 #include <interfaces/exec.h>
 #include <interfaces/dos.h>
@@ -34,8 +35,8 @@
 
 #define LIBNAME "bsdsocket.library"
 #define VERSION 4
-#define REVISION 903
-#define VSTRING "bsdsocket.library 4.903 (13.12.2026) Celeritas"
+#define REVISION 904
+#define VSTRING "bsdsocket.library 4.904 (13.12.2026) Celeritas"
 static const char __attribute__((used)) verstag[] = "$VER: " VSTRING;
 
 /* errno values (Roadshow's sys/errno.h) */
@@ -158,9 +159,14 @@ static void scopy(char *d, const char *s, uint32 max)
 static void callerrhook(struct Ctx *c, uint32 action, int32 e)
 {
     struct Hook *h = c->errhook;
-    if (h && h->h_Entry && IExec->IsNative(h->h_Entry)) {
+    if (h && h->h_Entry) {
         struct ErrorHookMsg m = { sizeof m, action, e };
-        ((uint32(*)(struct Hook *, APTR, APTR))h->h_Entry)(h, NULL, &m);
+        if (IExec->IsNative(h->h_Entry)) {
+            ((uint32(*)(struct Hook *, APTR, APTR))h->h_Entry)(h, NULL, &m);
+        } else {
+            /* a 68k program's hook: A0 the hook, A2 the object, A1 the message */
+            IExec->EmulateTags(h->h_Entry, ET_RegisterA0, h, ET_RegisterA2, NULL, ET_RegisterA1, &m, TAG_END);
+        }
     }
 }
 
@@ -1346,7 +1352,7 @@ static struct List *APICALL _Socket_ObtainDomainNameServerList(struct SocketIFac
 {
     CTX(NULL);
     uint32 ns[16];
-    struct DnsBlock *b = IExec->AllocVecTags(sizeof *b, AVT_ClearWithValue, 0, TAG_DONE);
+    struct DnsBlock *b = IExec->AllocVecTags(sizeof *b, AVT_Type, MEMF_SHARED, AVT_ClearWithValue, 0, TAG_DONE);
     if (b == NULL) {
         seterr(c, E_NOMEM);
         return NULL;
@@ -1406,16 +1412,10 @@ static BPTR APICALL lm_Close(struct LibraryManagerInterface *Self)
         freectx(c);
     }
     lib->lib_OpenCnt--;
-    if (lib->lib_OpenCnt == 0) {
-        /* nobody has it open: every context goes (others' signals stay
-           with their tasks) */
-        struct Ctx *x;
-        while ((x = (struct Ctx *)base->ctxs.mlh_Head)->node.mln_Succ) {
-            freectx(x);
-        }
-    } else {
-        reap();
-    }
+    /* the contexts of tasks that have gone; a living subtask that uses
+       its parent's base without opening keeps its own (its sockets, and
+       its signal bit, which only it can free) */
+    reap();
     return 0;
 }
 
