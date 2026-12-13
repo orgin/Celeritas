@@ -19,7 +19,6 @@
 #include "qemu/thread.h"
 #include "qemu/cutils.h"
 #include "qemu/timer.h"
-#include "qemu/timer.h"
 #include "qemu/bswap.h"
 #include "qemu/module.h"
 #include "qapi/error.h"
@@ -238,6 +237,22 @@ static int gread(CPUState *cpu, uint32_t va, void *p, size_t n)
 {
     return va && celeritas_guest_can_access(cpu, va, n, false) && cpu_memory_rw_debug(cpu, va, p, n, false) == 0
         ? 0 : -1;
+}
+
+static int gwrite(CPUState *cpu, uint32_t va, const void *p, size_t n);
+
+/* a name into ROOM bytes of the guest, cut to fit and always ended with a
+   NUL (nothing for no room) */
+static int gwrite_name(CPUState *cpu, uint32_t va, const char *name, uint32_t room)
+{
+    char buf[256];
+    if (!room) {
+        return 0;
+    }
+    size_t n = MIN(strlen(name), MIN(room, sizeof buf) - 1);
+    memcpy(buf, name, n);
+    buf[n] = 0;
+    return gwrite(cpu, va, buf, n + 1);
 }
 
 static int gwrite(CPUState *cpu, uint32_t va, const void *p, size_t n)
@@ -1766,7 +1781,7 @@ static CNCtx *cn_call1(CNState *s, CPUState *cpu, uint32_t rqva)
         if (rrc) {
             FAIL(1);
         }
-        if (gwrite(cpu, a[1], host, MIN(strlen(host) + 1, a[2]))) {
+        if (gwrite_name(cpu, a[1], host, a[2])) {
             FAIL(A_EFAULT);
         }
         result = 0;
@@ -1795,7 +1810,7 @@ static CNCtx *cn_call1(CNState *s, CPUState *cpu, uint32_t rqva)
     case CN_OP_HOSTNAME: {
         char host[256] = "";
         gethostname(host, sizeof host - 1);
-        if (gwrite(cpu, a[0], host, MIN(strlen(host) + 1, a[1]))) {
+        if (gwrite_name(cpu, a[0], host, a[1])) {
             FAIL(A_EFAULT);
         }
         result = 0;
@@ -1833,7 +1848,16 @@ static CNCtx *cn_call1(CNState *s, CPUState *cpu, uint32_t rqva)
             FAIL(A_ENOMEM);
         }
         if ((int32_t)id == -1) {
-            id = 0x10000 + (s->next_id++ & 0xffff);
+            /* a new id, not one a task gave explicitly (ObtainSocket
+               would take the wrong socket) */
+            bool taken;
+            do {
+                id = 0x10000 + (s->next_id++ & 0xffff);
+                taken = false;
+                for (int i = 0; i < CN_MAX_RELEASED; i++) {
+                    taken |= s->released[i].hfd >= 0 && s->released[i].id == id;
+                }
+            } while (taken);
         } else {
             for (int i = 0; i < CN_MAX_RELEASED; i++) {
                 if (s->released[i].hfd >= 0 && s->released[i].id == id) {

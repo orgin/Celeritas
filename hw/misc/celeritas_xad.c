@@ -969,6 +969,7 @@ typedef struct CXSession {
 #ifndef CXA_STANDALONE
     Coroutine *co;
 #endif
+    uint32_t gen; /* the id's upper 24 bits */
 } CXSession;
 
 static CXSession sess[CXA_SESSIONS];
@@ -1016,9 +1017,24 @@ static uint64_t runs_room(uint32_t method, uint64_t size)
     return method == CA_XM_LZX ? (size / 64 + 4096) * sizeof(uint64_t) : 0;
 }
 
+/*
+ * A session id is its slot (low byte, from 1) and a generation (upper 24
+ * bits) that changes with every open and does not start at the same value
+ * in each QEMU process: an id the guest kept across a reset or loadvm
+ * (celxad's LZX group sessions) names no newer session
+ */
+static uint32_t sess_gen;
+
+/* the id of the session in slot I */
+static uint32_t slot_id(uint32_t i)
+{
+    return sess[i].gen << 8 | (i + 1);
+}
+
 static CXSession *get(uint32_t id)
 {
-    return id >= 1 && id <= CXA_SESSIONS && sess[id - 1].used ? &sess[id - 1] : NULL;
+    uint32_t i = (id & 0xff) - 1;
+    return i < CXA_SESSIONS && sess[i].used && sess[i].gen == id >> 8 ? &sess[i] : NULL;
 }
 
 uint32_t cxa_open(uint32_t owner, uint32_t method, uint32_t param, uint64_t size)
@@ -1041,7 +1057,12 @@ uint32_t cxa_open(uint32_t owner, uint32_t method, uint32_t param, uint64_t size
             sess[i].param = param;
             sess[i].size = size;
             sess[i].out = out;
-            return i + 1;
+            if (!sess_gen) {
+                sess_gen = (uint32_t)time(NULL);
+            }
+            sess_gen = (sess_gen + 1) & 0xffffff;
+            sess[i].gen = sess_gen;
+            return slot_id(i);
         }
     }
     return 0;
@@ -1200,7 +1221,7 @@ void cxa_drop_owner(uint32_t owner)
 {
     for (uint32_t i = 0; i < CXA_SESSIONS; i++) {
         if (sess[i].used && sess[i].owner == owner) {
-            cxa_close(i + 1);
+            cxa_close(slot_id(i));
         }
     }
 }
@@ -1208,6 +1229,6 @@ void cxa_drop_owner(uint32_t owner)
 void cxa_reset(void)
 {
     for (uint32_t i = 0; i < CXA_SESSIONS; i++) {
-        cxa_close(i + 1);
+        cxa_close(slot_id(i));
     }
 }

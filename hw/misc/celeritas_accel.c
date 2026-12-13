@@ -736,8 +736,8 @@ static void ca_image(CAState *s, CPUState *cpu, uint32_t va)
     g_autofree uint8_t *src = NULL;
     g_autofree uint8_t *px = NULL;
     if ((op == CA_IMOP_PROBE || op == CA_IMOP_DECODE) && cim_available() && len >= 8 && len <= CA_IM_MAXSRC) {
-        src = g_malloc(len);
-        ok = guest_rw(cpu, m[CA_IM_SRC], src, len, false) && cim_probe(src, len, &info) == 0;
+        src = g_try_malloc(len); /* up to 64 MB: a failure refuses, it does not abort */
+        ok = src && guest_rw(cpu, m[CA_IM_SRC], src, len, false) && cim_probe(src, len, &info) == 0;
     }
     if (ok && op == CA_IMOP_DECODE) {
         size_t need = (size_t)info.w * info.h * cim_bpp(info.kind);

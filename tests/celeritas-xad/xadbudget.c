@@ -76,6 +76,16 @@ int main(void)
     }
     expect(opened == 4, "after closing, the budget is whole again");
     cxa_reset();
+
+    /* an id kept across a reset (loadvm, a warm reboot) names no new
+       session, though the new one has the same slot */
+    uint32_t old = cxa_open(2, CA_XM_DEFLATE, 0, mb);
+    uint8_t byte = 0;
+    cxa_reset();
+    uint32_t nw = cxa_open(2, CA_XM_DEFLATE, 0, mb);
+    expect(old && nw && old != nw && cxa_feed(old, &byte, 1) != 0 && cxa_feed(nw, &byte, 1) == 0,
+           "a session id from before a reset names no new session");
+    cxa_reset();
     printf("%s (%d failures)\n", fails ? "FAILED" : "ALL PASSED", fails);
     return fails != 0;
 }
