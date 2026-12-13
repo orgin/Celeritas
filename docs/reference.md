@@ -54,7 +54,12 @@ refused and decoded by the guest's datatype.
 
 `-nic none -device celeritas-net[,host-loopback=on|off]`
 
-The guest's sockets are host sockets (IPv4 TCP, UDP and ICMP echo). The
+The guest's sockets are host sockets (IPv4 TCP, UDP and ICMP echo). ICMP
+echo uses the host's unprivileged datagram ICMP sockets, so it depends on
+the host: Linux allows them to the groups in `net.ipv4.ping_group_range`,
+macOS hands back the reply with its IP header in front (a ping program
+that expects Roadshow's raw ICMP reads it as such), and Windows has none
+(the socket call fails). The
 AmigaOS side is the Celeritas `bsdsocket.library` (same interface as
 Roadshow's). No NAT: guest servers listen on the host, and `127.0.0.1` in
 the guest is the host. `host-loopback=off` (default `on`) keeps guest
