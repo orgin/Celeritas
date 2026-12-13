@@ -220,6 +220,25 @@ diagnosis.
 | `CELERITAS_FS_STATS=1` | at exit: `celeritas-fs` calls per operation, disk I/O and guest memory time |
 | `CELERITAS_NET_TRACE=file` | every `celeritas-net` call (context, operation, arguments, result, errno) appended to `file` |
 | `CELERITAS_EGL_VERIFY=1` | egl-headless checks its kept screen against full readbacks (to stdout) |
+| `CELERITAS_XAD_MAXMB=n` | largest unpacked entry the host decodes for celxad (default 1024 MB); larger ones are unpacked by the guest |
+| `CELERITAS_XAD_BUDGETMB=n` | host memory of all celxad sessions together (default twice the above plus 256 MB); past it the guest decodes |
+| `CELERITAS_FASTMEM_DEBUG=1` | the first 40 fastmem faults on pages the arena does not map, with their cause, to stderr |
+
+Switches that turn one CPU optimisation off, for comparisons and for
+finding which one a guest problem comes from (all on by default):
+
+| Variable | Effect |
+|---|---|
+| `CELERITAS_HF_LAZY=0` | FPSCR's FI and FPRF are computed at once after each FP operation, not when read |
+| `CELERITAS_HF_INLINE=0` | the lazy FP path goes through a helper instead of host FP code in the translated block; `=check` compares every inline result with the helper's |
+| `CELERITAS_HF_TBCHECK=0` | the inline FP path tests its entry condition per operation instead of once per block |
+| `CELERITAS_LFS_CVT=0` | `lfs` converts single to double with TCG integer code instead of the host's conversion |
+| `CELERITAS_FPCONV_SHORT=0` | `lfs` uses the full bit formula for every value, without the short path for normal numbers |
+| `CELERITAS_FPLS2=0` | `lfs` and `stfs` values are synced to stack slots instead of being kept in host registers within the block |
+| `CELERITAS_TCG_LDX=0` | 64-bit loads that feed FP operations go through a general register instead of straight to a vector register |
+| `CELERITAS_FPRDW1=1` | on CPUs without VSX, doubleword 1 of the FP registers is written as upstream QEMU does (Celeritas skips it: nothing can read it) |
+| `CELERITAS_WIN64_XMM=0` | Windows: generated code does not use XMM6-XMM15, as before December 2026 |
+| `CELERITAS_XMM_WIN64=1` | other hosts, for measuring the Windows way: XMM6-XMM15 left unused; `=save` saves them as on Windows (gdb's unwind information for generated code is then wrong: for measuring only) |
 
 ## AmigaOS programs
 
