@@ -37,7 +37,7 @@
 #include <string.h>
 #include "celeritas_accel.h"
 
-static const char __attribute__((used)) verstag[] = "\0$VER: celclip 1.0 (9.12.2026) Celeritas"; /* a string of its own for strings(1) */
+static const char __attribute__((used)) verstag[] = "\0$VER: celclip 1.1 (13.12.2026) Celeritas"; /* a string of its own for strings(1) */
 
 #define PORTNAME  "celclip"
 #define POLL_US   250000
@@ -149,7 +149,7 @@ static uint32 get_utf8(const uint8 **pp, const uint8 *end)
 {
     const uint8 *p = *pp;
     uint32 c = *p++;
-    int n = c >= 0xf0 && c < 0xf8 ? 3 : c >= 0xe0 ? 2 : c >= 0xc0 ? 1 : 0;
+    int n = c >= 0xf8 ? 0 : c >= 0xf0 ? 3 : c >= 0xe0 ? 2 : c >= 0xc2 ? 1 : 0; /* 0xc0/c1: overlong */
     if (c >= 0x80 && n == 0) {
         *pp = p;
         return 0xfffd;
@@ -162,6 +162,10 @@ static uint32 get_utf8(const uint8 **pp, const uint8 *end)
                 return 0xfffd;
             }
             c = c << 6 | (*p++ & 0x3f);
+        }
+        /* overlong forms, UTF-16 surrogates, beyond U+10FFFF */
+        if ((n == 2 && c < 0x800) || (n == 3 && c < 0x10000) || (c >= 0xd800 && c < 0xe000) || c > 0x10ffff) {
+            c = 0xfffd;
         }
     }
     *pp = p;
@@ -384,27 +388,39 @@ int main(void)
     }
     IDOS->FreeArgs(rda);
 
-    /* one at a time; QUIT stops the running one */
+    /* one at a time; QUIT stops the running one. The port is made
+       public in the same Forbid as the look for another one, so two
+       started together cannot both miss each other */
+    me = IExec->FindTask(NULL);
+    /* named by hand: with ASOPORT_Name, FindPort found the new port before AddPort */
+    struct MsgPort *pub = IExec->AllocSysObjectTags(ASOT_PORT, ASOPORT_AllocSig, FALSE, ASOPORT_Action, PA_IGNORE,
+                                                    TAG_DONE);
+    if (!pub) {
+        return RETURN_FAIL;
+    }
+    pub->mp_SigTask = me; /* a second celclip signals this task */
+    pub->mp_Node.ln_Name = (STRPTR)PORTNAME;
+    pub->mp_Node.ln_Pri = 0;
     IExec->Forbid();
     struct MsgPort *other = IExec->FindPort(PORTNAME);
     if (other) {
         IExec->Signal(other->mp_SigTask, SIGBREAKF_CTRL_C);
+    } else if (!args[0]) {
+        IExec->AddPort(pub);
     }
     IExec->Permit();
     if (other || args[0]) {
+        pub->mp_Node.ln_Name = NULL;
+        IExec->FreeSysObject(ASOT_PORT, pub);
         return RETURN_OK;
     }
     if (!find_device()) {
+        IExec->RemPort(pub);
+        pub->mp_Node.ln_Name = NULL;
+        IExec->FreeSysObject(ASOT_PORT, pub);
         return RETURN_WARN; /* not Celeritas (or no clipboard there): quietly */
     }
     load_charset();
-    me = IExec->FindTask(NULL);
-
-    struct MsgPort *pub = IExec->AllocSysObjectTags(ASOT_PORT, ASOPORT_Name, PORTNAME, ASOPORT_Public, TRUE,
-                                                    ASOPORT_AllocSig, FALSE, ASOPORT_Action, PA_IGNORE, TAG_DONE);
-    if (pub) {
-        pub->mp_SigTask = me; /* a second celclip signals this task */
-    }
     struct MsgPort *cport = IExec->AllocSysObjectTags(ASOT_PORT, TAG_DONE);
     struct MsgPort *tport = IExec->AllocSysObjectTags(ASOT_PORT, TAG_DONE);
     struct IOClipReq *io = cport ? IExec->AllocSysObjectTags(ASOT_IOREQUEST, ASOIOR_Size, sizeof(struct IOClipReq),
@@ -418,7 +434,7 @@ int main(void)
     uint8 *buf = IExec->AllocVecTags(room, AVT_Type, MEMF_SHARED, TAG_DONE);
     uint8 *conv = NULL;
 
-    if (!pub || !io || !tr || bit < 0 || !buf) {
+    if (!io || !tr || bit < 0 || !buf) {
         goto out;
     }
     hooksig = 1u << bit;
@@ -488,7 +504,9 @@ int main(void)
                     clip_req(m);
                 }
             }
-            seen = m[CA_CL_SEQ];
+            if (m[CA_CL_STATUS] == CA_DONE || m[CA_CL_LEN] <= room || m[CA_CL_LEN] > CA_CL_MAX) {
+                seen = m[CA_CL_SEQ]; /* else no memory for it yet: again at the next poll */
+            }
             if (m[CA_CL_STATUS] == CA_DONE && m[CA_CL_LEN] > 0) {
                 uint32 n = m[CA_CL_LEN];
                 conv = IExec->AllocVecTags(3 * n + 1, AVT_Type, MEMF_PRIVATE, TAG_DONE);
@@ -530,6 +548,8 @@ out:
     IExec->FreeSysObject(ASOT_IOREQUEST, io);
     IExec->FreeSysObject(ASOT_PORT, tport);
     IExec->FreeSysObject(ASOT_PORT, cport);
+    IExec->RemPort(pub);
+    pub->mp_Node.ln_Name = NULL;
     IExec->FreeSysObject(ASOT_PORT, pub);
     return RETURN_OK;
 }
