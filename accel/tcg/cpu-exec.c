@@ -469,6 +469,7 @@ const void *HELPER(lookup_tb_ptr)(CPUArchState *env)
 
 static TBSite *tb_sites;
 static size_t tb_sites_used;
+static uint64_t tb_sites_full; /* sites not made: the table was full */
 static int tb_sites_on = -1;
 
 TBSite *tb_site_new(void)
@@ -488,6 +489,7 @@ TBSite *tb_site_new(void)
         tb_sites = g_new0(TBSite, TB_SITES_MAX);
     }
     if (tb_sites_used == TB_SITES_MAX) {
+        tb_sites_full++;
         return NULL;
     }
     TBSite *site = &tb_sites[tb_sites_used++];
@@ -542,6 +544,8 @@ static void tbst_dump(void)
     fprintf(stderr, "celeritas sites: %" PRIu64 " misses: empty %" PRIu64 ", other target %" PRIu64
             ", block invalid %" PRIu64 ", TLB class flushed %" PRIu64 " (same block found again %" PRIu64 ")\n",
             tbst.total, tbst.empty, tbst.other_pc, tbst.invalid, tbst.gen, tbst.same_after);
+    fprintf(stderr, "celeritas sites: %zu of %d in use, %" PRIu64 " not made (table full)\n", tb_sites_used,
+            TB_SITES_MAX, tb_sites_full);
 }
 
 /* as lookup_tb_ptr, filling the site with what it finds */
