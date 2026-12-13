@@ -45,7 +45,7 @@
 #define ACTION_DIE 5 /* dos/obsolete.h; ACTION_SHUTDOWN replaces it */
 #endif
 
-#define VSTRING "celfs-handler 0.16 (13.12.2026) Celeritas"
+#define VSTRING "celfs-handler 0.17 (13.12.2026) Celeritas"
 static const char USED verstag[] = "$VER: " VSTRING;
 
 struct ExecIFace *IExec;
@@ -83,6 +83,15 @@ struct Vol {
     uint32 notify_busy; /* notify() walks the list: requests ended meanwhile
                            (a hook may call EndNotify) are freed after it */
     BOOL fastcall; /* a change through a fast path (dos.library bypassed) */
+    /* notification hooks a fast-path change fires: called by fast_end()
+       after v->sem is released (a hook that waits for another process
+       using this volume would deadlock otherwise) */
+    uint32 nhooks;
+    struct {
+        struct Hook *hook;
+        int32 action;
+        char name[112];
+    } hookq[8];
     BOOL dead;     /* shut down (ACTION_SHUTDOWN): the process ends */
     uint32 inh_id[4]; /* the volume's identity when it was inhibited */
     struct DeviceNode *devnode;
@@ -754,6 +763,13 @@ static void nreq_fire(struct Vol *v, struct NReq *n, int32 action, const char *n
             }
         }
         if (IUtility && nr->nr_stuff.nr_CallHook.nr_Hook) {
+            if (v->fastcall && v->nhooks < sizeof v->hookq / sizeof v->hookq[0]) {
+                v->hookq[v->nhooks].hook = nr->nr_stuff.nr_CallHook.nr_Hook;
+                v->hookq[v->nhooks].action = action;
+                scopy(v->hookq[v->nhooks].name, name ? name : "", sizeof v->hookq[0].name);
+                v->nhooks++;
+                return;
+            }
             struct NotifyHookMsg hm = {sizeof hm, action, name};
             /* the 'reserved' argument is 0 from file systems */
             IUtility->CallHookPkt(nr->nr_stuff.nr_CallHook.nr_Hook, NULL, &hm);
@@ -3817,6 +3833,29 @@ static BOOL fast_result(int32 e)
     return DOSTRUE;
 }
 
+/* the end of a fast-path change: v->sem released, then the notification
+   hooks it fired called, as dos.library calls them (no file system lock
+   held) */
+static void fast_end(struct Vol *v)
+{
+    uint32 n = v->nhooks;
+    struct Hook *hook[8];
+    int32 action[8];
+    char name[8][112];
+    for (uint32 i = 0; i < n; i++) {
+        hook[i] = v->hookq[i].hook;
+        action[i] = v->hookq[i].action;
+        scopy(name[i], v->hookq[i].name, sizeof name[i]);
+    }
+    v->nhooks = 0;
+    v->fastcall = FALSE;
+    IExec->ReleaseSemaphore(v->sem);
+    for (uint32 i = 0; i < n; i++) {
+        struct NotifyHookMsg hm = {sizeof hm, action[i], name[i]};
+        IUtility->CallHookPkt(hook[i], NULL, &hm);
+    }
+}
+
 static BOOL APICALL fast_Delete(struct DOSIFace *Self, CONST_STRPTR name)
 {
     uint32 dir;
@@ -3827,8 +3866,7 @@ static BOOL APICALL fast_Delete(struct DOSIFace *Self, CONST_STRPTR name)
     }
     v->fastcall = TRUE;
     int32 e = do_delete(v, dir, last);
-    v->fastcall = FALSE;
-    IExec->ReleaseSemaphore(v->sem);
+    fast_end(v);
     return fast_result(e);
 }
 
@@ -3842,8 +3880,7 @@ static BOOL APICALL fast_SetProtection(struct DOSIFace *Self, CONST_STRPTR name,
     }
     v->fastcall = TRUE;
     int32 e = do_attr(v, dir, last, ATTR_PROTECT, prot, NULL, NULL);
-    v->fastcall = FALSE;
-    IExec->ReleaseSemaphore(v->sem);
+    fast_end(v);
     return fast_result(e);
 }
 
@@ -3857,8 +3894,7 @@ static BOOL APICALL fast_SetComment(struct DOSIFace *Self, CONST_STRPTR name, CO
     }
     v->fastcall = TRUE;
     int32 e = do_attr(v, dir, last, ATTR_COMMENT, 0, comment, NULL);
-    v->fastcall = FALSE;
-    IExec->ReleaseSemaphore(v->sem);
+    fast_end(v);
     return fast_result(e);
 }
 
@@ -3872,8 +3908,7 @@ static BOOL APICALL fast_SetDate(struct DOSIFace *Self, CONST_STRPTR name, const
     }
     v->fastcall = TRUE;
     int32 e = do_attr(v, dir, last, ATTR_DATE, 0, NULL, ds);
-    v->fastcall = FALSE;
-    IExec->ReleaseSemaphore(v->sem);
+    fast_end(v);
     return fast_result(e);
 }
 
@@ -3906,19 +3941,45 @@ static LONG APICALL fast_StartNotify(struct DOSIFace *Self, struct NotifyRequest
     me->pr_WindowPtr = (APTR)-1;
     int32 oe = IDOS->IoErr();
     char path[600];
-    BOOL obj = TRUE;
-    BPTR l = IDOS->Lock(nr->nr_Name, SHARED_LOCK);
-    if (!l) {
-        scopy(path, nr->nr_Name, sizeof path);
-        *IDOS->PathPart(path) = 0;
-        l = IDOS->Lock(path, SHARED_LOCK);
-        obj = FALSE;
+    struct Vol *v = NULL;
+    BOOL ok = FALSE;
+    /* the path dos.library watches (nr_FullName, assigns expanded): taken
+       as text, as dos.library takes it, so a soft link is not followed and
+       a drawer that does not exist yet is looked up when it is needed
+       (nreq_resolve); only its volume is locked */
+    const char *full = (const char *)nr->nr_FullName;
+    const char *colon = full;
+    while (colon && *colon && *colon != ':') {
+        colon++;
     }
-    struct Vol *v = l ? fast_vol_of_port(((struct Lock *)BADDR(l))->fl_Port) : NULL;
-    BOOL ok = v && IDOS->NameFromLock(l, path, sizeof path) &&
-              (obj || IDOS->AddPart(path, IDOS->FilePart(nr->nr_Name), sizeof path));
-    if (l) {
-        IDOS->UnLock(l);
+    if (colon && *colon != ':') {
+        colon = NULL;
+    }
+    if (colon && (uint32)(colon - full) + 2 < sizeof path) {
+        scopy(path, full, (uint32)(colon - full) + 2); /* "VOLUME:" */
+        BPTR vl = IDOS->Lock(path, SHARED_LOCK);
+        v = vl ? fast_vol_of_port(((struct Lock *)BADDR(vl))->fl_Port) : NULL;
+        if (vl) {
+            IDOS->UnLock(vl);
+        }
+        scopy(path, full, sizeof path);
+        ok = v != NULL;
+    } else {
+        /* no full name: the object's lock, else its drawer's */
+        BOOL obj = TRUE;
+        BPTR l = IDOS->Lock(nr->nr_Name, SHARED_LOCK);
+        if (!l) {
+            scopy(path, nr->nr_Name, sizeof path);
+            *IDOS->PathPart(path) = 0;
+            l = IDOS->Lock(path, SHARED_LOCK);
+            obj = FALSE;
+        }
+        v = l ? fast_vol_of_port(((struct Lock *)BADDR(l))->fl_Port) : NULL;
+        ok = v && IDOS->NameFromLock(l, path, sizeof path) &&
+             (obj || IDOS->AddPart(path, IDOS->FilePart(nr->nr_Name), sizeof path));
+        if (l) {
+            IDOS->UnLock(l);
+        }
     }
     IDOS->SetIoErr(oe);
     me->pr_WindowPtr = win;
@@ -3964,8 +4025,7 @@ static BPTR APICALL fast_CreateDir(struct DOSIFace *Self, CONST_STRPTR name)
     int32 e = 0;
     v->fastcall = TRUE;
     struct Lock *l = do_mkdir(v, dir, last, &e);
-    v->fastcall = FALSE;
-    IExec->ReleaseSemaphore(v->sem);
+    fast_end(v);
     if (!l) {
         IDOS->SetIoErr(e);
         return 0;
@@ -3991,8 +4051,7 @@ static BOOL APICALL fast_Rename(struct DOSIFace *Self, CONST_STRPTR from, CONST_
     }
     v->fastcall = TRUE;
     int32 e = do_rename(v, d1, l1, d2, l2);
-    v->fastcall = FALSE;
-    IExec->ReleaseSemaphore(v->sem);
+    fast_end(v);
     return fast_result(e);
 }
 
@@ -4293,7 +4352,7 @@ static struct Library *libInit(struct Library *lib, BPTR seglist, struct ExecIFa
     lib->lib_Node.ln_Name = (STRPTR) "celfs.library";
     lib->lib_Flags = LIBF_SUMUSED | LIBF_CHANGED;
     lib->lib_Version = 0;
-    lib->lib_Revision = 16;
+    lib->lib_Revision = 17;
     lib->lib_IdString = (STRPTR)VSTRING;
     if (!find_device()) {
         return NULL;
