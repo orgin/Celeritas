@@ -109,6 +109,31 @@ struct FFSVol {
     uint32_t bm_free, bm_hint;
 };
 
+/*
+ * Chains on the disk (hash chains, extension lists, link chains) are the
+ * guest's to write, so they may loop. Brent's cycle check finds a loop
+ * within about twice its length plus its lead-in, with no memory: call
+ * loop_step() with each key of the chain; true means it was seen before.
+ */
+typedef struct LoopCheck {
+    uint32_t mark, power, lam;
+} LoopCheck;
+
+#define LOOP_CHECK_INIT { 0, 1, 0 }
+
+static bool loop_step(LoopCheck *c, uint32_t key)
+{
+    if (key == c->mark) {
+        return true;
+    }
+    if (++c->lam == c->power) {
+        c->mark = key;
+        c->power <<= 1;
+        c->lam = 0;
+    }
+    return false;
+}
+
 /* ---- big-endian words ---- */
 
 static inline uint32_t be32(const uint8_t *p)
@@ -641,7 +666,8 @@ static int dir_find(FFSVol *v, uint32_t dir, const uint8_t *name, uint32_t len, 
         return FFS_ERR_OBJECT_WRONG_TYPE;
     }
     uint32_t k = W(v, d, 6 + name_hash(v, name, len));
-    for (int guard = 0; k && guard < 1000000; guard++) {
+    LoopCheck lc = LOOP_CHECK_INIT;
+    while (k && !loop_step(&lc, k)) {
         const uint8_t *b = get_header(v, k, &e);
         if (!b) {
             return e;
@@ -766,15 +792,24 @@ static int ord_build(FFSVol *v, uint32_t dir)
             return e;
         }
         uint32_t k = W(v, d, 6 + (int)slot);
-        for (uint32_t guard = 0; k && guard < v->num_blocks; guard++) {
+        LoopCheck lc = LOOP_CHECK_INIT;
+        while (k) {
+            /* a loop, or more entries than the partition has blocks (chains
+               that run into each other): a damaged directory */
+            if (loop_step(&lc, k) || v->ord_n >= v->num_blocks) {
+                return FFS_ERR_NOT_A_DOS_DISK;
+            }
             if (v->ord_n == v->ord_cap) {
-                uint32_t cap = v->ord_cap ? v->ord_cap * 2 : 256;
+                size_t cap = v->ord_cap ? (size_t)v->ord_cap * 2 : 256;
+                if (cap > v->num_blocks) {
+                    cap = v->num_blocks; /* ord_n < num_blocks <= UINT32_MAX */
+                }
                 uint32_t *n = realloc(v->ord_keys, cap * sizeof *n);
                 if (!n) {
                     return FFS_ERR_NO_FREE_STORE;
                 }
                 v->ord_keys = n;
-                v->ord_cap = cap;
+                v->ord_cap = (uint32_t)cap;
             }
             v->ord_keys[v->ord_n++] = k;
             const uint8_t *h = get_header(v, k, &e);
@@ -1554,11 +1589,15 @@ static int flush_meta(FFSVol *v, const FFSDate *now)
  * it changed (dc_mark), before the operation's writes go out.
  */
 
+/* a directory cache larger than this is refused (about 8 M entries) */
+#define DC_RECORDS_MAX (1u << 30)
+
 /* the records of directory dir into *out (*len bytes); NULL on error */
 static uint8_t *dc_records(FFSVol *v, uint32_t dir, uint32_t *len, uint32_t *count, int *err)
 {
     uint8_t *d = malloc(v->bsize);
-    uint32_t cap = 4096, n = 0, c = 0;
+    size_t cap = 4096, n = 0;
+    uint32_t c = 0;
     uint8_t *out = malloc(cap);
     *err = FFS_OK;
     if (!d || !out || (*err = load(v, dir, d)) != FFS_OK) {
@@ -1569,9 +1608,11 @@ static uint8_t *dc_records(FFSVol *v, uint32_t dir, uint32_t *len, uint32_t *cou
     }
     for (uint32_t slot = 0; slot < v->hash_size && !*err; slot++) {
         uint32_t k = W(v, d, 6 + (int)slot);
+        LoopCheck lc = LOOP_CHECK_INIT;
         while (k) {
-            /* more entries than blocks: a loop in a hash chain */
-            if (c >= v->num_blocks) {
+            /* a loop in a hash chain, more entries than blocks (chains that
+               run into each other), or a cache too large to keep */
+            if (loop_step(&lc, k) || c >= v->num_blocks || n > DC_RECORDS_MAX) {
                 *err = FFS_ERR_NOT_A_DOS_DISK;
                 break;
             }
@@ -1585,7 +1626,7 @@ static uint8_t *dc_records(FFSVol *v, uint32_t dir, uint32_t *len, uint32_t *cou
             clen = cm[0] > 79 ? 79 : cm[0];
             uint32_t rlen = (25 + nlen + clen + 1) & ~1u;
             if (n + rlen > cap) {
-                cap = (n + rlen) * 2;
+                cap = (n + rlen) * 2; /* size_t: n stays below DC_RECORDS_MAX + 136 */
                 uint8_t *no = realloc(out, cap);
                 if (!no) {
                     *err = FFS_ERR_NO_FREE_STORE;
@@ -1620,7 +1661,7 @@ static uint8_t *dc_records(FFSVol *v, uint32_t dir, uint32_t *len, uint32_t *cou
         free(out);
         return NULL;
     }
-    *len = n;
+    *len = (uint32_t)n;
     *count = c;
     return out;
 }
@@ -1753,9 +1794,17 @@ static void dc_free_chain(FFSVol *v, uint32_t dir)
     }
 }
 
-/* every directory below dir (for dirty_all) */
-static int dc_rebuild_tree(FFSVol *v, uint32_t dir, int depth)
+/*
+ * every directory below dir (for dirty_all). The disk is the guest's: a
+ * directory is entered only from its parent (as val_dir checks) and once
+ * (seen, a bit per block), so a tree that leads back into itself ends
+ */
+static int dc_rebuild_tree_at(FFSVol *v, uint32_t dir, int depth, uint8_t *seen)
 {
+    if (dir >= v->num_blocks || (seen[dir >> 3] & (1 << (dir & 7)))) {
+        return FFS_OK;
+    }
+    seen[dir >> 3] |= 1 << (dir & 7);
     int e = dc_rebuild(v, dir);
     uint8_t *d = malloc(v->bsize);
     if (!d || depth > 100) {
@@ -1764,16 +1813,16 @@ static int dc_rebuild_tree(FFSVol *v, uint32_t dir, int depth)
     }
     if (load(v, dir, d) == FFS_OK) {
         for (uint32_t slot = 0; slot < v->hash_size && !e; slot++) {
-            uint32_t walked = 0;
+            LoopCheck lc = LOOP_CHECK_INIT;
             for (uint32_t k = W(v, d, 6 + (int)slot); k && !e;) {
                 int ge;
-                const uint8_t *h = ++walked <= v->num_blocks ? get_header(v, k, &ge) : NULL;
+                const uint8_t *h = !loop_step(&lc, k) ? get_header(v, k, &ge) : NULL;
                 if (!h) {
                     break;
                 }
                 uint32_t next = W(v, h, -4);
-                if ((int32_t)W(v, h, -1) == FFS_ST_USERDIR) {
-                    e = dc_rebuild_tree(v, k, depth + 1);
+                if ((int32_t)W(v, h, -1) == FFS_ST_USERDIR && W(v, h, -3) == dir) {
+                    e = dc_rebuild_tree_at(v, k, depth + 1, seen);
                 }
                 k = next;
             }
@@ -1783,12 +1832,23 @@ static int dc_rebuild_tree(FFSVol *v, uint32_t dir, int depth)
     return e;
 }
 
+static int dc_rebuild_tree(FFSVol *v, uint32_t dir)
+{
+    uint8_t *seen = calloc(v->num_blocks / 8 + 1, 1);
+    if (!seen) {
+        return FFS_ERR_NO_FREE_STORE;
+    }
+    int e = dc_rebuild_tree_at(v, dir, 0, seen);
+    free(seen);
+    return e;
+}
+
 static int dc_flush_dirty(FFSVol *v)
 {
     int e = FFS_OK;
     v->dc_busy = true;
     if (v->dirty_all) {
-        e = dc_rebuild_tree(v, v->root, 0);
+        e = dc_rebuild_tree(v, v->root);
     } else {
         for (uint32_t i = 0; i < v->dirty_n && !e; i++) {
             e = dc_rebuild(v, v->dirty[i]);
@@ -1877,13 +1937,15 @@ int ffs_check_dircache(FFSVol *v, uint32_t dir, int depth)
     uint8_t *d = malloc(v->bsize);
     if (d && load(v, dir, d) == FFS_OK && depth < 100) {
         for (uint32_t slot = 0; slot < v->hash_size; slot++) {
+            LoopCheck lc = LOOP_CHECK_INIT;
             for (uint32_t k = W(v, d, 6 + (int)slot); k;) {
-                const uint8_t *h = get_header(v, k, &e);
+                const uint8_t *h = !loop_step(&lc, k) ? get_header(v, k, &e) : NULL;
                 if (!h) {
                     break;
                 }
                 uint32_t next = W(v, h, -4);
-                if ((int32_t)W(v, h, -1) == FFS_ST_USERDIR) {
+                /* entered from its parent only, as in dc_rebuild_tree */
+                if ((int32_t)W(v, h, -1) == FFS_ST_USERDIR && W(v, h, -3) == dir && k != dir) {
                     bad += ffs_check_dircache(v, k, depth + 1);
                 }
                 k = next;
@@ -2068,7 +2130,8 @@ static int dir_unlink(FFSVol *v, uint32_t dir, uint32_t key)
         goto out;
     }
     uint32_t k = W(v, d, slot);
-    for (int guard = 0; k && guard < 1000000; guard++) {
+    LoopCheck lc = LOOP_CHECK_INIT;
+    while (k && !loop_step(&lc, k)) {
         e = load(v, k, p);
         if (e) {
             goto out;
@@ -2186,19 +2249,21 @@ static int bl_read(FFSVol *v, uint32_t key, BlockList *l)
         return FFS_ERR_NO_FREE_STORE;
     }
     e = load(v, key, b);
-    uint32_t cap = 0;
+    size_t cap = 0, ecap = 0;
     uint32_t k = key;
+    LoopCheck lc = LOOP_CHECK_INIT;
     while (!e) {
         uint32_t cnt = W(v, b, 2);
         /* a list cannot hold more blocks than the partition has: a longer
            one is a loop or garbage (the disk is the guest's to write) */
-        if (cnt > per || l->n + cnt > v->num_blocks || l->next > v->num_blocks / per + 1) {
+        if (cnt > per || (uint64_t)l->n + cnt > v->num_blocks || l->next > v->num_blocks / per + 1) {
             e = FFS_ERR_NOT_A_DOS_DISK;
             break;
         }
         if (l->n + cnt > cap) {
-            cap = (l->n + cnt) * 2 + 64;
-            uint32_t *nd = realloc(l->data, cap * 4);
+            /* size_t: num_blocks may be near 2^32, so cap * 4 needs 64 bits */
+            cap = MIN_U64(((size_t)l->n + cnt) * 2 + 64, v->num_blocks);
+            uint32_t *nd = realloc(l->data, cap * sizeof *nd);
             if (!nd) {
                 e = FFS_ERR_NO_FREE_STORE;
                 break;
@@ -2212,12 +2277,19 @@ static int bl_read(FFSVol *v, uint32_t key, BlockList *l)
         if (!x) {
             break;
         }
-        uint32_t *ne = realloc(l->ext, (l->next + 1) * 4);
-        if (!ne) {
-            e = FFS_ERR_NO_FREE_STORE;
+        if (loop_step(&lc, x)) {
+            e = FFS_ERR_NOT_A_DOS_DISK; /* the extension blocks loop */
             break;
         }
-        l->ext = ne;
+        if (l->next == ecap) {
+            ecap = ecap ? ecap * 2 : 8;
+            uint32_t *ne = realloc(l->ext, ecap * sizeof *ne);
+            if (!ne) {
+                e = FFS_ERR_NO_FREE_STORE;
+                break;
+            }
+            l->ext = ne;
+        }
         l->ext[l->next++] = x;
         k = x;
         e = load(v, k, b);
@@ -2669,7 +2741,8 @@ int ffs_delete(FFSVol *v, uint32_t dir, const char *name, const FFSDate *now)
             goto out;
         }
         uint32_t k = real;
-        for (int guard = 0; k && guard < 100000; guard++) {
+        LoopCheck lc = LOOP_CHECK_INIT;
+        while (k && !loop_step(&lc, k)) {
             e = load(v, k, r);
             if (e) {
                 break;
@@ -3350,7 +3423,8 @@ static int ffs_validate(FFSVol *v)
     if (!r) {
         return e;
     }
-    for (uint32_t ext = W(v, r, -24), guard = 0; ext && guard < v->num_blocks; guard++) {
+    LoopCheck lc = LOOP_CHECK_INIT;
+    for (uint32_t ext = W(v, r, -24); ext && !loop_step(&lc, ext);) {
         uint8_t *b = malloc(v->bsize);
         if (!b || load(v, ext, b)) {
             free(b);

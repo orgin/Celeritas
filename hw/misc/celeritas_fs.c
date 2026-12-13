@@ -410,7 +410,8 @@ static int cf_call(CFState *s, CPUState *cpu, uint32_t *rq)
             s->blk = blk_by_name(s->drive ? s->drive : "");
             if (!s->blk) {
                 error_report("celeritas-fs: no drive '%s'", s->drive ? s->drive : "");
-                return FFS_ERR_NOT_A_DOS_DISK;
+                /* not NOT_A_DOS_DISK: the handler takes that as mounted */
+                return FFS_ERR_NO_DISK;
             }
         }
         /* only partitions of our drive: the guest's device name and unit */
@@ -420,6 +421,14 @@ static int cf_call(CFState *s, CPUState *cpu, uint32_t *rq)
             return FFS_ERR_NO_DISK;
         }
         uint64_t off = ((uint64_t)a[0] << 32) | a[1], len = (uint64_t)a[2] * a[3];
+        /* the partition must lie on the drive: the engine trusts num_blocks
+           for its allocations and loop bounds (the guest chooses them).
+           A failed mount, not NOT_A_DOS_DISK (the handler takes that as a
+           mounted volume without a file system) */
+        int64_t dlen = blk_getlength(s->blk);
+        if (a[2] == 0 || a[3] == 0 || dlen < 0 || off > (uint64_t)dlen || len > (uint64_t)dlen - off) {
+            return FFS_ERR_SEEK_ERROR;
+        }
         /* one engine per partition: two would each keep their own bitmap */
         for (uint32_t i = 0; i < CF_MAX_VOLUMES; i++) {
             if (s->slot[i].used && off < s->slot[i].off + (uint64_t)s->slot[i].blocks * s->slot[i].bsize &&
