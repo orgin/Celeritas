@@ -773,16 +773,11 @@ void tlb_flush_page_classes(CPUState *cpu, uint64_t classes)
      */
     CPUJumpCache *jc = cpu->tb_jmp_cache;
     if (jc) {
-        bool wrapped = false;
+        /* 64-bit generations: they do not wrap */
         for (unsigned c = 0; c < nclass; c++) {
             if ((classes >> c) & 1) {
-                wrapped |= ++jc->class_gen[c] == 0;
-                wrapped |= ++jc->class_gen[(c - 1) & (nclass - 1)] == 0;
-            }
-        }
-        if (unlikely(wrapped)) {
-            for (int i = 0; i < TB_JMP_CACHE_SIZE; i++) {
-                qatomic_set(&jc->array[i].tb, NULL);
+                jc->class_gen[c]++;
+                jc->class_gen[(c - 1) & (nclass - 1)]++;
             }
         }
     }
@@ -1423,7 +1418,7 @@ void tlb_set_page_full(CPUState *cpu, int mmu_idx,
     copy_tlb_helper_locked(te, &tn);
     tlb_n_used_entries_inc(cpu, mmu_idx);
     /* a victim moved out above came from the same index: the same class */
-    tlb->d[mmu_idx].cel_class_mask |= 1ull << (index & 63);
+    tlb->d[mmu_idx].cel_class_mask |= 1ull << (index & ((1u << TLB_CLASS_BITS) - 1));
     qemu_spin_unlock(&tlb->c.lock);
     if (fastmem_on) {
         fastmem_fill(cpu, mmu_idx, addr_page, &tn, full);

@@ -43,6 +43,9 @@
 #include "exec/cpu-common.h"
 #include "system/memory.h"
 #include "system/address-spaces.h"
+#include "system/runstate.h"
+#include "system/ramlist.h"
+#include "qemu/error-report.h"
 #include "exec/target_page.h"
 
 bool fastmem_on;
@@ -401,6 +404,29 @@ static const FMBlock *fm_block(uintptr_t h, bool look_up)
     qatomic_store_release(&nblocks, n + 1);
     return b;
 }
+
+/*
+ * A RAM block freed (a backend deleted, a device unplugged): its entry is
+ * emptied, so a block later at the same host range (or with the same fd
+ * number) is looked up afresh instead of mapping the old file. The slot is
+ * not reused: readers walk the table without the lock. The arenas lose the
+ * pages with the TLB flush that removing the memory region brings.
+ */
+static void fm_block_removed(RAMBlockNotifier *n, void *host, size_t size, size_t max_size)
+{
+    qemu_mutex_lock(&fm_lock);
+    int nb = qatomic_load_acquire(&nblocks);
+    for (int i = 0; i < nb; i++) {
+        if (blocks[i].host == (uintptr_t)host) {
+            qatomic_set(&blocks[i].size, 0);
+        }
+    }
+    qemu_mutex_unlock(&fm_lock);
+}
+
+static RAMBlockNotifier fm_ram_notifier = {
+    .ram_block_removed = fm_block_removed,
+};
 
 static void rmap_add(int c, uintptr_t h, uint32_t key)
 {
@@ -1048,6 +1074,32 @@ static void fm_os_handler(void)
     sigemptyset(&sa.sa_mask);
     sigaction(SIGSEGV, &sa, &old_segv);
 }
+
+/*
+ * When the guest first runs (displays, audio and their libraries are set
+ * up by then): a SIGSEGV handler installed after ours would turn every
+ * arena fault into a crash. Ours goes back in front, calling that one for
+ * faults that are not ours, and the change is reported.
+ */
+static void fm_os_check_handler(void *opaque, bool running, RunState state)
+{
+    static bool done;
+    struct sigaction cur;
+    if (!running || done) {
+        return;
+    }
+    done = true;
+    if (sigaction(SIGSEGV, NULL, &cur) == 0 && !((cur.sa_flags & SA_SIGINFO) && cur.sa_sigaction == fm_segv)) {
+        warn_report("celeritas fastmem: another SIGSEGV handler was installed after fastmem's; "
+                    "fastmem's is put back in front of it");
+        struct sigaction sa = { 0 };
+        sa.sa_sigaction = fm_segv;
+        sa.sa_flags = SA_SIGINFO | SA_NODEFER;
+        sigemptyset(&sa.sa_mask);
+        old_segv = cur;
+        sigaction(SIGSEGV, &sa, NULL);
+    }
+}
 #endif
 
 /*
@@ -1178,6 +1230,11 @@ void fastmem_global_init(void)
     const char *ft = getenv("CELERITAS_FASTMEM_FAILTEST");
     fm_failtest = ft ? (unsigned)atoi(ft) : 0;
     fm_os_handler();
+    ram_block_notifier_add(&fm_ram_notifier);
+#ifndef _WIN32
+    /* a vectored handler added first (Windows) stays first */
+    qemu_add_vm_change_state_handler(fm_os_check_handler, NULL);
+#endif
     const char *e = getenv("CELERITAS_FASTMEM_STATS");
     fastmem_check = !fm_default() && !strcmp(getenv("CELERITAS_FASTMEM"), "check");
     if ((e && *e == '1') || fastmem_check) {

@@ -620,10 +620,12 @@ const void *HELPER(lookup_tb_site)(CPUArchState *env, void *ptr)
             old_tb = site->pc == s.pc ? site->tb : site->tb2;
         }
     }
-    /* the site's own block for this pc first, else the shared table's (see tb_revalidate) */
+    /* the site's own block for this pc first, else the shared table's
+       (see tb_revalidate), which CELERITAS_TB_TABLE=0 leaves out */
+    bool table = tb_table_on();
     TBEntry *te0 = &tb_table[(s.pc >> 2) & ((1 << TB_TABLE_BITS) - 1)];
     TranslationBlock *mine = site->pc == s.pc ? site->tb : site->pc2 == s.pc ? site->tb2 :
-                             te0->pc == s.pc ? te0->tb : NULL;
+                             table && te0->pc == s.pc ? te0->tb : NULL;
     if (mine && !(tb_cflags(mine) & CF_PCREL) && mine->cs_base == s.cs_base && mine->flags == s.flags &&
         tb_cflags(mine) == s.cflags && tb_revalidate(cpu, mine, s)) {
         tb = mine;
@@ -649,11 +651,13 @@ const void *HELPER(lookup_tb_site)(CPUArchState *env, void *ptr)
         site->tb = tb;
         site->genp = &jc->class_gen[(s.pc >> TARGET_PAGE_BITS) & (TB_JMP_CLASSES - 1)];
         site->gen = *site->genp;
-        TBEntry *te = &tb_table[(s.pc >> 2) & ((1 << TB_TABLE_BITS) - 1)];
-        te->pc = s.pc;
-        te->tb = tb;
-        te->genp = site->genp;
-        te->gen = site->gen;
+        if (table) {
+            /* the last site to fill it wins: any of them is right */
+            te0->pc = s.pc;
+            te0->tb = tb;
+            te0->genp = site->genp;
+            te0->gen = site->gen;
+        }
     }
     if (qemu_loglevel_mask(CPU_LOG_TB_CPU | CPU_LOG_EXEC)) {
         log_cpu_exec(s.pc, cpu, tb);
