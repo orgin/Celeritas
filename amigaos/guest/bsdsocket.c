@@ -22,6 +22,7 @@
 #include <exec/interrupts.h>
 #include <expansion/pci.h>
 #include <interfaces/exec.h>
+#include <interfaces/dos.h>
 #include <interfaces/expansion.h>
 #include <interfaces/bsdsocket.h>
 #include <libraries/bsdsocket.h>
@@ -33,8 +34,8 @@
 
 #define LIBNAME "bsdsocket.library"
 #define VERSION 4
-#define REVISION 902
-#define VSTRING "bsdsocket.library 4.902 (9.12.2026) Celeritas"
+#define REVISION 903
+#define VSTRING "bsdsocket.library 4.903 (13.12.2026) Celeritas"
 static const char __attribute__((used)) verstag[] = "$VER: " VSTRING;
 
 /* errno values (Roadshow's sys/errno.h) */
@@ -57,6 +58,7 @@ struct Ctx {
     uint32 pid;        /* the process's ID (0 for a plain task): a new
                           task at a dead one's address is another task */
     int32 opens;
+    uint32 reap_pass;  /* the reap pass that found its process alive */
     uint32 id;
     int32 sigbit;
     uint32 sigmask;
@@ -90,6 +92,8 @@ struct SockBase {
     struct Interrupt irq;
     BOOL irqAdded;
     struct MinList ctxs;
+    struct DOSIFace *idos;   /* for ProcessScan (reap), opened when first needed */
+    uint32 reap_pass;
     struct Ctx *byId[CN_MAX_CTX];
     struct Ctx *last;
 };
@@ -240,27 +244,84 @@ static BOOL task_alive(struct Task *t, uint32 pid)
 
 static void freectx(struct Ctx *c);
 
+struct PScan {
+    struct Task *t;
+    uint32 pid;
+};
+
+static int32 pscan_hook(struct Hook *h, APTR userdata, struct Process *p)
+{
+    const struct PScan *ps = userdata;
+    return (struct Task *)p == ps->t && p->pr_ProcessID == ps->pid;
+}
+
+/* is process t (with that ID) in dos.library's process list? Also when
+   it is not ready or waiting: suspended, or crashed and held by the
+   GrimReaper (debugger, "ignore") */
+static BOOL process_listed(struct Task *t, uint32 pid)
+{
+    if (!base->idos) {
+        struct Library *db = IExec->OpenLibrary("dos.library", 52);
+        base->idos = db ? (struct DOSIFace *)IExec->GetInterface(db, "main", 1, NULL) : NULL;
+        if (!base->idos) {
+            if (db) {
+                IExec->CloseLibrary(db);
+            }
+            return TRUE; /* cannot tell: kept */
+        }
+    }
+    struct Hook h = { .h_Entry = (HOOKFUNC)pscan_hook };
+    struct PScan ps = { t, pid };
+    return base->idos->ProcessScan(&h, &ps, 0) != 0;
+}
+
 /* contexts of tasks that have gone (subtasks that used the library
    without opening it, programs that ended without closing it): their
-   host sockets and the device's slot are freed */
+   host sockets and the device's slot are freed. A process not ready or
+   waiting is looked up in dos.library's process list before its context
+   goes (ProcessScan takes a semaphore: not under Forbid) */
 static void reap(void)
 {
-    IExec->Forbid(); /* the list must not change while it is walked */
+    uint32 pass = ++base->reap_pass;
     for (;;) {
-        BOOL any = FALSE;
+        struct Ctx *cand = NULL;
+        struct Task *t = NULL;
+        uint32 pid = 0;
+        IExec->Forbid(); /* the list must not change while it is walked */
         for (struct Ctx *c = (struct Ctx *)base->ctxs.mlh_Head; c->node.mln_Succ;
              c = (struct Ctx *)c->node.mln_Succ) {
-            if (c->task != IExec->FindTask(NULL) && !task_alive(c->task, c->pid)) {
-                freectx(c);
-                any = TRUE;
+            if (c->task != IExec->FindTask(NULL) && c->reap_pass != pass && !task_alive(c->task, c->pid)) {
+                if (!c->pid) {
+                    freectx(c); /* a plain task: only the ready and wait lists know it */
+                    c = (struct Ctx *)&base->ctxs; /* again from the start */
+                    continue;
+                }
+                cand = c;
+                t = c->task;
+                pid = c->pid;
                 break;
             }
         }
-        if (!any) {
+        IExec->Permit();
+        if (!cand) {
             break;
         }
+        BOOL alive = process_listed(t, pid);
+        IExec->Forbid();
+        /* still there (another task may have freed it meanwhile)? */
+        for (struct Ctx *c = (struct Ctx *)base->ctxs.mlh_Head; c->node.mln_Succ;
+             c = (struct Ctx *)c->node.mln_Succ) {
+            if (c == cand && c->task == t && c->pid == pid) {
+                if (alive) {
+                    c->reap_pass = pass;
+                } else {
+                    freectx(c);
+                }
+                break;
+            }
+        }
+        IExec->Permit();
     }
-    IExec->Permit();
 }
 
 static struct Ctx *newctx(struct Task *me)
@@ -1437,6 +1498,8 @@ static struct Library *libInit(struct Library *lib, BPTR seglist, struct ExecIFa
     lib->lib_Revision = REVISION;
     lib->lib_IdString = (STRPTR)VSTRING;
     base->seglist = seglist;
+    base->idos = NULL;
+    base->reap_pass = 0;
     IExec->NewMinList(&base->ctxs);
     ExpansionBase = IExec->OpenLibrary("expansion.library", 50);
     IPCI = ExpansionBase ? (struct PCIIFace *)IExec->GetInterface(ExpansionBase, "pci", 1, NULL) : NULL;
