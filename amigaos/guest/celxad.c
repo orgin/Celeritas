@@ -72,8 +72,8 @@ void *memcpy(void *d, const void *s, size_t n)
 
 #define LIBNAME "celxad.library"
 #define VERSION 1
-#define REVISION 0
-#define VSTRING "celxad.library 1.0 (4.12.2026) Celeritas"
+#define REVISION 1
+#define VSTRING "celxad.library 1.1 (13.12.2026) Celeritas"
 static const char __attribute__((used)) verstag[] = "$VER: " VSTRING;
 
 struct ExecIFace *IExec;
@@ -150,7 +150,12 @@ struct Owned {
     BOOL clientonly;        /* after a refusal in an LZX group: the client keeps state between members */
     uint32 session;         /* a decoded LZX group kept for its other members */
     uint32 sessionpos;      /* its packed data position */
+    uint32 busy;            /* unarchive calls running on it */
+    uint32 stamp;           /* last use, for eviction */
 };
+static uint32 owned_clock;
+
+static void xad_simple(uint32 op, uint32 session, uint32 ownerai);
 
 #define NOWNED 64
 static struct Owned owned[NOWNED];
@@ -165,18 +170,47 @@ static struct Owned *owner(struct xadArchiveInfo *ai)
     return NULL;
 }
 
+/*
+ * A full table (programs that crashed or never call xadFreeInfo leave
+ * their archives in it) gives up the least recently used archive that is
+ * not being unpacked: its host sessions are dropped, and its client does
+ * the work from then on (owner() no longer finds it)
+ */
 static void record(struct xadArchiveInfo *ai, struct Handled *h)
 {
+    struct xadArchiveInfo *evicted = NULL;
     IExec->Forbid();
-    for (int i = 0; i < NOWNED; i++) {
-        if (!owned[i].ai || owned[i].ai == ai) {
-            memset(&owned[i], 0, sizeof owned[i]);
-            owned[i].ai = ai;
-            owned[i].h = h;
-            break;
+    int slot = -1;
+    for (int i = 0; i < NOWNED && slot < 0; i++) {
+        /* a forgotten record still in use keeps its busy count */
+        if ((!owned[i].ai && !owned[i].busy) || owned[i].ai == ai) {
+            slot = i;
         }
     }
+    for (int i = 0; i < NOWNED && slot < 0; i++) {
+        if (!owned[i].busy) {
+            slot = i;
+        }
+    }
+    for (int i = slot + 1; slot >= 0 && i < NOWNED; i++) {
+        if (owned[slot].ai && owned[slot].ai != ai && !owned[i].busy &&
+            (int32)(owned[i].stamp - owned[slot].stamp) < 0) {
+            slot = i;
+        }
+    }
+    if (slot >= 0) {
+        if (owned[slot].ai != ai) {
+            evicted = owned[slot].ai;
+        }
+        memset(&owned[slot], 0, sizeof owned[slot]);
+        owned[slot].ai = ai;
+        owned[slot].h = h;
+        owned[slot].stamp = ++owned_clock;
+    }
     IExec->Permit();
+    if (evicted) {
+        xad_simple(CA_XDOP_DROP, 0, (uint32)evicted);
+    }
 }
 
 static void forget(struct xadArchiveInfo *ai)
@@ -270,14 +304,32 @@ static uint32 host_decode(struct xadArchiveInfo *ai, struct XadMasterIFace *Self
 
 /* ---- the replacement xc_UnArchive ---- */
 
+static int32 unarchive_owned(struct xadArchiveInfo *ai, struct XadMasterIFace *Self, struct Owned *o);
+
+/* the record stays while it is used (record() does not evict a busy one) */
 static int32 unarchive(struct xadArchiveInfo *ai, struct XadMasterIFace *Self)
 {
+    IExec->Forbid();
     struct Owned *o = owner(ai);
-    struct xadFileInfo *fi = ai->xai_CurFile;
-    struct Job j;
+    if (o) {
+        o->busy++;
+        o->stamp = ++owned_clock;
+    }
+    IExec->Permit();
     if (!o) {
         return XADERR_BADPARAMS; /* cannot happen: only recorded archives get the copy */
     }
+    int32 err = unarchive_owned(ai, Self, o);
+    IExec->Forbid();
+    o->busy--;
+    IExec->Permit();
+    return err;
+}
+
+static int32 unarchive_owned(struct xadArchiveInfo *ai, struct XadMasterIFace *Self, struct Owned *o)
+{
+    struct xadFileInfo *fi = ai->xai_CurFile;
+    struct Job j;
     struct Handled *h = o->h;
     memset(&j, 0, sizeof j);
     if (o->clientonly || !fi || !fi->xfi_Size || !h->job(ai, fi, &j) || !j.size ||
