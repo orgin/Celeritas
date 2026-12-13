@@ -845,10 +845,15 @@ static int tcg_out_ldst_finalize(TCGContext *s)
             return -1;
         }
     }
-    tcg_out_fm_sites(s, nfm, fm);
-    if (unlikely((void *)s->code_ptr > s->code_gen_highwater)) {
+    /*
+     * The site table (up to 3 bytes of alignment, then 24 bytes a site) is
+     * written in one go: it must fit below the high water mark before it
+     * is written, as only TCG_HIGHWATER bytes of slack follow that mark.
+     */
+    if (unlikely((uint8_t *)s->code_ptr + 3 + (size_t)nfm * sizeof(*fm) > (uint8_t *)s->code_gen_highwater)) {
         return -1;
     }
+    tcg_out_fm_sites(s, nfm, fm);
     return 0;
 }
 
