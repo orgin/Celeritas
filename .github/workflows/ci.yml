@@ -68,6 +68,14 @@ jobs:
         run: make -C build -j$(nproc) qemu-system-ppc
       - name: Celeritas tests
         run: build/pyvenv/bin/meson test -C build --suite celeritas --print-errorlogs
+      # configure without system emulation must work too (a linux-user build on
+      # top of this tree, as own forks add ppc-linux-user): no target here
+      - name: Configure with --disable-system
+        if: matrix.arch == 'x86-64'
+        run: |
+          mkdir build-nosys && cd build-nosys
+          ../configure --disable-system --disable-containers --disable-docs --disable-rust --disable-guest-agent
+          make -j$(nproc)
       - if: always()
         run: ccache -s
 

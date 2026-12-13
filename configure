@@ -835,6 +835,8 @@ if [ "$system" = "yes" ]; then
 fi
 
 for config in $mak_wilds; do
+    # Celeritas ships ppc-softmmu only: a pattern that matches nothing stays as is
+    test -f "$config" || continue
     target="$(basename "$config" .mak)"
     if echo "$target_list_exclude" | grep -vq "$target"; then
         default_target_list="${default_target_list} $target"

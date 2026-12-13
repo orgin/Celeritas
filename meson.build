@@ -4498,7 +4498,10 @@ build_docs = false  # Celeritas: docs/ is not part of Celeritas
 subdir('pyvenv')
 # Tests are disabled on emscripten because they rely on host features that aren't
 # supported by emscripten (e.g. fork and unix socket).
-if host_os != 'emscripten'
+# Celeritas: the host tests use hw/ sources and dependencies found only for
+# system emulation (celeritas_libcrypto etc.), so a --disable-system build
+# (linux-user only) has none
+if host_os != 'emscripten' and have_system
   subdir('tests') # Celeritas host tests (--suite celeritas)
 endif
 if gtk.found()
