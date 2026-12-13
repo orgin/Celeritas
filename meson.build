@@ -4463,57 +4463,8 @@ if xkbcommon.found()
                            dependencies: [qemuutil, xkbcommon], install: have_tools)
 endif
 
-if have_tools
-  link_args = enable_modules ? ['@block.syms'] : []
-  qemu_img = executable('qemu-img', [files(), hxdep],
-             link_args: link_args, link_depends: block_syms,
-             dependencies: [authz, block, crypto, io, qom, qemuutil], install: true)
-  qemu_io = executable('qemu-io', files(),
-             link_args: link_args, link_depends: block_syms,
-             dependencies: [block, qemuutil], install: true)
-  qemu_nbd = executable('qemu-nbd', files(),
-               link_args: link_args, link_depends: block_syms,
-               dependencies: [blockdev, qemuutil, selinux],
-               install: true)
-
-
-  foreach exe: [ 'qemu-img', 'qemu-io', 'qemu-nbd', 'qemu-storage-daemon']
-    traceable += [{
-      'exe': exe,
-      'probe-prefix': 'qemu.' + exe.substring(5).replace('-', '_')
-    }]
-  endforeach
-
-
-  executable('qemu-edid', files('hw/display/edid-generate.c'),
-             dependencies: [qemuutil, rt],
-             install: true)
-
-  if have_vhost_user
-  endif
-
-  if host_os == 'linux'
-    executable('qemu-bridge-helper', files(),
-               dependencies: [qemuutil, libcap_ng],
-               install: true,
-               install_dir: get_option('libexecdir'))
-
-    executable('qemu-pr-helper', files('scsi/utils.c'),
-               dependencies: [authz, crypto, io, qom, qemuutil,
-                              libcap_ng, mpathpersist],
-               install: true)
-
-    if cpu == 'x86_64'
-      executable('qemu-vmsr-helper', files(),
-               dependencies: [authz, crypto, io, qom, qemuutil,
-                              libcap_ng, mpathpersist],
-               install: true)
-    endif
-  endif
-
-  if have_ivshmem
-  endif
-endif
+# Celeritas: the tools (qemu-img, qemu-io, qemu-nbd, qemu-edid) and the
+# helpers have no sources in this tree; --enable-tools builds none of them
 
 if stap.found()
   foreach t: traceable
@@ -4572,7 +4523,7 @@ if host_machine.system() == 'windows'
   endif
 
   nsis = custom_target('nsis',
-                       output: 'qemu-setup-' + meson.project_version() + '.exe',
+                       output: 'celeritas-setup-' + meson.project_version() + '.exe',
                        input: files('qemu.nsi'),
                        build_always_stale: true,
                        command: nsis_cmd + ['@INPUT@'])

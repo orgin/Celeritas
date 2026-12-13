@@ -1,6 +1,6 @@
 ;!/usr/bin/makensis
 
-; This NSIS script creates an installer for QEMU on Windows.
+; This NSIS script creates an installer for Celeritas (QEMU for AmigaOS 4) on Windows.
 
 ; Copyright (C) 2006-2012 Stefan Weil
 ;
@@ -21,10 +21,10 @@
 
 ; NSIS_WIN32_MAKENSIS
 
-!define PRODUCT "QEMU"
+!define PRODUCT "Celeritas"
 !define URL     "https://www.qemu.org/"
 
-!define UNINST_EXE "$INSTDIR\qemu-uninstall.exe"
+!define UNINST_EXE "$INSTDIR\celeritas-uninstall.exe"
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCT}"
 
 !ifndef BINDIR
@@ -34,7 +34,7 @@
 !define SRCDIR .
 !endif
 !ifndef OUTFILE
-!define OUTFILE "qemu-setup.exe"
+!define OUTFILE "celeritas-setup.exe"
 !endif
 
 ; Build a unicode installer
@@ -46,24 +46,24 @@ SetCompressor /SOLID lzma
 !include "MUI2.nsh"
 
 ; The name of the installer.
-Name "QEMU"
+Name "Celeritas"
 
 ; The file to write
 OutFile "${OUTFILE}"
 
 ; The default installation directory.
 !ifdef W64
-InstallDir $PROGRAMFILES64\qemu
+InstallDir $PROGRAMFILES64\Celeritas
 !else
-InstallDir $PROGRAMFILES\qemu
+InstallDir $PROGRAMFILES\Celeritas
 !endif
 
 ; Registry key to check for directory (so if you install again, it will
 ; overwrite the old one automatically)
 !ifdef W64
-InstallDirRegKey HKLM "Software\qemu64" "Install_Dir"
+InstallDirRegKey HKLM "Software\Celeritas64" "Install_Dir"
 !else
-InstallDirRegKey HKLM "Software\qemu32" "Install_Dir"
+InstallDirRegKey HKLM "Software\Celeritas32" "Install_Dir"
 !endif
 
 ; Request administrator privileges for Windows Vista.
@@ -89,7 +89,7 @@ RequestExecutionLevel admin
 !insertmacro MUI_PAGE_COMPONENTS
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
-!define MUI_FINISHPAGE_LINK "Visit the QEMU Wiki online!"
+!define MUI_FINISHPAGE_LINK "Visit the QEMU website"
 !define MUI_FINISHPAGE_LINK_LOCATION "${URL}"
 !insertmacro MUI_PAGE_FINISH
 
@@ -132,21 +132,16 @@ Section "${PRODUCT} (required)"
     WriteRegStr HKLM SOFTWARE\${PRODUCT} "Install_Dir" "$INSTDIR"
 
     ; Write the uninstall keys for Windows
-    WriteRegStr HKLM "${UNINST_KEY}" "DisplayName" "QEMU"
+    WriteRegStr HKLM "${UNINST_KEY}" "DisplayName" "${PRODUCT}"
 !ifdef DISPLAYVERSION
     WriteRegStr HKLM "${UNINST_KEY}" "DisplayVersion" "${DISPLAYVERSION}"
 !endif
     WriteRegStr HKLM "${UNINST_KEY}" "UninstallString" '"${UNINST_EXE}"'
     WriteRegDWORD HKLM "${UNINST_KEY}" "NoModify" 1
     WriteRegDWORD HKLM "${UNINST_KEY}" "NoRepair" 1
-    WriteUninstaller "qemu-uninstall.exe"
+    WriteUninstaller "${UNINST_EXE}"
 SectionEnd
 
-Section "Tools" SectionTools
-    SetOutPath "$INSTDIR"
-    File "${BINDIR}\qemu-img.exe"
-    File "${BINDIR}\qemu-io.exe"
-SectionEnd
 
 SectionGroup "System Emulations" SectionSystem
 
@@ -210,8 +205,6 @@ Section "Uninstall"
     Delete "$INSTDIR\*.ndrv"
     Delete "$INSTDIR\*.rom"
     Delete "$INSTDIR\openbios-*"
-    Delete "$INSTDIR\qemu-img.exe"
-    Delete "$INSTDIR\qemu-io.exe"
     Delete "$INSTDIR\qemu.exe"
     Delete "$INSTDIR\qemu-system-*.exe"
     RMDir /r "$INSTDIR\dtb"
@@ -231,7 +224,6 @@ SectionEnd
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
     !insertmacro MUI_DESCRIPTION_TEXT ${SectionSystem}  "System emulation."
 !include "${BINDIR}\system-mui-text.nsh"
-    !insertmacro MUI_DESCRIPTION_TEXT ${SectionTools} "Tools."
 !ifdef DLLDIR
     !insertmacro MUI_DESCRIPTION_TEXT ${SectionDll}   "Runtime Libraries (DLL)."
 !endif
