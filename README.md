@@ -180,19 +180,20 @@ Skip the OpenGL parts (`--disable-opengl --disable-virglrenderer`) if you
 only need the 2D displays. Then the script above is not needed.
 
 Configure with OpenGL (set `PKG_CONFIG_PATH` so the patched libepoxy is found
-first):
+first, and Homebrew's keg-only OpenSSL and libjpeg-turbo at all; without
+them there is no host crypto or image decoding, as configure's
+"Celeritas" summary shows):
 
 ```
-PKG_CONFIG_PATH=$HOME/.local/celeritas-deps/lib/pkgconfig \
+export PKG_CONFIG_PATH=$HOME/.local/celeritas-deps/lib/pkgconfig:$(brew --prefix openssl@3)/lib/pkgconfig:$(brew --prefix jpeg-turbo)/lib/pkgconfig
 ./configure --target-list=ppc-softmmu --enable-sdl --enable-slirp --enable-vnc \
     --disable-vnc-sasl --disable-vmnet --enable-opengl --enable-virglrenderer \
     --disable-gtk --disable-docs --disable-rust --disable-tools --disable-guest-agent
-PKG_CONFIG_PATH=$HOME/.local/celeritas-deps/lib/pkgconfig \
 make -C build -j$(sysctl -n hw.ncpu) qemu-system-ppc
 ```
 
 Without OpenGL, drop `--enable-opengl --enable-virglrenderer` and the
-`PKG_CONFIG_PATH` prefix. `make -C build` then builds without the patched
+`celeritas-deps` part of `PKG_CONFIG_PATH`. `make -C build` then builds without the patched
 libepoxy.
 
 `make -C build qemu-system-ppc` makes the signed `build/qemu-system-ppc`.

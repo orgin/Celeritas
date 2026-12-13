@@ -107,22 +107,24 @@ formats offered from GL 3.0, and writing user clip planes to
 `gl_ClipDistance`.
 
 **3. Configure and build.** Set `PKG_CONFIG_PATH` so the patched libraries are
-found first:
+found first, and Homebrew's OpenSSL and libjpeg-turbo at all (they are
+"keg-only": not on pkg-config's path by themselves; without them QEMU
+builds without host crypto or image decoding, and the "Celeritas" part
+of configure's summary says so):
 
 ```
-PKG_CONFIG_PATH=$HOME/.local/celeritas-deps/lib/pkgconfig \
+export PKG_CONFIG_PATH=$HOME/.local/celeritas-deps/lib/pkgconfig:$(brew --prefix openssl@3)/lib/pkgconfig:$(brew --prefix jpeg-turbo)/lib/pkgconfig
 ./configure --target-list=ppc-softmmu --enable-sdl --enable-slirp --enable-vnc \
     --disable-vnc-sasl --disable-vmnet --enable-opengl --enable-virglrenderer \
     --disable-gtk --disable-docs --disable-rust --disable-tools --disable-guest-agent
-PKG_CONFIG_PATH=$HOME/.local/celeritas-deps/lib/pkgconfig \
 make -C build -j$(sysctl -n hw.ncpu) qemu-system-ppc
 otool -L build/qemu-system-ppc | grep -i virgl
 ```
 
 The last line must show `~/.local/celeritas-deps`: with another libvirglrenderer
 (Homebrew's, for example) the 3D parts misbehave. For the 2D displays only,
-use `--disable-opengl --disable-virglrenderer`, drop `PKG_CONFIG_PATH`, and skip
-step 2. vmnet and VNC SASL are off because their sources are not in this
+use `--disable-opengl --disable-virglrenderer`, drop the
+`celeritas-deps` part of `PKG_CONFIG_PATH`, and skip step 2. vmnet and VNC SASL are off because their sources are not in this
 tree; virtfs (9p) is on.
 
 `make -C build qemu-system-ppc` makes the signed `build/qemu-system-ppc`;

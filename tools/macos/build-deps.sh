@@ -68,4 +68,8 @@ fetch_build virglrenderer 1.3.0 \
     ninja -C build && ninja -C build install)
 
 echo "installed to $prefix"
-echo "configure QEMU with: PKG_CONFIG_PATH=$prefix/lib/pkgconfig ./configure ..."
+# openssl@3 and jpeg-turbo are keg-only: not found by pkg-config by
+# themselves (QEMU then builds without host crypto or image decoding)
+echo "configure QEMU with:"
+echo "  export PKG_CONFIG_PATH=$prefix/lib/pkgconfig:$(brew --prefix openssl@3)/lib/pkgconfig:$(brew --prefix jpeg-turbo)/lib/pkgconfig"
+echo "  ./configure ..."

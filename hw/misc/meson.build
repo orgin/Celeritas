@@ -37,6 +37,14 @@ if celeritas_libjpeg.found() and celeritas_libpng.found()
                 compile_args: ['-DCELERITAS_HAVE_LIBJPEG', '-DCELERITAS_HAVE_LIBPNG']))
 endif
 
+# what configure found, in its summary: a missing library only switches a
+# feature off, so say so (Homebrew's openssl@3 and jpeg-turbo are keg-only)
+if config_all_devices.has_key('CONFIG_CELERITAS_ACCEL')
+  summary({'host crypto (libcrypto)': celeritas_libcrypto.found(),
+           'host image decoding (libjpeg, libpng)': celeritas_libjpeg.found() and celeritas_libpng.found()},
+          section: 'Celeritas', bool_yn: true)
+endif
+
 # ivshmem devices
 system_ss.add(when: 'CONFIG_IVSHMEM_FLAT_DEVICE', if_true: files('ivshmem-flat.c'))
 
