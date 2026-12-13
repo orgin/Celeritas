@@ -2391,6 +2391,7 @@ float64_muladd_scalbn(float64 a, float64 b, float64 c,
 }
 
 static bool force_soft_fma;
+static bool force_soft_fmaf; /* Celeritas: fmaf() tested on its own (MinGW) */
 
 float32 QEMU_FLATTEN
 float32_muladd(float32 xa, float32 xb, float32 xc, int flags, float_status *s)
@@ -2413,7 +2414,7 @@ float32_muladd(float32 xa, float32 xb, float32 xc, int flags, float_status *s)
         goto soft;
     }
 
-    if (unlikely(force_soft_fma)) {
+    if (unlikely(force_soft_fma || force_soft_fmaf)) {
         goto soft;
     }
 
@@ -5725,6 +5726,6 @@ static void __attribute__((constructor)) softfloat_init(void)
     fc.s = 0x4cbf3330;
     fr.h = fmaf(fa.h, fb.h, fc.h);
     if (fr.s != 0x4cbfb941) {
-        force_soft_fma = true;
+        force_soft_fmaf = true; /* float32 only: fma() passed its own test */
     }
 }
