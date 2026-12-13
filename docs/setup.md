@@ -163,8 +163,9 @@ home-directory install, configure with `--prefix=$HOME/celeritas`.
   ES 3.0 only. A program that asks for an ES 3.1 context (WordCraft does) is
   refused by `mesa.library`. Programs that ask for ES 2.0, ES 3.0 or desktop GL
   up to 4.1 are not affected.
-- **No `blob=true` or `hostmem=`.** CGL has no buffer storage; QEMU stops
-  with an error if you add them.
+- **Leave out `blob=true` and `hostmem=`.** CGL has no buffer storage, so blob
+  resources fail and Vividus uses its RAM board anyway. QEMU warns if you add
+  them; a GL route with buffer storage can use them.
 - The debug switches `VREND_DEBUG` of virglrenderer are compiled out in this
   build (they are off in upstream release builds too).
 
@@ -397,8 +398,12 @@ Pass `-L <source>/pc-bios`, or run `sudo make -C build install`.
 **macOS: "The display backend does not have OpenGL support enabled".**
 `virtio-gpu-gl-pci` needs the SDL display with GL: `-display sdl,gl=on`.
 
-**macOS: "virtio-gpu blob=true needs GL buffer storage".** Remove `blob=true`
-and `hostmem=` from the device (section 2, macOS part).
+**macOS: "virtio-gpu blob=true on macOS: works only if the host GL has buffer
+storage".** A warning only. Blob resources need GL buffer storage (OpenGL 4.4,
+or GL_EXT_buffer_storage), which Apple's OpenGL 4.1 lacks. Without it each blob
+resource fails, and Vividus uses its RAM board instead. If the guest shows
+errors, remove `blob=true` and `hostmem=` from the device (section 2, macOS
+part).
 
 **macOS: frames flash white, or a GL program shows wrong colours.** Check
 that QEMU loads the patched libraries: `otool -L build/qemu-system-ppc | grep

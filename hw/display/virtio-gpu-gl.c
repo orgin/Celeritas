@@ -115,11 +115,17 @@ static void virtio_gpu_gl_device_realize(DeviceState *qdev, Error **errp)
 #endif
 
 #ifdef __APPLE__
-    /* the macOS GL context has no buffer storage: blob resources would fail in the guest */
+    /*
+     * Blob resources need GL buffer storage (OpenGL 4.4, or
+     * GL_EXT_buffer_storage on GLES). Apple's OpenGL 4.1 lacks it; the EGL
+     * route of the macOS build may have it. Without it each blob resource
+     * fails on its own, as in stock QEMU, and the guest uses another way
+     * (Vividus: its RAM board). Not known before the GL context exists,
+     * so only a warning here.
+     */
     if (virtio_gpu_blob_enabled(b->conf)) {
-        error_setg(errp, "virtio-gpu blob=true needs GL buffer storage, "
-                         "which macOS does not provide; drop blob and hostmem");
-        return;
+        warn_report("virtio-gpu blob=true on macOS: works only if the host GL "
+                    "has buffer storage; otherwise the guest's blob resources fail");
     }
 #endif
 
