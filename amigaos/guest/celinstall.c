@@ -40,6 +40,12 @@
  * SYS:Kickstart/celfs.kmod and restores Kicklayout.pre-celeritas that
  * older versions made.
  *
+ * 1.7: the Network-Startup patch keeps CelProbe's result in a local
+ * variable (CelRoadshow) that each AddNetInterface line tests; before,
+ * "If WARN" before the second line tested the first interface's result,
+ * so on QEMU without Celeritas only the first interface started. A file
+ * patched that way is changed in place.
+ *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include <stdio.h>
@@ -49,7 +55,7 @@
 #include <proto/exec.h>
 #include <proto/dos.h>
 
-#define VSTRING "CelInstall 1.6 (9.12.2026)"
+#define VSTRING "CelInstall 1.7 (13.12.2026)"
 static const char __attribute__((used)) verstag[] = "\0$VER: " VSTRING; /* a string of its own for strings(1) */
 
 #define NS "S:Network-Startup"
@@ -145,6 +151,57 @@ static int write_text(const char *path, const char *t)
     return ok;
 }
 
+static char *put(char *o, const char *s)
+{
+    size_t n = strlen(s);
+    memcpy(o, s, n);
+    return o + n;
+}
+
+/*
+ * A Network-Startup patched by CelInstall 1.6 or older: "If WARN" before
+ * each AddNetInterface line, so from the second one on it tested the line
+ * before, not CelProbe. Changed in place (later edits stay): CelProbe's
+ * result goes to a variable after its line, and each test uses it.
+ */
+static int fix_old_patch(const char *t)
+{
+    static const char probe[] = "C:CelProbe >NIL:\n";
+    static const char old[] = "If WARN\n  AddNetInterface";
+    static const char set[] = "If WARN\n  Set CelRoadshow 1\nElse\n  Set CelRoadshow 0\nEndIf\n";
+    static const char test[] = "If $CelRoadshow EQ 1\n  AddNetInterface";
+    const char *pr = strstr(t, probe);
+    if (!pr || !strstr(t, old) || strstr(t, "CelRoadshow")) {
+        printf("%s already runs CelProbe.\n", NS);
+        return 1;
+    }
+    size_t len = strlen(t);
+    char *out = IExec->AllocVecTags(len * 2 + 256, AVT_ClearWithValue, 0, TAG_DONE);
+    if (!out) {
+        return 0;
+    }
+    char *o = out;
+    for (const char *p = t; *p;) {
+        if (p == pr) {
+            o = put(o, probe);
+            o = put(o, set);
+            p += sizeof probe - 1;
+        } else if (!strncmp(p, old, sizeof old - 1) && (p == t || p[-1] == '\n')) {
+            o = put(o, test);
+            p += sizeof old - 1;
+        } else {
+            *o++ = *p++;
+        }
+    }
+    *o = 0;
+    int ok = write_text(NS, out);
+    printf(ok ? "%s: each AddNetInterface line now tests CelProbe's result (not the line before).\n"
+              : "Writing %s failed.\n",
+           NS);
+    IExec->FreeVec(out);
+    return ok;
+}
+
 static int patch_startup(void)
 {
     char *t = read_text(NS);
@@ -153,9 +210,9 @@ static int patch_startup(void)
         return 0;
     }
     if (strstr(t, MARK)) {
-        printf("%s already runs CelProbe.\n", NS);
+        int r = fix_old_patch(t);
         IExec->FreeVec(t);
-        return 1;
+        return r;
     }
     size_t len = strlen(t);
     char *out = IExec->AllocVecTags(len * 2 + 1024, AVT_ClearWithValue, 0, TAG_DONE);
@@ -170,13 +227,16 @@ static int patch_startup(void)
         }
         if (!strncasecmp(p, "AddNetInterface", 15)) {
             if (!found) {
+                /* CelProbe's result in a variable: each interface line
+                   tests it (a second "If WARN" would test the line before) */
                 o += sprintf(o, "%s loads the Celeritas parts; Roadshow only without the\n"
                                 "; Celeritas network device (CelProbe returns 5). Undo: CelInstall UNINSTALL\n"
-                                "C:CelProbe >NIL:\n",
+                                "C:CelProbe >NIL:\n"
+                                "If WARN\n  Set CelRoadshow 1\nElse\n  Set CelRoadshow 0\nEndIf\n",
                              MARK);
             }
             found = 1;
-            o += sprintf(o, "If WARN\n  %.*s\nEndIf\n", (int)(line + l - p), p);
+            o += sprintf(o, "If $CelRoadshow EQ 1\n  %.*s\nEndIf\n", (int)(line + l - p), p);
         } else {
             memcpy(o, line, l);
             o += l;
