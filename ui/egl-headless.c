@@ -17,15 +17,16 @@ typedef struct egl_dpy {
     bool y_0_top;
     uint32_t pos_x;
     uint32_t pos_y;
-    bool stale; /* Celeritas: flushes not read back (no VNC client) */
+    bool stale; /* Celeritas: flushes not read back (nobody looking) */
 } egl_dpy;
 
 /*
  * Celeritas: reading the whole screen back after every flush (glReadPixels
  * of 1920x1080x4, a GPU stall on the main thread, which also runs virgl)
  * cost ~3 ms per flush. Only the flushed rectangle is read back, and nothing
- * while no VNC client is connected; the surface is brought up to date when a
- * client connects (next refresh). (A screendump cannot read a GL scanout.)
+ * while no VNC client is connected and no screendump waits; the surface is
+ * brought up to date when a client connects (next refresh) or a screendump
+ * asks (dpy_dump_sync, then the device's update reads back as well).
  * CELERITAS_EGL_FULL_READBACK=1: upstream's full readback after every flush.
  */
 static bool full_readback(void)
@@ -38,8 +39,12 @@ static bool full_readback(void)
     return full;
 }
 
-static bool have_readers(void)
+/* someone reads the surface: a VNC client, or a screendump waiting */
+static bool have_readers(egl_dpy *edpy)
 {
+    if (qemu_console_dump_pending(edpy->dcl.con)) {
+        return true;
+    }
 #ifdef CONFIG_VNC
     return vnc_has_clients();
 #else
@@ -114,10 +119,15 @@ static void egl_refresh(DisplayChangeListener *dcl)
 {
     egl_dpy *edpy = container_of(dcl, egl_dpy, dcl);
 
-    if (edpy->stale && have_readers()) {
+    if (edpy->stale && have_readers(edpy)) {
         egl_catch_up(edpy); /* a client connected since */
     }
     graphic_hw_update(dcl->con);
+}
+
+static void egl_dump_sync(DisplayChangeListener *dcl)
+{
+    egl_catch_up(container_of(dcl, egl_dpy, dcl)); /* skipped flushes */
 }
 
 static void egl_gfx_update(DisplayChangeListener *dcl,
@@ -263,7 +273,7 @@ static void egl_scanout_flush(DisplayChangeListener *dcl,
         dpy_gfx_update(edpy->dcl.con, x, y, w, h);
         return;
     }
-    if (!have_readers()) {
+    if (!have_readers(edpy)) {
         edpy->stale = true; /* read back when someone looks */
         return;
     }
@@ -290,6 +300,7 @@ static void egl_scanout_flush(DisplayChangeListener *dcl,
 static const DisplayChangeListenerOps egl_ops = {
     .dpy_name                = "egl-headless",
     .dpy_refresh             = egl_refresh,
+    .dpy_dump_sync           = egl_dump_sync,
     .dpy_gfx_update          = egl_gfx_update,
     .dpy_gfx_switch          = egl_gfx_switch,
 

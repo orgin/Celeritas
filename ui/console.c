@@ -148,8 +148,25 @@ void graphic_hw_update(QemuConsole *con)
     }
 }
 
-static void graphic_hw_update_bh(void *con)
+bool qemu_console_dump_pending(QemuConsole *con)
 {
+    return con && !qemu_co_queue_empty(&con->dump_queue);
+}
+
+static void graphic_hw_update_bh(void *opaque)
+{
+    QemuConsole *con = opaque;
+    DisplayChangeListener *dcl;
+
+    /* a screendump waits: listeners bring the surface up to date first
+       (egl-headless reads GL frames back only while someone looks) */
+    if (con->ds) {
+        QLIST_FOREACH(dcl, &con->ds->listeners, next) {
+            if (dcl->con == con && dcl->ops->dpy_dump_sync) {
+                dcl->ops->dpy_dump_sync(dcl);
+            }
+        }
+    }
     graphic_hw_update(con);
 }
 

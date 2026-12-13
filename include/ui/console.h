@@ -264,6 +264,10 @@ typedef struct DisplayChangeListenerOps {
     /* required if GL */
     void (*dpy_gl_update)(DisplayChangeListener *dcl,
                           uint32_t x, uint32_t y, uint32_t w, uint32_t h);
+    /* optional (Celeritas): a screendump is about to read the console's
+       surface; a listener that skips reading GL frames back brings it up
+       to date */
+    void (*dpy_dump_sync)(DisplayChangeListener *dcl);
 
 } DisplayChangeListenerOps;
 
@@ -414,6 +418,8 @@ void qemu_console_set_window_id(QemuConsole *con, int window_id);
 void qemu_console_resize(QemuConsole *con, int width, int height);
 DisplaySurface *qemu_console_surface(QemuConsole *con);
 void coroutine_fn qemu_console_co_wait_update(QemuConsole *con);
+/* a screendump of the console waits for its next update (Celeritas) */
+bool qemu_console_dump_pending(QemuConsole *con);
 int qemu_invalidate_text_consoles(void);
 
 /* console-gl.c */
