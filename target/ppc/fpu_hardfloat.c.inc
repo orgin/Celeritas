@@ -288,6 +288,12 @@ HF_TARGET static inline bool hf_madd(uint64_t a, uint64_t b, uint64_t c,
     y = hf_d(b);
     z = hf_d(c);
     r = __builtin_fma(x, y, z);
+    /*
+     * Opaque before the negation below: a compiler may otherwise fuse
+     * -fma(x, y, z) into one negated fused multiply-add (AArch64 fnmadd
+     * computes -(x*y) - z), which gives +0 where -(x*y + z) is -0.
+     */
+    HF_OPAQUE(r);
     /* exact: x*y = ph + pl, ph + z = s + se, r - s = d + de, se + pl = q + qe */
     ph = x * y;
     HF_OPAQUE(ph);
@@ -455,6 +461,7 @@ HF_TARGET static inline bool hf_lz_madd(uint64_t a, uint64_t b, uint64_t c,
                                         bool negr, bool single, uint64_t *res)
 {
     double r = __builtin_fma(hf_d(a), hf_d(b), hf_d(c));
+    HF_OPAQUE(r); /* no fused negation: see hf_madd */
 
     /* zero product and zero addend: exact, with the IEEE sign */
     if (!(hf_u(r) << 1) && (!(a << 1) || !(b << 1))) {
