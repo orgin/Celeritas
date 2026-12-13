@@ -167,6 +167,10 @@ int main(int argc, char **argv)
     IDOS->UnLock(IDOS->CreateDir(P("src/tdir")));
     IDOS->UnLock(IDOS->CreateDir("RAM:lt"));
     BPTR f = IDOS->Open(P("src/target.txt"), MODE_NEWFILE);
+    if (!f) {
+        printf("FAIL cannot create %s (%ld)\n", P("src/target.txt"), (long)IDOS->IoErr());
+        return 20;
+    }
     IDOS->Write(f, "target data\n", 12);
     IDOS->Close(f);
 

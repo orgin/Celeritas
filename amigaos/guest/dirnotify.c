@@ -120,6 +120,10 @@ int main(int argc, char **argv)
                                          TAG_END);
         if (!nr[i] || !IDOS->StartNotify(nr[i])) {
             printf("StartNotify %s failed %ld\n", watch[i], (long)IDOS->IoErr());
+            if (nr[i]) {
+                IDOS->FreeDosObject(DOS_NOTIFYREQUEST, nr[i]);
+                nr[i] = NULL; /* not ended or freed again at the end */
+            }
         }
     }
     for (int i = 0; i < NHOOK; i++) {
@@ -129,6 +133,10 @@ int main(int argc, char **argv)
                                          ADO_NotifyMethod, NRF_CALL_HOOK, ADO_DOSMethodOnly, (i & 1) == 0, TAG_END);
         if (!hr[i] || !IDOS->StartNotify(hr[i])) {
             printf("StartNotify (hook) %s failed %ld\n", w, (long)IDOS->IoErr());
+            if (hr[i]) {
+                IDOS->FreeDosObject(DOS_NOTIFYREQUEST, hr[i]);
+                hr[i] = NULL;
+            }
         }
     }
     printf("requests: %s\n", label);
@@ -203,12 +211,16 @@ int main(int argc, char **argv)
     IDOS->Rename(P("B/f"), P("A/f"));
     drain("rename B/f -> A/f");
     for (int i = 0; i < NREQ; i++) {
-        IDOS->EndNotify(nr[i]);
-        IDOS->FreeDosObject(DOS_NOTIFYREQUEST, nr[i]);
+        if (nr[i]) {
+            IDOS->EndNotify(nr[i]);
+            IDOS->FreeDosObject(DOS_NOTIFYREQUEST, nr[i]);
+        }
     }
     for (int i = 0; i < NHOOK; i++) {
-        IDOS->EndNotify(hr[i]);
-        IDOS->FreeDosObject(DOS_NOTIFYREQUEST, hr[i]);
+        if (hr[i]) {
+            IDOS->EndNotify(hr[i]);
+            IDOS->FreeDosObject(DOS_NOTIFYREQUEST, hr[i]);
+        }
     }
     drain("after EndNotify, none");
     wr(P("A/z"), MODE_NEWFILE, "z");
