@@ -185,7 +185,8 @@ void helper_store_ibatu(CPUPPCState *env, uint32_t nr, target_ulong value)
 
     dump_store_bat(env, 'I', 0, nr, value);
     if (env->IBAT[0][nr] != value) {
-        mask = (value << 15) & 0x0FFE0000UL;
+        /* Celeritas: the old range with the old block length */
+        mask = (env->IBAT[0][nr] << 15) & 0x0FFE0000UL;
 #if !defined(FLUSH_ALL_TLBS)
         do_invalidate_BAT(env, env->IBAT[0][nr], mask);
 #endif
@@ -206,10 +207,22 @@ void helper_store_ibatu(CPUPPCState *env, uint32_t nr, target_ulong value)
     }
 }
 
+/*
+ * Celeritas: a new lower half (physical block, rights) changes what the
+ * BAT's range translates to: that range is flushed (fastmem's arena keeps
+ * BAT pages until a flush)
+ */
 void helper_store_ibatl(CPUPPCState *env, uint32_t nr, target_ulong value)
 {
     dump_store_bat(env, 'I', 1, nr, value);
-    env->IBAT[1][nr] = value;
+    if (env->IBAT[1][nr] != value) {
+        env->IBAT[1][nr] = value;
+#if !defined(FLUSH_ALL_TLBS)
+        do_invalidate_BAT(env, env->IBAT[0][nr], (env->IBAT[0][nr] << 15) & 0x0FFE0000UL);
+#else
+        tlb_flush(env_cpu(env));
+#endif
+    }
 }
 
 void helper_store_dbatu(CPUPPCState *env, uint32_t nr, target_ulong value)
@@ -222,7 +235,8 @@ void helper_store_dbatu(CPUPPCState *env, uint32_t nr, target_ulong value)
          * When storing valid upper BAT, mask BEPI and BRPN and
          * invalidate all TLBs covered by this BAT
          */
-        mask = (value << 15) & 0x0FFE0000UL;
+        /* Celeritas: the old range with the old block length */
+        mask = (env->DBAT[0][nr] << 15) & 0x0FFE0000UL;
 #if !defined(FLUSH_ALL_TLBS)
         do_invalidate_BAT(env, env->DBAT[0][nr], mask);
 #endif
@@ -242,7 +256,14 @@ void helper_store_dbatu(CPUPPCState *env, uint32_t nr, target_ulong value)
 void helper_store_dbatl(CPUPPCState *env, uint32_t nr, target_ulong value)
 {
     dump_store_bat(env, 'D', 1, nr, value);
-    env->DBAT[1][nr] = value;
+    if (env->DBAT[1][nr] != value) {
+        env->DBAT[1][nr] = value;
+#if !defined(FLUSH_ALL_TLBS)
+        do_invalidate_BAT(env, env->DBAT[0][nr], (env->DBAT[0][nr] << 15) & 0x0FFE0000UL);
+#else
+        tlb_flush(env_cpu(env));
+#endif
+    }
 }
 
 /*****************************************************************************/
