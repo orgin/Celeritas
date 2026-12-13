@@ -753,12 +753,15 @@ bool virtio_gpu_scanout_blob_to_fb(struct virtio_gpu_framebuffer *fb,
     fb->width = ss->width;
     fb->height = ss->height;
     fb->stride = ss->strides[0];
-    fb->offset = ss->offsets[0] + ss->r.x * fb->bytes_pp + ss->r.y * fb->stride;
+    /* Celeritas: in 64 bits, so guest values cannot wrap the offset */
+    uint64_t offset = (uint64_t)ss->offsets[0] + (uint64_t)ss->r.x * fb->bytes_pp +
+                      (uint64_t)ss->r.y * fb->stride;
+    fb->offset = offset;
 
-    fbend = fb->offset;
+    fbend = offset;
     fbend += (uint64_t) fb->stride * ss->r.height;
 
-    if (fbend > blob_size) {
+    if (offset > UINT32_MAX || fbend > blob_size) {
         qemu_log_mask(LOG_GUEST_ERROR,
                       "%s: fb end out of range\n",
                       __func__);

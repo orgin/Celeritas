@@ -542,6 +542,9 @@ static void virgl_cmd_resource_flush(VirtIOGPU *g,
     }
 }
 
+/* the largest scanout side: GL's texture limit on today's hosts */
+#define VIRGL_SCANOUT_MAX 16384
+
 static void virgl_cmd_set_scanout(VirtIOGPU *g,
                                   struct virtio_gpu_ctrl_command *cmd)
 {
@@ -579,6 +582,21 @@ static void virgl_cmd_set_scanout(VirtIOGPU *g,
                           "%s: illegal resource specified %d\n",
                           __func__, ss.resource_id);
             cmd->error = VIRTIO_GPU_RESP_ERR_INVALID_RESOURCE_ID;
+            return;
+        }
+        /*
+         * Celeritas: the box within the resource, in 64 bits (a 32-bit
+         * sum wraps), and no larger than a GL texture can be: the console
+         * is resized to it, and an allocation that big aborts QEMU.
+         */
+        if ((uint64_t)ss.r.x + ss.r.width > info.width ||
+            (uint64_t)ss.r.y + ss.r.height > info.height ||
+            ss.r.width > VIRGL_SCANOUT_MAX || ss.r.height > VIRGL_SCANOUT_MAX) {
+            qemu_log_mask(LOG_GUEST_ERROR,
+                          "%s: scanout box %u,%u+%ux%u outside resource %d (%ux%u)\n",
+                          __func__, ss.r.x, ss.r.y, ss.r.width, ss.r.height,
+                          ss.resource_id, info.width, info.height);
+            cmd->error = VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER;
             return;
         }
         qemu_console_resize(g->parent_obj.scanout[ss.scanout_id].con,
@@ -982,8 +1000,10 @@ static void virgl_cmd_set_scanout_blob(VirtIOGPU *g,
 
     if (ss.width < 16 ||
         ss.height < 16 ||
-        ss.r.x + ss.r.width > ss.width ||
-        ss.r.y + ss.r.height > ss.height) {
+        ss.width > VIRGL_SCANOUT_MAX ||
+        ss.height > VIRGL_SCANOUT_MAX ||
+        (uint64_t)ss.r.x + ss.r.width > ss.width || /* 64 bits: no wrap */
+        (uint64_t)ss.r.y + ss.r.height > ss.height) {
         qemu_log_mask(LOG_GUEST_ERROR, "%s: illegal scanout %d bounds for"
                       " resource %d, rect (%d,%d)+%d,%d, fb %d %d\n",
                       __func__, ss.scanout_id, ss.resource_id,
