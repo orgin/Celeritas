@@ -158,7 +158,7 @@ jobs:
             --disable-docs --disable-rust --disable-tools --disable-guest-agent
           grep "virglrenderer found: YES 1.3.0" build/meson-logs/meson-log.txt
       - name: Build
-        run: make -C build -j$(nproc) qemu-system-ppc
+        run: make -C build -j$(nproc) qemu-system-ppc.exe
       - name: Celeritas tests
         run: build/pyvenv/bin/meson test -C build --suite celeritas --print-errorlogs
       - if: always()
