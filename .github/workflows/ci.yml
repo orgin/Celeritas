@@ -1,0 +1,143 @@
+# Builds qemu-system-ppc as docs/setup.md and README.md describe for each
+# host, then runs the Celeritas host tests (meson test --suite celeritas).
+# No secrets and no AmigaOS files: the tests need no guest.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+  CCACHE_MAXSIZE: 500M
+
+jobs:
+  linux:
+    name: Linux ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86-64
+            os: ubuntu-24.04
+          - arch: arm64
+            os: ubuntu-24.04-arm
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dependencies (docs/setup.md section 2)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential python3 python3-venv \
+            ninja-build pkg-config ccache \
+            libglib2.0-dev libpixman-1-dev libslirp-dev libfdt-dev zlib1g-dev \
+            libsdl2-dev libgtk-3-dev libepoxy-dev libgbm-dev libvirglrenderer-dev \
+            libssl-dev libjpeg-dev libpng-dev
+      - uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-${{ matrix.os }}-${{ github.sha }}
+          restore-keys: ccache-${{ matrix.os }}-
+      - name: Configure
+        run: |
+          ./configure --target-list=ppc-softmmu --enable-opengl --enable-virglrenderer \
+            --enable-slirp --enable-sdl --enable-gtk --enable-vnc \
+            --disable-docs --disable-rust --disable-tools --disable-guest-agent
+      - name: Build
+        run: make -C build -j$(nproc) qemu-system-ppc
+      - name: Celeritas tests
+        run: build/pyvenv/bin/meson test -C build --suite celeritas --print-errorlogs
+      - if: always()
+        run: ccache -s
+
+  macos:
+    name: macOS ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            os: macos-15
+          - arch: x86-64
+            os: macos-15-intel
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dependencies (docs/setup.md, macOS steps 1 and 2)
+        run: |
+          brew install pkg-config ninja meson sdl2 dtc glib pixman libslirp openssl@3 \
+            jpeg-turbo libpng mesa ccache
+          python3 -m pip install --user --break-system-packages pyyaml
+      - uses: actions/cache@v4
+        id: deps
+        with:
+          path: ~/.local/celeritas-deps
+          key: deps-${{ matrix.os }}-${{ hashFiles('tools/macos/**') }}
+      - name: Patched libepoxy and virglrenderer
+        if: steps.deps.outputs.cache-hit != 'true'
+        run: tools/macos/build-deps.sh
+      - uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-${{ matrix.os }}-${{ github.sha }}
+          restore-keys: ccache-${{ matrix.os }}-
+      - name: Configure
+        run: |
+          export PKG_CONFIG_PATH=$HOME/.local/celeritas-deps/lib/pkgconfig:$(brew --prefix openssl@3)/lib/pkgconfig:$(brew --prefix jpeg-turbo)/lib/pkgconfig
+          ./configure --target-list=ppc-softmmu --enable-sdl --enable-slirp --enable-vnc \
+            --disable-vnc-sasl --disable-vmnet --enable-opengl --enable-virglrenderer \
+            --disable-gtk --disable-docs --disable-rust --disable-tools --disable-guest-agent
+      - name: Build
+        run: make -C build -j$(sysctl -n hw.ncpu) qemu-system-ppc
+      - name: Celeritas tests
+        run: build/pyvenv/bin/meson test -C build --suite celeritas --print-errorlogs
+      - if: always()
+        run: ccache -s
+
+  windows:
+    name: Windows (MSYS2 MINGW64)
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - run: git config --global core.autocrlf false
+        shell: pwsh
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          cache: true
+          install: >-
+            git base-devel make mingw-w64-x86_64-toolchain mingw-w64-x86_64-ninja
+            mingw-w64-x86_64-python mingw-w64-x86_64-glib2 mingw-w64-x86_64-pixman
+            mingw-w64-x86_64-libslirp mingw-w64-x86_64-dtc mingw-w64-x86_64-SDL2
+            mingw-w64-x86_64-gtk3 mingw-w64-x86_64-libepoxy mingw-w64-x86_64-virglrenderer
+            mingw-w64-x86_64-openssl mingw-w64-x86_64-libjpeg-turbo mingw-w64-x86_64-libpng
+            mingw-w64-x86_64-ccache
+      - uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-windows-${{ github.sha }}
+          restore-keys: ccache-windows-
+      - name: Configure
+        run: |
+          ./configure --target-list=ppc-softmmu --enable-opengl --enable-virglrenderer \
+            --enable-slirp --enable-sdl --enable-gtk --enable-vnc \
+            --disable-docs --disable-rust --disable-tools --disable-guest-agent
+      - name: Build
+        run: make -C build -j$(nproc) qemu-system-ppc
+      - name: Celeritas tests
+        run: build/pyvenv/bin/meson test -C build --suite celeritas --print-errorlogs
+      - if: always()
+        run: ccache -s
