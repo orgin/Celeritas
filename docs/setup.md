@@ -153,6 +153,11 @@ home-directory install, configure with `--prefix=$HOME/celeritas`.
 
 **Limits:**
 
+- **Intel Macs** are untested. The script finds Homebrew with `brew --prefix`
+  (`/usr/local` there), so the steps should work as they are.
+- **No fastmem.** Direct guest memory access needs an x86-64 host with Linux
+  or Windows; on macOS (and on any ARM64 host) the soft TLB is used, which
+  is slower for memory-heavy programs.
 - **OpenGL ES 3.1.** Apple's OpenGL stops at 4.1 and has no compute shaders.
   ANGLE on Metal does not help: the builds in VS Code, OBS and Firefox gave
   ES 3.0 only. A program that asks for an ES 3.1 context (WordCraft does) is

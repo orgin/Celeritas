@@ -113,8 +113,8 @@ bitmap, queued writes; open sockets) that cannot be saved: with either
 device, savevm and migration are refused.
 
 Host side: TCG, OpenGL with virglrenderer, SDL, GTK, VNC, egl-headless,
-user-mode networking (slirp), on Linux hosts (macOS: see above, no OpenGL);
-Windows hosts build with
+user-mode networking (slirp), on Linux hosts (macOS: see below, OpenGL
+through the SDL window only); Windows hosts build with
 MSYS2 MINGW64 (celeritas-net uses Winsock there; one known limit: two
 guest contexts cannot both wait on duplicates of one socket).
 
@@ -147,6 +147,23 @@ make -j$(nproc)
 
 The result is `build/qemu-system-ppc`. `make install` installs it with its
 firmware files.
+
+### Windows (MSYS2 MINGW64)
+
+In an MSYS2 MINGW64 shell, the MINGW64 names of the libraries above (this
+list has not been re-checked on a fresh MSYS2 install):
+
+```
+pacman -S --needed git base-devel mingw-w64-x86_64-toolchain mingw-w64-x86_64-ninja \
+    mingw-w64-x86_64-python mingw-w64-x86_64-glib2 mingw-w64-x86_64-pixman \
+    mingw-w64-x86_64-libslirp mingw-w64-x86_64-dtc mingw-w64-x86_64-SDL2 \
+    mingw-w64-x86_64-gtk3 mingw-w64-x86_64-libepoxy mingw-w64-x86_64-virglrenderer \
+    mingw-w64-x86_64-openssl mingw-w64-x86_64-libjpeg-turbo mingw-w64-x86_64-libpng
+```
+
+Then the same `./configure` and `make` as above. `make installer`
+(with `makensis` from `mingw-w64-x86_64-nsis`) builds
+`celeritas-setup-VERSION.exe`.
 
 ### macOS (Apple Silicon)
 
