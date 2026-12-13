@@ -310,7 +310,9 @@ Line by line, what is Celeritas-specific:
   an emulated card. The Amiga's sockets are the PC's own: no NAT and no port
   forwarding. A server started on the Amiga listens on the PC, and
   `127.0.0.1` on the Amiga is the PC. Add `host-loopback=off` to keep
-  Amiga programs away from services on the PC's `127.0.0.0/8`. To keep the
+  Amiga programs away from services on the PC itself (its `127.0.0.0/8`,
+  `0.0.0.0` and its own network addresses, and broadcasts, which the PC
+  receives as well). To keep the
   emulated card instead, use your usual `-device e1000e,...` line: Roadshow
   then starts as before.
 - **`-device celeritas-fs,drive=hdN,unit=N`**: one per disk that celfs

@@ -41,6 +41,8 @@
 #include <poll.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <ifaddrs.h>
+#include <net/if.h>
 #else
 #include <iphlpapi.h>
 #endif
@@ -122,7 +124,7 @@ typedef struct CNReleased {
 
 struct CNState {
     PCIDevice parent_obj;
-    bool host_loopback; /* guest may reach services on the host's 127.0.0.0/8 */
+    bool host_loopback; /* guest may reach the host's own services (host_own_addr) */
     Error *migration_blocker; /* host state that cannot be saved */
     CNReleased released[CN_MAX_RELEASED];
     uint32_t next_id;
@@ -835,21 +837,12 @@ static void queue_remove(CNState *s, uint32_t id)
     cn_update_irq(s);
 }
 
+static void dns_detach(CNCtx *c);
+
 static void ctx_close(CNCtx *c)
 {
     ctx_disarm(c);
-    if (c->dns) {
-        /* a lookup still running frees itself; a finished one goes now */
-        if (c->dns->done) {
-            if (c->dns->ai) {
-                freeaddrinfo(c->dns->ai);
-            }
-            g_free(c->dns);
-        } else {
-            c->dns->c = NULL;
-        }
-        c->dns = NULL;
-    }
+    dns_detach(c);
     for (int i = 0; i < CN_MAX_FD; i++) {
         if (c->fd[i].hfd >= 0) {
             close(c->fd[i].hfd);
@@ -1058,8 +1051,131 @@ static void trace_call(uint32_t ctx, uint32_t op, const uint32_t *a, int32_t res
     fflush(trace_file);
 }
 
+/*
+ * The host's own IPv4 addresses and the broadcast addresses of its
+ * interfaces (a broadcast reaches the host's services as well), read again
+ * at most once a second: asking the host costs a netlink dump (Linux) or
+ * milliseconds (Windows) per datagram otherwise. The BQL protects it.
+ */
+#define OWN_ADDRS_MAX 256
+static struct {
+    int64_t at;
+    int n;
+    uint32_t a[OWN_ADDRS_MAX];
+} own_addrs;
+
+static void own_add(uint32_t be)
+{
+    if (own_addrs.n < OWN_ADDRS_MAX) {
+        own_addrs.a[own_addrs.n++] = be;
+    }
+}
+
+static void own_addrs_read(void)
+{
+    own_addrs.n = 0;
+#ifndef _WIN32
+    struct ifaddrs *ifs, *i;
+    if (getifaddrs(&ifs) == 0) {
+        for (i = ifs; i; i = i->ifa_next) {
+            if (!i->ifa_addr || i->ifa_addr->sa_family != AF_INET) {
+                continue;
+            }
+            own_add(((struct sockaddr_in *)i->ifa_addr)->sin_addr.s_addr);
+            if ((i->ifa_flags & IFF_BROADCAST) && i->ifa_broadaddr &&
+                i->ifa_broadaddr->sa_family == AF_INET) {
+                own_add(((struct sockaddr_in *)i->ifa_broadaddr)->sin_addr.s_addr);
+            }
+        }
+        freeifaddrs(ifs);
+    }
+#else
+    ULONG len = 16 << 10;
+    for (int tries = 0; tries < 3; tries++) { /* again when the list grew meanwhile */
+        IP_ADAPTER_ADDRESSES *aa = g_malloc(len), *x;
+        ULONG r = GetAdaptersAddresses(AF_INET, GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST |
+                                       GAA_FLAG_SKIP_DNS_SERVER, NULL, aa, &len);
+        if (r == NO_ERROR) {
+            for (x = aa; x; x = x->Next) {
+                for (IP_ADAPTER_UNICAST_ADDRESS *u = x->FirstUnicastAddress; u; u = u->Next) {
+                    SOCKADDR *sa = u->Address.lpSockaddr;
+                    if (!sa || sa->sa_family != AF_INET) {
+                        continue;
+                    }
+                    uint32_t be = ((struct sockaddr_in *)sa)->sin_addr.s_addr;
+                    unsigned bits = u->OnLinkPrefixLength;
+                    own_add(be);
+                    if (bits > 0 && bits < 31) {
+                        own_add(htonl(ntohl(be) | (0xffffffffu >> bits)));
+                    }
+                }
+            }
+        }
+        g_free(aa);
+        if (r != ERROR_BUFFER_OVERFLOW) {
+            break;
+        }
+    }
+#endif
+}
+
+/*
+ * host-loopback=off: may the guest not reach this IPv4 address (network
+ * order)? The host itself answers on 127.0.0.0/8, on 0.0.0.0/8 (Linux and
+ * macOS treat a connect or send to 0.0.0.0 as one to the local host, so
+ * it reaches services bound only to 127.0.0.1), on each of its own
+ * interface addresses and on broadcasts (own_addrs). Multicast loops back
+ * too: on Windows (where IP_MULTICAST_LOOP is the receiver's choice) it is
+ * refused, elsewhere the guest's sockets do not loop it (cn_no_mcast_loop).
+ */
+static bool host_own_addr(uint32_t be)
+{
+    uint32_t a = ntohl(be);
+    if ((a >> 24) == 127 || (a >> 24) == 0 || a == 0xffffffffu) {
+        return true;
+    }
+#ifdef _WIN32
+    if ((a >> 28) == 0xe) {
+        return true;
+    }
+#endif
+    int64_t now = qemu_clock_get_ms(QEMU_CLOCK_REALTIME);
+    if (!own_addrs.at || now - own_addrs.at >= 1000 || now < own_addrs.at) {
+        own_addrs_read();
+        own_addrs.at = now;
+    }
+    for (int i = 0; i < own_addrs.n; i++) {
+        if (own_addrs.a[i] == be) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* host-loopback=off: the guest's multicast is not delivered on the host */
+static void cn_no_mcast_loop(int h)
+{
+#ifndef _WIN32
+    unsigned char off = 0;
+    setsockopt(h, IPPROTO_IP, IP_MULTICAST_LOOP, &off, sizeof off);
+#endif
+}
+
 #define FAIL(e) do { err = (e); goto out; } while (0)
 #define HFAIL() FAIL(amiga_errno(HOST_ERRNO()))
+
+/*
+ * Name lookups run on detached host threads, one per context at most; a
+ * lookup left behind (a break, another name) runs to its end on its own.
+ * A guest that keeps starting and abandoning lookups against a slow
+ * resolver would pile up threads until thread creation fails, which
+ * aborts QEMU: at most DNS_MAX_THREADS run at once, and a lookup asked
+ * for beyond that fails at once (EAI_AGAIN; the guest's library reports
+ * every failed lookup as HOST_NOT_FOUND).
+ * dns_threads and every CNDns are protected by the BQL.
+ */
+#define DNS_MAX_THREADS 16
+static int dns_threads;
 
 static void dns_free(CNDns *d)
 {
@@ -1067,6 +1183,21 @@ static void dns_free(CNDns *d)
         freeaddrinfo(d->ai);
     }
     g_free(d);
+}
+
+/* the context's lookup leaves it: a running one frees itself when done */
+static void dns_detach(CNCtx *c)
+{
+    CNDns *d = c->dns;
+    if (!d) {
+        return;
+    }
+    c->dns = NULL;
+    if (d->done) {
+        dns_free(d);
+    } else {
+        d->c = NULL;
+    }
 }
 
 static void *dns_thread(void *opaque)
@@ -1087,6 +1218,7 @@ static void *dns_thread(void *opaque)
     }
     bql_lock();
     d->done = true;
+    dns_threads--;
     if (d->c) {
         ctx_wake(d->c);
     } else {
@@ -1110,16 +1242,14 @@ static CNDns *dns_lookup(CNCtx *c, bool reverse, const char *name, uint32_t addr
         c->dns = NULL;
         return d;
     }
-    if (d) {
-        /* another lookup was left behind (a break): drop it */
-        c->dns = NULL;
-        if (d->done) {
-            dns_free(d);
-        } else {
-            d->c = NULL;
-        }
-    }
+    /* another lookup was left behind (a break): drop it */
+    dns_detach(c);
     d = g_new0(CNDns, 1);
+    if (dns_threads >= DNS_MAX_THREADS) {
+        d->done = true;
+        d->rc = EAI_AGAIN;
+        return d;
+    }
     d->c = c;
     d->reverse = reverse;
     d->addr = addr;
@@ -1127,6 +1257,7 @@ static CNDns *dns_lookup(CNCtx *c, bool reverse, const char *name, uint32_t addr
         pstrcpy(d->name, sizeof d->name, name);
     }
     c->dns = d;
+    dns_threads++;
     QemuThread t;
     qemu_thread_create(&t, "celeritas-dns", dns_thread, d, QEMU_THREAD_DETACHED);
     *pending = true;
@@ -1207,6 +1338,8 @@ static CNCtx *cn_call1(CNState *s, CPUState *cpu, uint32_t rqva)
         }
         if (a[1] == SOCK_STREAM) {
             set_nodelay(h);
+        } else if (!c->s->host_loopback) {
+            cn_no_mcast_loop(h);
         }
         result = new_fd(c, h, -1);
         if (result < 0) {
@@ -1243,7 +1376,7 @@ static CNCtx *cn_call1(CNState *s, CPUState *cpu, uint32_t rqva)
         if (r < 0) {
             FAIL(-r);
         }
-        if (op == CN_OP_CONNECT && !c->s->host_loopback && (ntohl(sa.sin_addr.s_addr) >> 24) == 127) {
+        if (op == CN_OP_CONNECT && !c->s->host_loopback && host_own_addr(sa.sin_addr.s_addr)) {
             FAIL(A_EACCES); /* the host's own services are off limits */
         }
         if (op == CN_OP_BIND) {
@@ -1319,7 +1452,7 @@ static CNCtx *cn_call1(CNState *s, CPUState *cpu, uint32_t rqva)
                 gunmap(&m, 0);
                 FAIL(-r);
             }
-            if (!c->s->host_loopback && (ntohl(sa.sin_addr.s_addr) >> 24) == 127) {
+            if (!c->s->host_loopback && host_own_addr(sa.sin_addr.s_addr)) {
                 gunmap(&m, 0);
                 FAIL(A_EACCES);
             }
@@ -1563,6 +1696,9 @@ static CNCtx *cn_call1(CNState *s, CPUState *cpu, uint32_t rqva)
     case CN_OP_CANCEL:
         ctx_disarm(c);
         c->timedout = false;
+        /* a lookup still running must not wake whatever this context waits
+           for next (its completion would disarm that wait) */
+        dns_detach(c);
         result = 0;
         break;
 
@@ -1640,10 +1776,10 @@ static CNCtx *cn_call1(CNState *s, CPUState *cpu, uint32_t rqva)
     case CN_OP_DNSSERVERS: {
         uint32_t ns[16];
         int n = host_dns_servers(ns, MIN(a[1] / 4, ARRAY_SIZE(ns)));
-        if (!c->s->host_loopback) { /* the guest cannot reach 127.x resolvers then */
+        if (!c->s->host_loopback) { /* the guest cannot reach the host's own resolvers then */
             int m = 0;
             for (int i = 0; i < n; i++) {
-                if ((ntohl(ns[i]) >> 24) != 127) {
+                if (!host_own_addr(ns[i])) {
                     ns[m++] = ns[i];
                 }
             }

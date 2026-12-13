@@ -56,10 +56,14 @@ The guest's sockets are host sockets (IPv4 TCP, UDP and ICMP echo). The
 AmigaOS side is the Celeritas `bsdsocket.library` (same interface as
 Roadshow's). No NAT: guest servers listen on the host, and `127.0.0.1` in
 the guest is the host. `host-loopback=off` (default `on`) keeps guest
-programs away from the host's `127.0.0.0/8`. Name lookups run on a host
+programs away from the host's own services: connections and datagrams to
+`127.0.0.0/8`, `0.0.0.0/8`, the host's own interface addresses and
+broadcast addresses (`255.255.255.255` and each interface's) are refused;
+multicast is sent without looping back to the host (on Windows, where the
+sender cannot ask for that, multicast is refused). Name lookups run on a host
 thread while the calling task waits. `ObtainDomainNameServerList()` returns
 the host's DNS servers (Linux and macOS: `/etc/resolv.conf`, Windows: the
-adapters' servers; with `host-loopback=off` none on `127.0.0.0/8`), so clib4 programs resolve names without an entry in
+adapters' servers; with `host-loopback=off` none of the host's own addresses), so clib4 programs resolve names without an entry in
 `DEVS:Internet/name_resolution`.
 
 ### celeritas-fs (PCI 1b36:00d0)
