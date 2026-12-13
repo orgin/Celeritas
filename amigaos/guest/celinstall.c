@@ -272,6 +272,11 @@ static int patch_startup(void)
     }
     size_t len = strlen(t);
     char *out = IExec->AllocVecTags(len * 2 + 1024, AVT_ClearWithValue, 0, TAG_DONE);
+    if (!out) {
+        IExec->FreeVec(t);
+        printf("Not enough memory for %s.\n", NS);
+        return 0;
+    }
     int found = 0;
     char *o = out;
     for (char *line = t; *line;) {
@@ -334,6 +339,11 @@ static int patch_startup_sequence(void)
     }
     size_t len = strlen(t);
     char *out = IExec->AllocVecTags(len + 1024, AVT_ClearWithValue, 0, TAG_DONE);
+    if (!out) {
+        IExec->FreeVec(t);
+        printf("Not enough memory for %s.\n", SS);
+        return 0;
+    }
     char *o = out;
     int found = 0;
     for (char *line = t; *line;) {
@@ -388,6 +398,11 @@ static int patch_user_startup(void)
     }
     size_t len = t ? strlen(t) : 0;
     char *out = IExec->AllocVecTags(len + 512, AVT_ClearWithValue, 0, TAG_DONE);
+    if (!out) {
+        IExec->FreeVec(t);
+        printf("Not enough memory for %s.\n", US);
+        return 0;
+    }
     if (len) {
         memcpy(out, t, len);
         if (out[len - 1] != '\n') {

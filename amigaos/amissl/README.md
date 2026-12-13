@@ -70,3 +70,12 @@ AmiSSL is never expunged from memory.
 
 Check with `cryptotest` (`../guest/cryptotest.c`): ALL PASSED on both QEMUs,
 and its MB/s show whether the host does the work.
+
+## Differences from the in-tree guest code
+
+The patch is out of tree and kept small, so it repeats a few things the
+guest libraries share: the minimum sizes (`CEL_MIN`, the values of
+`celeritas_accel.h`) and the device lookup (`cel_available()`). That lookup
+maps the BAR once, without the PCI lock and the `Physical` check celaccel
+makes; two tasks that call it at the same time both map it, which is
+harmless. Keep `CEL_MIN` in step with `celeritas_accel.h` when it changes.

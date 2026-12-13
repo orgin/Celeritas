@@ -93,7 +93,7 @@ static BOOL host_image(uint32 op, const uint8 *src, uint32 len, uint8 *dst, uint
 }
 
 /* the whole source of a new object: from memory (as it is) or from the
-   file (read, and the file position put back) */
+   file (read through a duplicate of its lock) */
 static uint8 *source(struct TagItem *tags, uint32 *len, BOOL *copied, STRPTR *name)
 {
     uint32 type = IUtility->GetTagData(DTA_SourceType, DTST_FILE, tags);

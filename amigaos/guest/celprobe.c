@@ -14,7 +14,7 @@
 #include <string.h>
 #include <proto/exec.h>
 
-#define VSTRING "CelProbe 1.4 (4.12.2026)"
+#define VSTRING "CelProbe 1.5 (13.12.2026)"
 static const char __attribute__((used)) verstag[] = "$VER: " VSTRING;
 
 /* celdt.library's "main" interface */

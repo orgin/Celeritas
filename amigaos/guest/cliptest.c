@@ -14,6 +14,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #define main celclip_main
+#define CELCLIP_NO_VERSTAG
 #include "celclip.c"
 #undef main
 

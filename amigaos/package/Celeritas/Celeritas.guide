@@ -1,5 +1,5 @@
 @database Celeritas.guide
-@$VER: Celeritas.guide 1.4 (9.12.2026)
+@$VER: Celeritas.guide 1.5 (13.12.2026)
 @author "orgin"
 @(c) "Celeritas contributors, GPL-2.0-or-later"
 @wordwrap
@@ -392,6 +392,16 @@ software under the GNU General Public License, version 2 or later.
 @node History "History"
 
 @{b}History@{ub}
+
+@{b}1.5 (13.12.2026)@{ub}
+  celfs 0.17: a dead volume answers "not mounted", errors back off,
+  notification hooks no longer run with the volume locked (a file
+  manager's hook could hang).
+  bsdsocket.library 4.905: sockets of programs that ended are freed
+  safely, 68k error hooks work, threads drop a parent's errno pointer
+  when the parent goes. celaccel 1.3, celdt 1.3, celxad 1.2 (archive
+  records freed when unused), celclip 1.1, CelInstall 1.8 (it edits the
+  startup files in place and undoes only its own lines).
 
 @{b}1.4 (9.12.2026)@{ub}
   bsdsocket.library 4.902: programs built with clib4 that use threads

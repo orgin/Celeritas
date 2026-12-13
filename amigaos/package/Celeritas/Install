@@ -1,4 +1,4 @@
-; $VER: Install 1.4 (9.12.2026)
+; $VER: Install 1.5 (13.12.2026)
 ; Install script for the Celeritas AmigaOS parts (AmigaOS 4 Installation Utility).
 ; The startup file and Kicklayout changes are made by CelInstall (in this
 ; drawer), which keeps copies of the originals and undoes them on uninstall.
@@ -39,11 +39,12 @@
   (
     (run (cat "\"" #celinstall "\" UNINSTALL")
       (prompt "Restoring the startup files and removing the Celeritas files")
-      (help "CelInstall UNINSTALL restores S:Startup-Sequence, S:Network-Startup "
-            "and SYS:Kickstart/Kicklayout from the copies it kept, takes the "
-            "celclip lines out of S:User-Startup, and deletes "
-            "SYS:Celeritas, C:CelProbe, C:celeritasprobe, C:celclip and "
-            "SYS:Kickstart/celfs.kmod.")
+      (help "CelInstall UNINSTALL takes its own lines out of "
+            "S:Startup-Sequence, S:Network-Startup, S:User-Startup and "
+            "SYS:Kickstart/Kicklayout and leaves your other changes to them "
+            "as they are. It deletes SYS:Celeritas, C:CelProbe, "
+            "C:celeritasprobe and C:celclip, and SYS:Kickstart/celfs.kmod "
+            "once Kicklayout no longer names it.")
       (confirm "average"))
     (if (exists #docdir)
       (delete #docdir (all) (optional "force")))
@@ -167,7 +168,7 @@
            "-nic none -device celeritas-net, -device celeritas-fs per disk) and "
            "reboot. Then type \"celeritasprobe\" in a Shell to see what is "
            "active.\n\n"
-           "For celfs, add celfs.kmod to your Kickstart zip "
+           "For celfs, add the archive's Kickstart/celfs.kmod to your Kickstart zip "
            "(see Celeritas.guide, \"Kickstart\").\n\n"
            "Celeritas.guide explains every part.")
       (quiet))

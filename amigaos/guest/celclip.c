@@ -37,7 +37,9 @@
 #include <string.h>
 #include "celeritas_accel.h"
 
+#ifndef CELCLIP_NO_VERSTAG /* cliptest includes this file and has its own */
 static const char __attribute__((used)) verstag[] = "\0$VER: celclip 1.1 (13.12.2026) Celeritas"; /* a string of its own for strings(1) */
+#endif
 
 #define PORTNAME  "celclip"
 #define POLL_US   250000

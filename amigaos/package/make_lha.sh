@@ -11,9 +11,10 @@ B=$A/guest/build
 LHA="${LHA:-lha}"
 RELEASES="${RELEASES:-}"
 SDK="${AMISSL_SDK_DIR:?set AMISSL_SDK_DIR to the AmiSSL SDK}"
+mkdir -p "$B"
 IMAGE=walkero/amigagccondocker:os4-gcc15-3.7.0
 docker run --rm -u "$(id -u):$(id -g)" -v "$R:/r" -v "$SDK:/amissl-sdk:ro" -w /r/amigaos/guest "$IMAGE" \
-  sh -c 'export PATH=/opt/ppc-amigaos/bin:$PATH; make build/bsdsocket.library build/celaccel.library build/celdt.library build/celxad.library build/CelProbe build/CelInstall build/celeritasprobe build/celfs-handler build/celclip' < /dev/null > /dev/null
+  sh -c 'export PATH=/opt/ppc-amigaos/bin:$PATH; make build/bsdsocket.library build/celaccel.library build/celdt.library build/celxad.library build/CelProbe build/CelInstall build/celeritasprobe build/celfs-handler build/celclip' < /dev/null > "$B/make_lha.log" 2>&1 || { tail -30 "$B/make_lha.log" >&2; echo "build failed: $B/make_lha.log" >&2; exit 1; }
 # every binary carries a legal $VER: name version.revision (date)
 ver() { strings "$1" | sed -n 's/^\$VER: \([^ ]*\) \([0-9]*\.[0-9]*\) (\([0-9.]*\)).*/\2/p' | head -1; }
 for f in bsdsocket.library celaccel.library celdt.library celxad.library CelProbe CelInstall celeritasprobe celfs-handler celclip; do

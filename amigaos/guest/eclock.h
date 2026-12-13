@@ -11,11 +11,16 @@
 static struct TimerIFace *ec_ITimer;
 static struct TimeRequest *ec_tr;
 static struct MsgPort *ec_mp;
+static int ec_failed; /* the timer could not be opened: 0 from now on */
 
 static double eclock_now(void)
 {
     struct TimeRequest *tr = ec_tr;
     if (!ec_ITimer) {
+        if (ec_failed) {
+            return 0;
+        }
+        ec_failed = 1;
         struct MsgPort *mp = ec_mp = IExec->AllocSysObject(ASOT_PORT, NULL);
         tr = IExec->AllocSysObjectTags(ASOT_IOREQUEST, ASOIOR_Size, sizeof(struct TimeRequest),
                                        ASOIOR_ReplyPort, mp, TAG_DONE);
@@ -24,6 +29,10 @@ static double eclock_now(void)
             return 0;
         }
         ec_ITimer = (struct TimerIFace *)IExec->GetInterface((struct Library *)tr->Request.io_Device, "main", 1, NULL);
+        if (!ec_ITimer) {
+            return 0;
+        }
+        ec_failed = 0;
     }
     struct EClockVal ev;
     uint32 freq = ec_ITimer->ReadEClock(&ev);
