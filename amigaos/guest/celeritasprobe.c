@@ -45,7 +45,7 @@
 #include "celeritas_net.h"
 #include "eclock.h"
 
-#define VSTRING "celeritasprobe 1.4 (4.12.2026)"
+#define VSTRING "celeritasprobe 1.5 (13.12.2026)"
 static const char USED verstag[] = "$VER: " VSTRING;
 
 /* opened only when present (AmiSSL stubs and bsdsocket use these) */
@@ -122,6 +122,7 @@ static BOOL accel_info(void)
         return FALSE;
     }
     blk[CA_I_STATUS] = CA_REFUSED;
+    blk[CA_I_HOSTFEAT] = CA_I_LEN(CA_I_WORDS); /* the device writes no more */
     __asm__ volatile("sync" ::: "memory");
     ca_regs[CA_REG_INFO / 4] = (uint32)blk;
     __asm__ volatile("sync" ::: "memory");

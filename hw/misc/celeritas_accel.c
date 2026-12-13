@@ -702,6 +702,18 @@ static int env_bits(const char *name, int dflt, int lo)
 static void ca_hostinfo(CAState *s, CPUState *cpu, uint32_t va)
 {
     uint32_t w[CA_I_WORDS] = { 0 };
+    /* the guest's buffer size, if it says (CA_I_LEN) */
+    uint32_t len = CA_I_WORDS_V8;
+    if (!req_io(cpu, va, w, CA_I_HOSTFEAT + 1, false)) {
+        return;
+    }
+    if (CA_I_LEN_OK(w[CA_I_HOSTFEAT])) {
+        len = MIN(w[CA_I_HOSTFEAT] & 0xffff, CA_I_WORDS);
+    }
+    if (len <= CA_I_NAME) {
+        return; /* too small for the name: nothing written, status stays */
+    }
+    memset(w, 0, sizeof w);
     const char *e = getenv("CELERITAS_FS_SYNC");
     w[CA_I_STATUS] = CA_DONE;
     w[CA_I_HOSTFEAT] = (tcg_enabled() && env_on("CELERITAS_IDLE") ? CA_HF_IDLE : 0) |
@@ -726,8 +738,13 @@ static void ca_hostinfo(CAState *s, CPUState *cpu, uint32_t va)
     for (int i = 0; i < CA_I_NAMELEN / 4; i++) {
         w[CA_I_NAME + i] = ldl_be_p(name + 4 * i);
     }
-    req_io(cpu, va, w, CA_I_WORDS, true);
+    req_io(cpu, va, w, MIN(len, CA_I_WORDS), true);
 }
+
+/* every request goes through req_io's on-stack buffer of CA_B_WORDS */
+QEMU_BUILD_BUG_ON(CA_I_WORDS > CA_B_WORDS || CA_CL_WORDS > CA_B_WORDS || CA_CP_WORDS > CA_B_WORDS ||
+                  CA_FL_WORDS > CA_B_WORDS || CA_IM_WORDS > CA_B_WORDS || CA_RG_WORDS > CA_B_WORDS ||
+                  CA_XD_WORDS > CA_B_WORDS || CA_X_WORDS > CA_B_WORDS || CA_Z_WORDS > CA_B_WORDS);
 
 /* host datatypes: a picture probed or decoded (CA_REG_IMAGE) */
 static void ca_image(CAState *s, CPUState *cpu, uint32_t va)

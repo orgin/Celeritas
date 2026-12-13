@@ -394,6 +394,12 @@
 #define CA_I_ZLIB        (CA_I_IMAGES + 1)              /* version 7: zlib streams inflated */
 #define CA_I_XAD         (CA_I_ZLIB + 1)                /* version 8: archive streams decoded */
 #define CA_I_WORDS       (CA_I_XAD + 1)
+/* in CA_I_HOSTFEAT before the call: CA_I_LEN(n), the words the guest's
+   buffer has; the device writes no more. Without it (a guest from before
+   this field) it writes CA_I_WORDS_V8, the size up to device version 8 */
+#define CA_I_LEN(n)      (0x4c450000u | ((n) & 0xffff))
+#define CA_I_LEN_OK(w)   (((w) & 0xffff0000u) == 0x4c450000u)
+#define CA_I_WORDS_V8    (CA_I_XAD + 1)
 
 #define CA_HF_IDLE        (1u << 0) /* idle loops wait on the host (CELERITAS_IDLE) */
 #define CA_HF_FAST_SC     (1u << 1) /* fast system calls (CELERITAS_FAST_SC) */
