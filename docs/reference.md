@@ -38,7 +38,9 @@ The register layout is in `include/hw/misc/celeritas_accel.h`.
 
 Capabilities depend on the build: crypto needs libcrypto, pictures need
 libjpeg and libpng. The device reports what it has (`CA_REG_CAPS`), and the
-guest only uses what is reported.
+guest only uses what is reported. JPEG is decoded on the host only with
+libjpeg-turbo (any version): IJG libjpeg 7-9 upsamples and smooths otherwise
+than the datatype's libjpeg 6b, so with it every JPEG goes to the datatype.
 
 Exactness of the picture decoding: JPEG is decoded as AmigaOS 4's
 jpeg.datatype 53.7 does (libjpeg's exact integer IDCT, no fancy upsampling,

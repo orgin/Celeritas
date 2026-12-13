@@ -129,8 +129,43 @@ static int j_setup(struct jpeg_decompress_struct *d, CIInfo *info)
     }
 }
 
+/*
+ * A lossless JPEG (SOF3, SOF7): libjpeg-turbo 3 decodes it, the datatype's
+ * libjpeg 6b refuses it, so the host refuses it too. The marker segments
+ * up to the first frame header or scan are walked.
+ */
+static bool j_lossless(const uint8_t *p, size_t len)
+{
+    size_t i = 2; /* after SOI */
+    while (i + 4 <= len && p[i] == 0xff) {
+        uint8_t m = p[i + 1];
+        if (m == 0xff) { /* fill byte */
+            i++;
+            continue;
+        }
+        if (m == 0xc3 || m == 0xc7) {
+            return true;
+        }
+        if ((m >= 0xc0 && m <= 0xcf && m != 0xc4 && m != 0xc8 && m != 0xcc) || m == 0xda) {
+            return false; /* another frame header, or the scan */
+        }
+        i += 2 + ((size_t)p[i + 2] << 8 | p[i + 3]);
+    }
+    return false;
+}
+
 static int jpeg_run(const uint8_t *src, size_t len, CIInfo *info, uint8_t *dst, size_t dstlen)
 {
+#ifndef LIBJPEG_TURBO_VERSION
+    /*
+     * IJG libjpeg 7-9 (Homebrew's "jpeg") upsamples and smooths otherwise
+     * than the 6b in the datatype: pixel-exact only with libjpeg-turbo
+     */
+    return -1;
+#endif
+    if (j_lossless(src, len)) {
+        return -1;
+    }
     struct jpeg_decompress_struct d;
     struct jerr je;
     int rc = -1;
