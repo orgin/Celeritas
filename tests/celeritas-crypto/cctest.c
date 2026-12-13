@@ -289,6 +289,17 @@ static void bench(void)
     clock_gettime(CLOCK_MONOTONIC, &b);
     double s = (b.tv_sec - a.tv_sec) + (b.tv_nsec - a.tv_nsec) / 1e9;
     printf("AES-256-GCM, 16 KB calls: %.2f us each, %.0f MB/s\n", s * 1e6 / n, n * 16384.0 / s / 1e6);
+    /* GHASH alone: the host's (PCLMULQDQ, PMULL) against the bit-by-bit one */
+    for (int g = 0; g < 2; g++) {
+        int m = g ? 200 : 4000;
+        clock_gettime(CLOCK_MONOTONIC, &a);
+        for (int i = 0; i < m; i++) {
+            (g ? ccr_ghash_generic : ccr_ghash)(Xi, key, buf, sizeof buf);
+        }
+        clock_gettime(CLOCK_MONOTONIC, &b);
+        s = (b.tv_sec - a.tv_sec) + (b.tv_nsec - a.tv_nsec) / 1e9;
+        printf("GHASH %s: %.0f MB/s\n", g ? "bit by bit" : "host", m * 16384.0 / s / 1e6);
+    }
 }
 
 int main(int argc, char **argv)

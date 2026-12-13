@@ -1,7 +1,7 @@
 /*
  * Celeritas host crypto: AES-CTR and AES-GCM bulk work for the guest's TLS
  * and SSH libraries, done with the host's libcrypto (which picks AES-NI and
- * the like at run time) and a GHASH that uses PCLMULQDQ when the host CPU
+ * the like at run time) and a GHASH that uses PCLMULQDQ (x86-64) or PMULL (ARM64) when the host CPU
  * has it. See include/hw/misc/celeritas_crypto.h.
  *
  * Copyright (c) 2026 Celeritas contributors
@@ -127,6 +127,83 @@ void ccr_ghash(uint8_t Xi[16], const uint8_t H[16], const uint8_t *in, size_t le
     } else {
         ccr_ghash_generic(Xi, H, in, len);
     }
+}
+#elif defined(__aarch64__) && (defined(__GNUC__) || defined(__clang__)) && \
+    (defined(__linux__) || defined(__APPLE__))
+#include <arm_neon.h>
+#ifdef __linux__
+#include <sys/auxv.h>
+#endif
+#ifdef __clang__
+#define CCR_PMULL __attribute__((target("aes")))
+#else
+#define CCR_PMULL __attribute__((target("+crypto")))
+#endif
+
+/* 64 x 64 -> 128 carry-less (PMULL): *hi:*lo */
+CCR_PMULL static inline void clmul64(uint64_t a, uint64_t b, uint64_t *hi, uint64_t *lo)
+{
+    uint64x2_t r = vreinterpretq_u64_p128(vmull_p64((poly64_t)a, (poly64_t)b));
+    *lo = vgetq_lane_u64(r, 0);
+    *hi = vgetq_lane_u64(r, 1);
+}
+
+/*
+ * a * b in GF(2^128) on byte-reversed operands (each a 128-bit number
+ * ah:al), as gfmul above: the 256-bit carry-less product, shifted left one
+ * bit (the bit order is reflected), reduced by x^128 + x^7 + x^2 + x + 1
+ * (Intel's white paper, algorithm 5, in 64-bit halves).
+ */
+CCR_PMULL static void gfmul64(uint64_t ah, uint64_t al, uint64_t bh, uint64_t bl, uint64_t *rh, uint64_t *rl)
+{
+    uint64_t p0h, p0l, p1h, p1l, mah, mal, mbh, mbl;
+    clmul64(al, bl, &p0h, &p0l);
+    clmul64(ah, bh, &p1h, &p1l);
+    clmul64(al, bh, &mah, &mal);
+    clmul64(ah, bl, &mbh, &mbl);
+    uint64_t mh = mah ^ mbh, ml = mal ^ mbl;
+    /* X3:X2:X1:X0 = p1 << 128 ^ m << 64 ^ p0 */
+    uint64_t x0 = p0l, x1 = p0h ^ ml, x2 = p1l ^ mh, x3 = p1h;
+    /* << 1 */
+    x3 = x3 << 1 | x2 >> 63;
+    x2 = x2 << 1 | x1 >> 63;
+    x1 = x1 << 1 | x0 >> 63;
+    x0 <<= 1;
+    /* reduction */
+    uint64_t d = x1 ^ (x0 << 63) ^ (x0 << 62) ^ (x0 << 57);
+    uint64_t e1 = d >> 1, e0 = x0 >> 1 | d << 63;
+    uint64_t f1 = d >> 2, f0 = x0 >> 2 | d << 62;
+    uint64_t g1 = d >> 7, g0 = x0 >> 7 | d << 57;
+    *rh = x3 ^ d ^ e1 ^ f1 ^ g1;
+    *rl = x2 ^ x0 ^ e0 ^ f0 ^ g0;
+}
+
+static int have_pmull(void)
+{
+#ifdef __APPLE__
+    return 1; /* every Apple Silicon CPU has it */
+#else
+    static int have = -1;
+    if (have < 0) {
+        have = (getauxval(AT_HWCAP) & HWCAP_PMULL) != 0;
+    }
+    return have;
+#endif
+}
+
+void ccr_ghash(uint8_t Xi[16], const uint8_t H[16], const uint8_t *in, size_t len)
+{
+    if (!have_pmull()) {
+        ccr_ghash_generic(Xi, H, in, len);
+        return;
+    }
+    uint64_t xh = ld64(Xi), xl = ld64(Xi + 8);
+    const uint64_t hh = ld64(H), hl = ld64(H + 8);
+    for (size_t off = 0; off + 16 <= len; off += 16) {
+        gfmul64(xh ^ ld64(in + off), xl ^ ld64(in + off + 8), hh, hl, &xh, &xl);
+    }
+    st64(Xi, xh);
+    st64(Xi + 8, xl);
 }
 #else
 void ccr_ghash(uint8_t Xi[16], const uint8_t H[16], const uint8_t *in, size_t len)
