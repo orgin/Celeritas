@@ -48,10 +48,18 @@ int cim_available(void)
 
 /* ---- JPEG ---- */
 
+/*
+ * The decoders' error paths longjmp back to the setjmp in jpeg_run and
+ * png_run. Local variables changed after setjmp are indeterminate there
+ * (C11 7.13.2.1) unless volatile: at -O2 the error path saw NULL and
+ * leaked each buffer. The buffers allocated during a decode are kept in
+ * these volatile fields, and both paths free them from there.
+ */
 struct jerr {
     struct jpeg_error_mgr mgr;
     jmp_buf jb;
     bool warned;
+    JSAMPROW volatile row; /* CMYK scanline */
 };
 
 static void j_error_exit(j_common_ptr c)
@@ -125,7 +133,6 @@ static int jpeg_run(const uint8_t *src, size_t len, CIInfo *info, uint8_t *dst, 
 {
     struct jpeg_decompress_struct d;
     struct jerr je;
-    JSAMPROW row = NULL;
     int rc = -1;
     memset(&d, 0, sizeof d);
     d.err = jpeg_std_error(&je.mgr);
@@ -133,8 +140,9 @@ static int jpeg_run(const uint8_t *src, size_t len, CIInfo *info, uint8_t *dst, 
     je.mgr.emit_message = j_emit;
     je.mgr.output_message = j_output;
     je.warned = false;
+    je.row = NULL;
     if (setjmp(je.jb)) {
-        g_free(row);
+        g_free(je.row);
         jpeg_destroy_decompress(&d);
         return -1;
     }
@@ -157,8 +165,12 @@ static int jpeg_run(const uint8_t *src, size_t len, CIInfo *info, uint8_t *dst, 
     }
     bool cmyk = d.out_color_space == JCS_CMYK;
     if (cmyk) {
-        row = g_malloc((size_t)info->w * 4);
+        je.row = g_try_malloc((size_t)info->w * 4);
+        if (!je.row) {
+            goto out;
+        }
     }
+    JSAMPROW row = je.row;
     while (d.output_scanline < d.output_height) {
         uint8_t *out = dst + (size_t)d.output_scanline * info->w * bpp;
         JSAMPROW r = cmyk ? row : out;
@@ -178,7 +190,7 @@ static int jpeg_run(const uint8_t *src, size_t len, CIInfo *info, uint8_t *dst, 
     jpeg_finish_decompress(&d);
     rc = je.warned ? -1 : 0;
 out:
-    g_free(row);
+    g_free(je.row);
     jpeg_destroy_decompress(&d);
     return rc;
 }
@@ -190,6 +202,8 @@ struct pread {
     size_t len, pos;
     bool warned;
     jmp_buf jb;
+    png_bytep *volatile rows; /* row pointers */
+    uint8_t *volatile tmp;    /* grey+alpha rows before conversion */
 };
 
 static void p_read(png_structp p, png_bytep out, png_size_t n)
@@ -218,19 +232,17 @@ static int png_run(const uint8_t *src, size_t len, CIInfo *info, uint8_t *dst, s
     if (len < 8 || memcmp(src, sig, 8)) {
         return -1;
     }
-    struct pread r = { src, len, 0, false };
+    struct pread r = { .src = src, .len = len };
     png_structp p = png_create_read_struct(PNG_LIBPNG_VER_STRING, &r, p_error, p_warning);
     png_infop pi = p ? png_create_info_struct(p) : NULL;
-    png_bytep *rows = NULL;
-    uint8_t *tmp = NULL;
     int rc = -1;
     if (!pi) {
         png_destroy_read_struct(&p, NULL, NULL);
         return -1;
     }
     if (setjmp(r.jb)) {
-        g_free(rows);
-        g_free(tmp);
+        g_free(r.rows);
+        g_free(r.tmp);
         png_destroy_read_struct(&p, &pi, NULL);
         return -1;
     }
@@ -369,10 +381,17 @@ static int png_run(const uint8_t *src, size_t len, CIInfo *info, uint8_t *dst, s
     }
     png_set_interlace_handling(p);
     png_read_update_info(p, pi);
-    rows = g_new(png_bytep, h);
+    png_bytep *rows = r.rows = g_try_new(png_bytep, h);
+    if (!rows) {
+        goto out;
+    }
+    uint8_t *tmp = NULL;
     if (grey_alpha) {
         /* libpng gives grey, alpha: the datatype's ARGB has R = G = B = grey */
-        tmp = g_malloc((size_t)w * h * 2);
+        tmp = r.tmp = g_try_malloc((size_t)w * h * 2);
+        if (!tmp) {
+            goto out;
+        }
         for (png_uint_32 y = 0; y < h; y++) {
             rows[y] = tmp + (size_t)y * w * 2;
         }
@@ -397,8 +416,8 @@ static int png_run(const uint8_t *src, size_t len, CIInfo *info, uint8_t *dst, s
     }
     rc = r.warned ? -1 : 0;
 out:
-    g_free(rows);
-    g_free(tmp);
+    g_free(r.rows);
+    g_free(r.tmp);
     png_destroy_read_struct(&p, &pi, NULL);
     return rc;
 }
