@@ -78,7 +78,16 @@ Version strings follow the Amiga style guide: `$VER: name version.revision
 
 ## Host tests
 
-Run from the tree's root.
+The tests that need no guest and no input files run with
+
+```
+meson test -C build --suite celeritas
+```
+
+c2dtest, tbtest, ffserror, ffshostile, xadbudget, cctest (with libcrypto),
+cimleak (with libjpeg and libpng), lfscvt (x86-64 hosts), and hftest,
+vfptest and vinttest (against the build's own ppc-softmmu objects).
+A plain build does not build them. By hand, from the tree's root:
 
 | Test | Build and run | Checks |
 | --- | --- | --- |

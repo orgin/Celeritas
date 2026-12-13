@@ -56,8 +56,8 @@ int main(void)
     uint32_t a = cxa_open(1, CA_XM_DEFLATE, 0, 64 * mb), b = cxa_open(1, CA_XM_DEFLATE, 0, 64 * mb);
     uint32_t c = cxa_open(1, CA_XM_DEFLATE, 0, 64 * mb);
     uint8_t *big = calloc(1, 8 * mb);
-    int fed = 0, i;
-    for (i = 0; i < 64 && cxa_feed(c, big, 8 * mb) == 0; i++) {
+    int fed = 0;
+    for (int i = 0; i < 64 && cxa_feed(c, big, 8 * mb) == 0; i++) {
         fed++;
     }
     printf("     (%d x 8 MB fed)\n", fed);

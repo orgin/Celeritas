@@ -4548,6 +4548,7 @@ subdir('pyvenv')
 # Tests are disabled on emscripten because they rely on host features that aren't
 # supported by emscripten (e.g. fork and unix socket).
 if host_os != 'emscripten'
+  subdir('tests') # Celeritas host tests (--suite celeritas)
 endif
 if gtk.found()
 endif
