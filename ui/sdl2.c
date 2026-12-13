@@ -93,6 +93,12 @@ static uint32_t sdl2_display_refresh(struct sdl2_console *scon)
     if (idx < 0 || SDL_GetCurrentDisplayMode(idx, &mode) != 0 || mode.refresh_rate <= 0) {
         return 0;
     }
+    /* SDL2 gives whole Hz, rounded down on Windows and X11: the NTSC-style
+       rates (60/1.001 and its multiples) come as 23, 29, 59, 119, 143 */
+    switch (mode.refresh_rate) {
+    case 23: case 29: case 59: case 119: case 143:
+        return (uint32_t)(((uint64_t)mode.refresh_rate + 1) * 1000000 / 1001);
+    }
     return (uint32_t)mode.refresh_rate * 1000;
 }
 
@@ -671,7 +677,7 @@ static void handle_windowevent(SDL_Event *ev)
         sdl2_redraw(scon);
         break;
     case SDL_WINDOWEVENT_FOCUS_GAINED:
-        sdl2_clipboard_check(); /* text copied on the host meanwhile */
+        sdl2_clipboard_focus(); /* text copied on the host meanwhile */
         /* fall through */
     case SDL_WINDOWEVENT_ENTER:
         if (!gui_grab && (qemu_input_is_absolute(scon->dcl.con) || absolute_enabled)) {

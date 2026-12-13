@@ -202,6 +202,7 @@ diagnosis.
 | `CELERITAS_NET_NODELAY=0` | TCP_NODELAY on `celeritas-net` sockets (on by default; the guest can still change it per socket) |
 | `CELERITAS_NET_SPIN_US=n` | (not on/off) how long `celeritas-net` waits for a fast reply before using an interrupt, default 200 µs; 0 never waits |
 | `CELERITAS_FS_SYNC=1` | (off by default) commit `celeritas-fs` writes at once instead of in the background |
+| `CELERITAS_ECOQOS=1` | (off by default) Windows 11: let Windows move a background QEMU to efficiency cores at low clocks (EcoQoS) |
 | `CELERITAS_EGL_FULL_READBACK=1` | (off by default) egl-headless reads the whole screen after every flush, as standard QEMU |
 
 ### Statistics and diagnosis (off by default)

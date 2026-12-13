@@ -63,6 +63,7 @@ void sdl2_poll_events(struct sdl2_console *scon);
 void sdl2_clipboard_init(void);
 void sdl2_clipboard_check(void);
 void sdl2_clipboard_poll(void);
+void sdl2_clipboard_focus(void);
 
 void sdl2_process_key(struct sdl2_console *scon,
                       SDL_KeyboardEvent *ev);

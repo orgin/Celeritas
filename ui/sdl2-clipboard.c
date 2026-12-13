@@ -63,6 +63,18 @@ void sdl2_clipboard_check(void)
     SDL_free(text);
 }
 
+/* the window got the focus: the host clipboard read again, unless Windows'
+   sequence number says it has not changed since we last read it */
+void sdl2_clipboard_focus(void)
+{
+#ifdef _WIN32
+    if (sdl2_cb_on && GetClipboardSequenceNumber() == sdl2_cb_winseq) {
+        return;
+    }
+#endif
+    sdl2_clipboard_check();
+}
+
 void sdl2_clipboard_poll(void)
 {
 #ifdef _WIN32

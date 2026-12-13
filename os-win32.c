@@ -64,15 +64,25 @@ typedef struct {
 
 #define CELERITAS_PROCESS_POWER_THROTTLING 4             /* ProcessPowerThrottling */
 #define CELERITAS_POWER_THROTTLING_VERSION 1
+#define CELERITAS_POWER_THROTTLING_EXECUTION_SPEED 0x1
 #define CELERITAS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION 0x4
 
+/*
+ * Windows 11 throttles a background or minimised process: a coarser timer
+ * (opted out here, as QEMU's timers need it) and EcoQoS, which moves it to
+ * efficiency cores at low clocks (opted out too: a guest that compiles
+ * while its window is behind others keeps its speed).
+ * CELERITAS_ECOQOS=1 leaves EcoQoS to Windows.
+ */
 static void os_keep_timer_resolution(void)
 {
     typedef BOOL (WINAPI *SetProcessInformationFn)(HANDLE, int, LPVOID, DWORD);
+    const char *eco = getenv("CELERITAS_ECOQOS");
     CeleritasPowerThrottlingState state = {
         .Version = CELERITAS_POWER_THROTTLING_VERSION,
-        .ControlMask = CELERITAS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION,
-        .StateMask = 0,
+        .ControlMask = CELERITAS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION |
+                       (eco && *eco == '1' ? 0 : CELERITAS_POWER_THROTTLING_EXECUTION_SPEED),
+        .StateMask = 0, /* controlled bits off: not throttled */
     };
     SetProcessInformationFn set_info = (SetProcessInformationFn)
         GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetProcessInformation");
