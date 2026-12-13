@@ -29,8 +29,13 @@ static void expect(bool ok, const char *what)
 int main(void)
 {
     /* 64 MB outputs at most, 256 MB for all sessions together */
+#ifdef _WIN32 /* no setenv there */
+    _putenv("CELERITAS_XAD_MAXMB=64");
+    _putenv("CELERITAS_XAD_BUDGETMB=256");
+#else
     setenv("CELERITAS_XAD_MAXMB", "64", 1);
     setenv("CELERITAS_XAD_BUDGETMB", "256", 1);
+#endif
     const uint64_t mb = 1u << 20;
     uint32_t id[CXA_SESSIONS];
     int opened = 0;
