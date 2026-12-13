@@ -355,9 +355,19 @@ static void ca_drop(struct CARegion2D *g)
     g->r.size = 0;
 }
 
+/*
+ * The archive sessions, their memory budget and the decoder's coroutine
+ * state are global, and the BAR is lockless: one request at a time, also
+ * with more than one vCPU (guest_rw does not leave by longjmp)
+ */
+static QemuMutex ca_xad_lock;
+
 static void ca_drop_all(CAState *s)
 {
-    cxa_reset(); /* archive sessions: host memory of the old boot */
+    /* archive sessions: host memory of the old boot */
+    qemu_mutex_lock(&ca_xad_lock);
+    cxa_reset();
+    qemu_mutex_unlock(&ca_xad_lock);
     for (int i = 0; i < CA_REGIONS; i++) {
         ca_drop(&s->reg[i]);
     }
@@ -770,7 +780,16 @@ static void ca_zlib(CAState *s, CPUState *cpu, uint32_t va)
 /* archive streams decoded on the host (CA_REG_XAD), for celxad.library */
 #define CA_XAD_SLICE_NS 5000000 /* one DECODE request holds the guest CPU at most this long */
 
+static void ca_xad_locked(CAState *s, CPUState *cpu, uint32_t va);
+
 static void ca_xad(CAState *s, CPUState *cpu, uint32_t va)
+{
+    qemu_mutex_lock(&ca_xad_lock);
+    ca_xad_locked(s, cpu, va);
+    qemu_mutex_unlock(&ca_xad_lock);
+}
+
+static void ca_xad_locked(CAState *s, CPUState *cpu, uint32_t va)
 {
     uint32_t m[CA_XD_WORDS];
     if (!req_io(cpu, va, m, CA_XD_WORDS, false)) {
@@ -1025,6 +1044,11 @@ static const MemoryRegionOps ca_ops = {
 static void ca_realize(PCIDevice *dev, Error **errp)
 {
     CAState *s = CELERITAS_ACCEL(dev);
+    static bool xad_lock_ready;
+    if (!xad_lock_ready) {
+        qemu_mutex_init(&ca_xad_lock);
+        xad_lock_ready = true;
+    }
     memory_region_init_io(&s->mmio, OBJECT(s), &ca_ops, s, "celeritas-accel", 0x1000);
     /* copies and blits touch only guest RAM (and the vCPU's own soft TLB):
        no BQL, so they do not wait for the main thread's work (virgl) */

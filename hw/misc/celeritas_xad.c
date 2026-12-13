@@ -31,6 +31,12 @@
 #define g_try_malloc malloc
 #define g_free free
 #define g_new0(t, n) ((t *)calloc((n), sizeof(t)))
+#ifndef MIN
+#define MIN(a, b) ((a) < (b) ? (a) : (b))
+#endif
+#ifndef MAX
+#define MAX(a, b) ((a) > (b) ? (a) : (b))
+#endif
 #else
 #include "qemu/osdep.h"
 #include "qemu/coroutine.h"
@@ -903,8 +909,16 @@ int cxa_unlzx_runs(const uint8_t *in, size_t inlen, uint8_t *out, size_t outlen,
         } while (!err && win < end && (int64_t)d->inpos - rb < LZX_REFILL);
         d->length -= (int32_t)(pos - start);
         if (runs) {
+            /* a run ends at a block end at the latest: real archives have
+               blocks of kilobytes; one run per few bytes is a crafted
+               stream (8 bytes of host memory per run) */
+            size_t lim = outlen / 64 + 4096; /* runs_room() counts this many */
+            if (n >= lim) {
+                err = -1;
+                break;
+            }
             if (n == cap) {
-                cap = cap ? cap * 2 : 256;
+                cap = MIN(cap ? cap * 2 : 256, lim);
                 uint64_t *nr = g_try_malloc(cap * sizeof *nr);
                 if (!nr) {
                     err = -1;
@@ -969,6 +983,39 @@ static uint64_t max_size(void)
     return m;
 }
 
+/*
+ * Host memory of all sessions together (output and input buffers): a
+ * guest that opens every session at the largest size, or feeds bombs,
+ * must not push the host into swap or the OOM killer. Past the budget,
+ * OPEN and FEED are refused and the client decodes on the guest.
+ * CELERITAS_XAD_BUDGETMB, default twice the largest output plus 256 MB.
+ */
+static uint64_t xad_used;
+
+static uint64_t budget(void)
+{
+    static uint64_t b;
+    if (!b) {
+        const char *e = getenv("CELERITAS_XAD_BUDGETMB");
+        b = e && atoi(e) > 0 ? (uint64_t)atoi(e) << 20 : 2 * max_size() + (256u << 20);
+    }
+    return b;
+}
+
+/* the packed input a session may hold: the largest any compressor makes
+   of this output (stored data plus block overhead), with room for tiny
+   members; past that the stream is not a real archive's */
+static uint64_t max_input(const CXSession *s)
+{
+    return MIN(s->size * 2 + (64u << 10), max_size() + (1u << 20));
+}
+
+/* LZX: the most run ends a session records (cxa_unlzx_runs' cap) */
+static uint64_t runs_room(uint32_t method, uint64_t size)
+{
+    return method == CA_XM_LZX ? (size / 64 + 4096) * sizeof(uint64_t) : 0;
+}
+
 static CXSession *get(uint32_t id)
 {
     return id >= 1 && id <= CXA_SESSIONS && sess[id - 1].used ? &sess[id - 1] : NULL;
@@ -976,7 +1023,8 @@ static CXSession *get(uint32_t id)
 
 uint32_t cxa_open(uint32_t owner, uint32_t method, uint32_t param, uint64_t size)
 {
-    if (method < CA_XM_DEFLATE || method > CA_XM_LZX || size == 0 || size > max_size()) {
+    if (method < CA_XM_DEFLATE || method > CA_XM_LZX || size == 0 || size > max_size() ||
+        size + runs_room(method, size) > budget() - xad_used) {
         return 0;
     }
     for (uint32_t i = 0; i < CXA_SESSIONS; i++) {
@@ -985,6 +1033,7 @@ uint32_t cxa_open(uint32_t owner, uint32_t method, uint32_t param, uint64_t size
             if (!out) {
                 return 0;
             }
+            xad_used += size + runs_room(method, size);
             memset(&sess[i], 0, sizeof sess[i]);
             sess[i].used = true;
             sess[i].owner = owner;
@@ -1005,13 +1054,15 @@ int cxa_feed(uint32_t id, const uint8_t *p, size_t n)
 #ifndef CXA_STANDALONE
         || s->co
 #endif
-        || s->inlen + n > max_size() + (1u << 20)) {
+        || n > max_input(s) || s->inlen > max_input(s) - n) {
         return -1;
     }
     if (s->inlen + n > s->incap) {
-        size_t cap = s->incap ? s->incap : (1u << 20);
-        while (cap < s->inlen + n) {
-            cap *= 2;
+        /* grow by half (feeds come in pieces), never past the input limit */
+        uint64_t want = s->inlen + n, cap = MAX(want, MIN(s->incap + s->incap / 2, max_input(s)));
+        cap = MAX(cap, MIN(64u << 10, max_input(s)));
+        if (cap - s->incap > budget() - xad_used) {
+            return -1;
         }
         uint8_t *b = g_try_malloc(cap);
         if (!b) {
@@ -1022,6 +1073,7 @@ int cxa_feed(uint32_t id, const uint8_t *p, size_t n)
         }
         g_free(s->in);
         s->in = b;
+        xad_used += cap - s->incap;
         s->incap = cap;
     }
     memcpy(s->in + s->inlen, p, n);
@@ -1140,6 +1192,7 @@ void cxa_close(uint32_t id)
     g_free(s->in);
     g_free(s->out);
     g_free(s->runs);
+    xad_used -= s->size + s->incap + runs_room(s->method, s->size);
     memset(s, 0, sizeof *s);
 }
 
