@@ -458,6 +458,7 @@ static bool req_io(CPUState *cpu, uint32_t va, uint32_t *w, int n, bool out)
     }
     req_slow = true;
     uint32_t t[CA_B_WORDS];
+    assert(n <= CA_B_WORDS);
     if (out) {
         for (int i = 0; i < n; i++) {
             t[i] = cpu_to_be32(w[i]);
@@ -979,7 +980,8 @@ static void ca_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
     }
     uint32_t w[CA_CP_WORDS], dest, src, len;
     /* the request block (on the guest's stack): through the soft TLB when
-       it is RAM within one page, else the debug way */
+       it is RAM within one page, else the debug way after the guest's own
+       permission check (req_io) */
     uint8_t *blk = NULL;
     int mmu_idx = cpu_mmu_index(cpu, false);
     if (use_tlb() && (val & (qemu_target_page_size() - 1)) + sizeof w <= qemu_target_page_size()) {
@@ -990,20 +992,19 @@ static void ca_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
         src = ldl_be_p(blk + 4 * CA_CP_SRC);
         len = ldl_be_p(blk + 4 * CA_CP_LEN);
     } else {
-        if (cpu_memory_rw_debug(cpu, val, w, sizeof w, false)) {
+        if (!req_io(cpu, val, w, CA_CP_WORDS, false)) {
             return;
         }
-        dest = be32_to_cpu(w[CA_CP_DEST]);
-        src = be32_to_cpu(w[CA_CP_SRC]);
-        len = be32_to_cpu(w[CA_CP_LEN]);
+        dest = w[CA_CP_DEST];
+        src = w[CA_CP_SRC];
+        len = w[CA_CP_LEN];
     }
     bool ok = ca_copy(s, cpu, dest, src, len);
     uint32_t st = ok ? CA_DONE : CA_REFUSED;
     if (blk) {
         stl_be_p(blk + 4 * CA_CP_STATUS, st);
     } else {
-        st = cpu_to_be32(st);
-        cpu_memory_rw_debug(cpu, val + 4 * CA_CP_STATUS, &st, 4, true);
+        req_io(cpu, val + 4 * CA_CP_STATUS, &st, 1, true);
     }
     if (ok) {
         s->copies++;
