@@ -677,9 +677,13 @@ static bool fm_fault(uintptr_t addr, bool is_wr, uintptr_t *rip,
      * the guest translation refuses) goes back to the soft TLB: device
      * pages after a few faults, any other reason after a few more
      */
-    /* atomic: vCPUs running the same block count on the same site */
+    /*
+     * atomic: vCPUs running the same block count on the same site. The
+     * site table lies in the code buffer: with split-wx its execute view
+     * (tb->tc.ptr) is read-only, so the count goes through the writable view
+     */
     uint32_t inc = device ? FM_PATCH_SLOW / FM_PATCH_AFTER : 1;
-    uint32_t was = qatomic_fetch_add(&e[3], inc);
+    uint32_t was = qatomic_fetch_add((uint32_t *)tcg_splitwx_to_rw(&e[3]), inc);
     if (was) {
         st.repeat++;   /* this site took the slow path before */
     }
@@ -713,8 +717,8 @@ other:
                          tb ? (uintptr_t)tb->tc.ptr : 0, tb ? tb->fm_nsites : -1,
                          why == 3 ? ((uint32_t *)((uintptr_t)tb->tc.ptr + tb->fm_sites))[0] : 0,
                          why == 3 ? ((uint32_t *)((uintptr_t)tb->tc.ptr + tb->fm_sites))[1] : 0,
-                         why == 3 ? ((uint32_t *)((uintptr_t)tb->tc.ptr + tb->fm_sites))[6] : 0,
-                         why == 3 ? ((uint32_t *)((uintptr_t)tb->tc.ptr + tb->fm_sites))[7] : 0);
+                         why == 3 && tb->fm_nsites > 1 ? ((uint32_t *)((uintptr_t)tb->tc.ptr + tb->fm_sites))[6] : 0,
+                         why == 3 && tb->fm_nsites > 1 ? ((uint32_t *)((uintptr_t)tb->tc.ptr + tb->fm_sites))[7] : 0);
         if (write(2, msg, n) < 0) {
             /* nothing to do */
         }
