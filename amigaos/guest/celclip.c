@@ -265,6 +265,7 @@ static uint8 *read_clip(struct IOClipReq *io, uint32 *len, int32 *clipid)
         get32(hdr + 8) == ID_FTXT) {
         size = get32(hdr + 4);
         uint32 left = size >= 4 ? size - 4 : 0;
+        uint32 room = left; /* raw's bytes, past its NUL */
         if (left <= 4 * CA_CL_MAX) {
             raw = IExec->AllocVecTags(left + 1, AVT_Type, MEMF_PRIVATE, TAG_DONE);
         }
@@ -278,7 +279,9 @@ static uint8 *read_clip(struct IOClipReq *io, uint32 *len, int32 *clipid)
             }
             uint32 id = get32(ch), cl = get32(ch + 4), pad = cl & 1;
             left -= 8;
-            if (cl + pad > left) {
+            /* a chunk longer than what is left of the FORM (any writer can
+               put 0xFFFFFFFF there: cl + pad must not wrap) ends it */
+            if (cl > left || pad > left - cl) {
                 cl = left;
                 pad = 0;
             }
@@ -290,10 +293,11 @@ static uint8 *read_clip(struct IOClipReq *io, uint32 *len, int32 *clipid)
             if (take && cl) {
                 io->io_Command = CMD_READ;
                 io->io_Data = (STRPTR)raw + total;
-                io->io_Length = cl;
+                io->io_Length = cl <= room - total ? cl : room - total;
                 IExec->DoIO((struct IORequest *)io);
-                total += io->io_Actual;
-                io->io_Offset += cl - io->io_Actual;
+                uint32 got = io->io_Actual <= io->io_Length ? io->io_Actual : io->io_Length;
+                total += got;
+                io->io_Offset += cl - got;
             } else {
                 io->io_Offset += cl;
             }
