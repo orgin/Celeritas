@@ -398,6 +398,7 @@ static int virtio_pci_ioeventfd_assign(DeviceState *d, EventNotifier *notifier,
                a vCPU stays in an RCU read section while it runs guest code,
                and this runs under the BQL */
             qatomic_xchg(&proxy->cel_notify[n], NULL);
+            smp_mb__after_rmw(); /* the RMW before the load (atomic.h) */
             while (qatomic_read(&proxy->cel_notify_inflight)) {
                 cpu_relax();
             }
@@ -1811,6 +1812,7 @@ static void virtio_pci_notify_write(void *opaque, hwaddr addr,
             /* seq-cst inc before the load; the remover's xchg before its
                load of the counter: one of the two sees the other */
             qatomic_inc(&proxy->cel_notify_inflight);
+            smp_mb__after_rmw(); /* free on x86; the rule of atomic.h elsewhere */
             EventNotifier *e = qatomic_read(&proxy->cel_notify[queue]);
             if (e) {
                 event_notifier_set(e);
