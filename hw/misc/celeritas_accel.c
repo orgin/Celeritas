@@ -34,6 +34,7 @@
 #include "qemu/rcu.h"
 #include "qemu/timer.h"
 #include "qemu/atomic.h"
+#include "qemu/seqlock.h"
 
 #define TYPE_CELERITAS_ACCEL "celeritas-accel"
 #define CA_REGIONS 8
@@ -41,17 +42,24 @@ OBJECT_DECLARE_SIMPLE_TYPE(CAState, CELERITAS_ACCEL)
 
 struct CAState {
     PCIDevice parent_obj;
-    MemoryRegion mmio;      /* BAR0: COPY, BLIT and the read-only registers, without the BQL */
+    MemoryRegion mmio;      /* BAR0: COPY, BLIT, CRYPTO, IMAGE, ZLIB, XAD, INFO and the
+                               read-only registers, without the BQL */
     MemoryRegion mmio_reg;  /* REGION, under the BQL (over mmio) */
     MemoryRegion mmio_clip; /* CLIP and CLIPSEQ, under the BQL (over mmio) */
     uint64_t copies, refused, bytes, slow, fills;
     /* host 2D: board memories (regions), see celeritas_accel.h */
+    /*
+     * Changed under the BQL (region register, memory listener, reset),
+     * read by blits without it: a blit copies one under 'seq' and works
+     * on the copy, so a region removed meanwhile cannot tear it
+     */
     struct CARegion2D {
         C2DRegion r;
         MemoryRegion *mr;   /* its memory region (not referenced: the listener drops it) */
         ram_addr_t ram;     /* its ram address (dirty marking) */
-        bool valid;         /* read without the BQL (qatomic) */
+        bool valid;
         struct CAState *s;
+        QemuSeqLock seq;
     } reg[CA_REGIONS];
     MemoryListener listener;
     uint64_t blits, blit_refused;
@@ -349,10 +357,12 @@ static int c2d_read(void *opaque, uint32_t va, uint8_t *buf, uint32_t len)
 
 static void ca_drop(struct CARegion2D *g)
 {
-    qatomic_set(&g->valid, false);
+    seqlock_write_begin(&g->seq);
+    g->valid = false;
     g->mr = NULL;
     g->r.mem = NULL;
     g->r.size = 0;
+    seqlock_write_end(&g->seq);
 }
 
 /*
@@ -422,6 +432,7 @@ static bool ca_set_region(CAState *s, CPUState *cpu, uint32_t va, uint32_t size)
         memory_region_get_ram_addr(mr) == RAM_ADDR_INVALID) {
         return false;
     }
+    seqlock_write_begin(&g->seq);
     g->s = s;
     g->mr = mr;
     g->ram = memory_region_get_ram_addr(mr) + xlat;
@@ -430,9 +441,8 @@ static bool ca_set_region(CAState *s, CPUState *cpu, uint32_t va, uint32_t size)
     g->r.size = size;
     g->r.read = c2d_read;
     g->r.dirty = c2d_dirty;
-    g->r.opaque = g;
-    smp_wmb();
-    qatomic_set(&g->valid, true);
+    g->valid = true;
+    seqlock_write_end(&g->seq);
     return true;
 }
 
@@ -502,16 +512,24 @@ static void ca_blit(CAState *s, CPUState *cpu, uint32_t va)
     if ((b[CA_B_OP] & 0xff) == CA_OP_NOP) {
         rc = 0;
     } else {
+        /* RCU keeps the region's RAM and MemoryRegion while the blit runs */
         RCU_READ_LOCK_GUARD();
         /* the region holding the destination; sources must lie in it too */
         for (int i = 0; i < CA_REGIONS; i++) {
-            struct CARegion2D *g = &s->reg[i];
-            if (qatomic_read(&g->valid)) {
-                smp_rmb();
-                if (b[CA_B_DST] - g->r.base < g->r.size) {
-                    rc = c2d_run(&g->r, b);
-                    break;
-                }
+            struct CARegion2D *g = &s->reg[i], loc;
+            unsigned sq;
+            do {
+                sq = seqlock_read_begin(&g->seq);
+                loc.r = g->r;
+                loc.mr = g->mr;
+                loc.ram = g->ram;
+                loc.valid = g->valid;
+                loc.s = g->s;
+            } while (seqlock_read_retry(&g->seq, sq));
+            if (loc.valid && b[CA_B_DST] - loc.r.base < loc.r.size) {
+                loc.r.opaque = &loc; /* c2d_dirty: this copy's mr and ram */
+                rc = c2d_run(&loc.r, b);
+                break;
             }
         }
     }
@@ -1049,9 +1067,17 @@ static void ca_realize(PCIDevice *dev, Error **errp)
         qemu_mutex_init(&ca_xad_lock);
         xad_lock_ready = true;
     }
+    for (int i = 0; i < CA_REGIONS; i++) {
+        seqlock_init(&s->reg[i].seq);
+    }
     memory_region_init_io(&s->mmio, OBJECT(s), &ca_ops, s, "celeritas-accel", 0x1000);
-    /* copies and blits touch only guest RAM (and the vCPU's own soft TLB):
-       no BQL, so they do not wait for the main thread's work (virgl) */
+    /*
+     * No BQL for BAR0's requests, so they do not wait for the main
+     * thread's work (virgl). They touch guest RAM through the vCPU's own
+     * soft TLB, host state of their own (XAD sessions: ca_xad_lock) and
+     * the 2D regions (copied under their seqlock); what the main thread
+     * changes (regions, reset) it changes under those
+     */
     memory_region_enable_lockless_io(&s->mmio);
     memory_region_init_io(&s->mmio_reg, OBJECT(s), &ca_reg_ops, s, "celeritas-accel-region", 4);
     memory_region_add_subregion_overlap(&s->mmio, CA_REG_REGION, &s->mmio_reg, 1);
