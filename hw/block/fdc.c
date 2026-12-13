@@ -1516,7 +1516,7 @@ static void fdctrl_stop_pio_transfer(FDCtrl *fdctrl)
         fdctrl_stop_transfer(fdctrl, 0x00, 0x00, 0x00);
         return;
     }
-    fdctrl->status0 &= ~FD_SR0_RDYCHG;
+    fdctrl->status0 &= ~(FD_SR0_RDYCHG | FD_SR0_SEEK); /* SE: from an unsensed seek, never a read or write result */
     fdctrl_stop_transfer(fdctrl, FD_SR0_ABNTERM, FD_SR1_EC, 0x00);
     if (FD_MULTI_TRACK(fdctrl->data_state) && cur_drv->head == 0) {
         fdctrl->fifo[4] = 1;

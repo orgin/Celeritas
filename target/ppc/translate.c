@@ -1996,7 +1996,7 @@ static inline void gen_op_arith_divw(DisasContext *ctx, TCGv ret,
             tcg_gen_extu_i32_tl(cpu_ov32, t2);
         }
         gen_so_written(cel_ctx);
-    tcg_gen_or_tl(cpu_so, cpu_so, cpu_ov);
+        tcg_gen_or_tl(cpu_so, cpu_so, cpu_ov);
     }
 
     if (unlikely(compute_rc0)) {
@@ -2037,7 +2037,7 @@ static inline void gen_op_arith_divd(DisasContext *ctx, TCGv ret,
             tcg_gen_mov_tl(cpu_ov32, t2);
         }
         gen_so_written(cel_ctx);
-    tcg_gen_or_tl(cpu_so, cpu_so, cpu_ov);
+        tcg_gen_or_tl(cpu_so, cpu_so, cpu_ov);
     }
 
     if (unlikely(compute_rc0)) {

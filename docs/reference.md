@@ -199,7 +199,7 @@ diagnosis.
 | `CELERITAS_IMAGE=0` | picture decoding (`celeritas-accel` reports none) |
 | `CELERITAS_XAD=0` | archive decoding (`celeritas-accel` reports none) |
 | `CELERITAS_ZLIB=0` | zlib decompression (`celeritas-accel` reports none) |
-| `CELERITAS_CLIPBOARD=0` | the shared clipboard: `celeritas-accel` reports none, and the SDL window leaves the desktop's clipboard alone |
+| `CELERITAS_CLIPBOARD=0` | the shared clipboard: `celeritas-accel` reports none, and the SDL window leaves the desktop's clipboard alone. With the SDL window and `-vnc` together, the desktop's clipboard text also reaches a VNC viewer that supports the clipboard extension (QEMU's clipboard has one owner for all its peers): set this when the viewer is on another machine |
 | `CELERITAS_ACCEL_TLB=0` | the fast guest-memory path of `celeritas-accel` |
 | `CELERITAS_NET_NODELAY=0` | TCP_NODELAY on `celeritas-net` sockets (on by default; the guest can still change it per socket) |
 | `CELERITAS_NET_SPIN_US=n` | (not on/off) how long `celeritas-net` waits for a fast reply before using an interrupt, default 200 µs; 0 never waits |
