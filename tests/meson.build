@@ -6,7 +6,6 @@ celeritas_tests = {
   'c2dtest': [files('celeritas-2d/c2dtest.c', '../hw/misc/celeritas_2d.c'), [], []],
   'tbtest': [files('celeritas-timebase/tbtest.c'), [], []],
   'ffserror': [files('celeritas-ffs/ffserror.c', '../hw/misc/celeritas_ffs.c'), [], []],
-  'ffshostile': [files('celeritas-ffs/ffshostile.c', '../hw/misc/celeritas_ffs.c'), [], []],
   'xadbudget': [files('celeritas-xad/xadbudget.c', '../hw/misc/celeritas_xad.c'), [zlib],
                 ['-DCXA_STANDALONE']],
 }
@@ -21,6 +20,12 @@ if celeritas_libjpeg.found() and celeritas_libpng.found()
     'cimleak': [files('celeritas-image/cimleak.c', '../hw/misc/celeritas_image.c'),
                 [glib_pc, celeritas_libjpeg, celeritas_libpng],
                 ['-DCELERITAS_HAVE_LIBJPEG', '-DCELERITAS_HAVE_LIBPNG', '-I' + meson.current_source_dir() / 'celeritas-image/shim']],
+  }
+endif
+# a 16 GB sparse disk through mmap(MAP_NORESERVE): not on Windows
+if host_os != 'windows'
+  celeritas_tests += {
+    'ffshostile': [files('celeritas-ffs/ffshostile.c', '../hw/misc/celeritas_ffs.c'), [], []],
   }
 endif
 # virglrenderer's own transfer check (tools/virglrenderer); EGL surfaceless,

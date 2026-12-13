@@ -24,7 +24,15 @@
 #include <string.h>
 #include <stdint.h>
 #include <stdbool.h>
+#ifdef _WIN32
+/* as in hw/misc/celeritas_ffs.c: Windows has no <sys/uio.h> */
+struct iovec {
+    void *iov_base;
+    size_t iov_len;
+};
+#else
 #include <sys/uio.h>
+#endif
 #include "hw/misc/celeritas_ffs.h"
 
 #define BS 512
