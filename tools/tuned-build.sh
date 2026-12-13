@@ -27,8 +27,9 @@
 # same compiler version; see docs/tuned-build.md.
 # SPDX-License-Identifier: GPL-2.0-or-later
 set -e
-SRC=$(dirname "$(dirname "$(readlink -f "$0")")")
-lto="" march="" gen="" use="" pgo="" train="" cc=gcc jobs=$(nproc 2>/dev/null || echo 4)
+SRC=$(cd "$(dirname "$0")/.." && pwd -P) # no readlink -f (macOS)
+lto="" march="" gen="" use="" pgo="" train="" cc=gcc
+jobs=$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
 while [ $# -gt 0 ]; do
     case "$1" in
     --lto) lto=1 ;;
@@ -53,7 +54,9 @@ abspath() { mkdir -p "$1" && cd "$1" && pwd; }
 if [ -n "$pgo" ]; then
     [ -n "$train" ] || { echo "--pgo needs --train='COMMAND'" >&2; exit 2; }
     pgo=$(abspath "$pgo")
-    rm -rf "$pgo"/*
+    # only old profiles (gcc nests .gcda in folders): --pgo=. or a folder
+    # with other files is safe
+    find "$pgo" -type f \( -name '*.gcda' -o -name '*.profraw' -o -name '*.profdata' \) -exec rm -f {} +
     a=""; [ -n "$lto" ] && a="--lto"
     [ -n "$march" ] && a="$a --march=$march"
     "$0" $a --cc="$cc" -j"$jobs" --pgo-generate="$pgo" "$BUILD-gen" -- "$@"
@@ -103,7 +106,12 @@ clang*|*-clang*)
     elif [ -n "$use" ]; then
         use=$(abspath "$use")
         if ls "$use"/*.profraw > /dev/null 2>&1; then
-            llvm-profdata merge -o "$use/celeritas.profdata" "$use"/*.profraw
+            # macOS: Xcode's llvm-profdata, through xcrun
+            if command -v llvm-profdata > /dev/null; then
+                llvm-profdata merge -o "$use/celeritas.profdata" "$use"/*.profraw
+            else
+                xcrun llvm-profdata merge -o "$use/celeritas.profdata" "$use"/*.profraw
+            fi
         fi
         cflags="$cflags -fprofile-use=$use/celeritas.profdata -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date"
     fi

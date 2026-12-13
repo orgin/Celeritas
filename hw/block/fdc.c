@@ -2062,8 +2062,10 @@ static void fdctrl_format_start(FDCtrl *fdctrl, FDrive *cur_drv)
 {
     cur_drv->head = (fdctrl->fifo[1] >> 2) & 1;
     fdctrl->fifo[FD_FMT_ID + 2] = 0;
+    /* head 1 of a single-sided image: no such side (its sectors would be
+       the next track's, past the end on the last track) */
     if (cur_drv->blk == NULL || !blk_is_inserted(cur_drv->blk) ||
-        cur_drv->max_track == 0) {
+        cur_drv->max_track == 0 || (cur_drv->head && NUM_SIDES(cur_drv) == 1)) {
         fdctrl_format_end(fdctrl, FD_SR0_ABNTERM, FD_SR1_MA);
         return;
     }

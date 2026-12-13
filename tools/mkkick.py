@@ -65,6 +65,7 @@ def main():
         sys.exit(f'no Kicklayout in {src}')
     zo.write(kmod, 'Kickstart/celfs.kmod')
     zo.close()
+    zi.close()  # Windows: an open SRC cannot be replaced when DST is SRC
     os.replace(tmp, dst)
     md5 = hashlib.md5(open(dst, 'rb').read()).hexdigest()[:8]
     print(f'{os.path.basename(dst)} <- {os.path.basename(src)}: {dst} ({md5})')

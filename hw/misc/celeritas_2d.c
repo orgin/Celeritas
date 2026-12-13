@@ -95,7 +95,7 @@ static int op_fill(const C2DRegion *r, const uint32_t *b, uint32_t bpp)
     }
     for (uint32_t y = 1; y < h; y++) {
         p += bpr;
-        memcpy(p, first, n);
+        memmove(p, first, n); /* rows overlap when bpr < n */
     }
     dirty(r, off, (uint64_t)(h - 1) * bpr + n);
     return 0;

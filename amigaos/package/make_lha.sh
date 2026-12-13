@@ -6,7 +6,7 @@
 # AmiSSL/Developer), needed by celeritasprobe; RELEASES: a folder the
 # archive and readme are copied to (older copies there replaced).
 set -e
-P=$(dirname "$(readlink -f "$0")"); A=$(dirname "$P"); R=$(dirname "$A")
+P=$(cd "$(dirname "$0")" && pwd -P); A=$(dirname "$P"); R=$(dirname "$A") # no readlink -f (macOS)
 B=$A/guest/build
 LHA="${LHA:-lha}"
 RELEASES="${RELEASES:-}"
@@ -25,7 +25,7 @@ done
 for f in Install Celeritas.guide; do
   grep -q '\$VER: [^ ]* [0-9]*\.[0-9]* ([0-9.]*)' "$P/Celeritas/$f" || { echo "$f has no legal \$VER" >&2; exit 1; }
 done
-DATE=$(date +%-d.%-m.%Y)
+DATE=$(date +%d.%m.%Y | sed 's/^0//; s/\.0/./') # D.M.YYYY without GNU's %-d
 STAGE=$A/package/stage; OUT=$A/package/dist/Celeritas.lha
 rm -rf "$STAGE"; D=$STAGE/Celeritas
 mkdir -p "$D/Libs" "$D/C" "$D/Kickstart" "$A/package/dist"
