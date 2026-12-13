@@ -209,6 +209,11 @@ struct VirtIOGPU {
 
     bool processing_cmdq;
 
+    /* Celeritas test switch CELERITAS_GPU_STALL_MS/_AFTER (docs/reference.md) */
+    uint32_t stall_ms, stall_after;
+    uint64_t stall_count;
+    QEMUTimer *stall_timer;
+
     uint32_t inflight;
     struct {
         uint32_t max_inflight;

@@ -9,6 +9,7 @@
  */
 
 #include "qemu/osdep.h"
+#include "qemu/error-report.h"
 #include "migration/vmstate.h"
 #include "qemu/bswap.h"
 #include "qemu/module.h"
@@ -63,6 +64,8 @@ struct CAState {
     } reg[CA_REGIONS];
     MemoryListener listener;
     uint64_t blits, blit_refused;
+    /* test switch CELERITAS_2D_REFUSE_EVERY=N (docs/reference.md): refuse every Nth */
+    uint32_t refuse_every, refuse_n;
     uint64_t cryptos, crypto_refused, crypto_bytes;
     uint64_t images, zlibs, xads;
     /* CELERITAS_ACCEL_STATS=1: where a blit's time goes, printed every 20000 blits */
@@ -511,6 +514,8 @@ static void ca_blit(CAState *s, CPUState *cpu, uint32_t va)
     int rc = -1;
     if ((b[CA_B_OP] & 0xff) == CA_OP_NOP) {
         rc = 0;
+    } else if (unlikely(s->refuse_every) && ++s->refuse_n >= s->refuse_every) {
+        s->refuse_n = 0; /* refused, nothing written: the guest draws it itself */
     } else {
         /* RCU keeps the region's RAM and MemoryRegion while the blit runs */
         RCU_READ_LOCK_GUARD();
@@ -1092,6 +1097,12 @@ static void ca_realize(PCIDevice *dev, Error **errp)
     }
     for (int i = 0; i < CA_REGIONS; i++) {
         seqlock_init(&s->reg[i].seq);
+    }
+    const char *every = getenv("CELERITAS_2D_REFUSE_EVERY");
+    s->refuse_every = every ? strtoul(every, NULL, 0) : 0;
+    s->refuse_n = 0;
+    if (s->refuse_every) {
+        warn_report("celeritas-accel: test switch: every %u. host 2D request is refused", s->refuse_every);
     }
     memory_region_init_io(&s->mmio, OBJECT(s), &ca_ops, s, "celeritas-accel", 0x1000);
     /*

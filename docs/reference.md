@@ -229,6 +229,26 @@ diagnosis.
 | `CELERITAS_XAD_BUDGETMB=n` | host memory of all celxad sessions together (default twice the above plus 256 MB); past it the guest decodes |
 | `CELERITAS_FASTMEM_DEBUG=1` | the first 40 fastmem faults on pages the arena does not map, with their cause, to stderr |
 
+Fault injection, for testing guest drivers' error paths (off by default;
+read once when the device starts; QEMU prints a warning when one is set):
+
+| Variable | Effect |
+|---|---|
+| `CELERITAS_2D_REFUSE_EVERY=n` | `celeritas-accel` answers every nth host 2D request (not NOPs) with REFUSED and draws nothing, so the guest's own drawing for that operation runs |
+| `CELERITAS_GPU_STALL_MS=n` | `virtio-gpu` stops working through its control queue once, for n ms: the guest's commands wait in the ring, which can fill, as on a host GPU that hangs |
+| `CELERITAS_GPU_STALL_AFTER=m` | with the above: the stall starts after the m-th command (default 0: after the first) |
+
+For example, every 7th 2D request refused, and a 5-second GPU stall after 2000
+commands (past start-up):
+
+```
+CELERITAS_2D_REFUSE_EVERY=7 CELERITAS_GPU_STALL_MS=5000 CELERITAS_GPU_STALL_AFTER=2000 qemu-system-ppc ...
+```
+
+With the first, the picture must stay the same: compare a `screendump` with
+one taken without the switch. With the second, the guest's driver must wait or time out without
+locking up, and carry on after the stall.
+
 Switches that turn one CPU optimisation off, for comparisons and for
 finding which one a guest problem comes from (all on by default):
 

@@ -1045,6 +1045,38 @@ static void virtio_gpu_handle_cursor_cb(VirtIODevice *vdev, VirtQueue *vq)
     qemu_bh_schedule(g->cursor_bh);
 }
 
+/*
+ * Celeritas test switch: CELERITAS_GPU_STALL_MS=N with CELERITAS_GPU_STALL_AFTER=M
+ * stops control-queue processing once, after M commands, for N ms (the
+ * renderer counts as blocked meanwhile, so new commands wait in the ring and
+ * it can fill), for the guest driver's timeout and full-ring paths. Read once
+ * at realize; unset, it costs one compare per command.
+ */
+static void virtio_gpu_stall_end(void *opaque)
+{
+    VirtIOGPU *g = opaque;
+
+    g->parent_obj.renderer_blocked--;
+    if (!g->parent_obj.renderer_blocked) {
+        virtio_gpu_process_cmdq(g);
+    }
+}
+
+static void virtio_gpu_stall_init(VirtIOGPU *g)
+{
+    const char *ms = getenv("CELERITAS_GPU_STALL_MS");
+    const char *after = getenv("CELERITAS_GPU_STALL_AFTER");
+
+    g->stall_ms = ms ? strtoul(ms, NULL, 0) : 0;
+    g->stall_after = after ? strtoul(after, NULL, 0) : 0;
+    g->stall_count = 0;
+    if (g->stall_ms) {
+        g->stall_timer = timer_new_ms(QEMU_CLOCK_REALTIME, virtio_gpu_stall_end, g);
+        warn_report("virtio-gpu: test switch: control queue stalls %u ms after %u commands",
+                    g->stall_ms, g->stall_after);
+    }
+}
+
 void virtio_gpu_process_cmdq(VirtIOGPU *g)
 {
     struct virtio_gpu_ctrl_command *cmd;
@@ -1073,6 +1105,10 @@ void virtio_gpu_process_cmdq(VirtIOGPU *g)
         QTAILQ_REMOVE(&g->cmdq, cmd, next);
         if (virtio_gpu_stats_enabled(g->parent_obj.conf)) {
             g->stats.requests++;
+        }
+        if (unlikely(g->stall_timer) && ++g->stall_count == (uint64_t)g->stall_after + 1) {
+            g->parent_obj.renderer_blocked++;
+            timer_mod(g->stall_timer, qemu_clock_get_ms(QEMU_CLOCK_REALTIME) + g->stall_ms);
         }
 
         if (!cmd->finished) {
@@ -1558,6 +1594,7 @@ void virtio_gpu_device_realize(DeviceState *qdev, Error **errp)
                                         errp)) {
         return;
     }
+    virtio_gpu_stall_init(g);
 
     g->ctrl_vq = virtio_get_queue(vdev, 0);
     g->cursor_vq = virtio_get_queue(vdev, 1);
@@ -1577,6 +1614,7 @@ static void virtio_gpu_device_unrealize(DeviceState *qdev)
     g_clear_pointer(&g->ctrl_bh, qemu_bh_delete);
     g_clear_pointer(&g->cursor_bh, qemu_bh_delete);
     g_clear_pointer(&g->reset_bh, qemu_bh_delete);
+    g_clear_pointer(&g->stall_timer, timer_free);
     qemu_cond_destroy(&g->reset_cond);
     virtio_gpu_base_device_unrealize(qdev);
 }
