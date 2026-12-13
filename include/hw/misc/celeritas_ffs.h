@@ -94,12 +94,16 @@ typedef int (*FFSFlush)(void *opaque);
 /*
  * Mounts the partition [part_offset, part_offset + num_blocks * block_size)
  * of the disk. reserved: blocks before the bitmap range (DosEnvec
- * de_Reserved, normally 2). On error returns NULL and sets *err.
+ * de_Reserved, normally 2). flush (may be NULL): makes written data
+ * stable; validation at mount uses it before it marks the volume valid.
+ * On error returns NULL and sets *err.
  */
-FFSVol *ffs_mount(FFSBlockIO io, void *opaque, uint64_t part_offset,
+FFSVol *ffs_mount(FFSBlockIO io, FFSFlush flush, void *opaque, uint64_t part_offset,
                   uint32_t num_blocks, uint32_t block_size, uint32_t reserved,
                   bool read_only, int *err);
 void ffs_unmount(FFSVol *v);
+/* frees the volume without writing anything (queued writes are lost) */
+void ffs_discard(FFSVol *v);
 /* a write-through cache of file data of up to 'bytes' (0: none) */
 void ffs_set_data_cache(FFSVol *v, uint64_t bytes);
 /* the metadata block cache: about 'bytes' (default 4096 blocks) */
@@ -149,13 +153,20 @@ bool ffs_writable(FFSVol *v);
 int ffs_commit(FFSVol *v);
 /* the queued writes handed to aw(), which must call ffs_write_done() for
    each write when it has finished; *busy: an earlier commit is still in
-   flight, nothing was started */
+   flight, nothing was started.
+   A write that fails (here or in ffs_commit) keeps its blocks queued: the
+   next commit writes them again and reports the error again while they
+   fail, and the volume is not marked clean until they are on the disk */
 struct iovec;
 /* one run of consecutive blocks at byte_offset, in n pieces (one block
    each; valid until ffs_write_done() for the last run) */
 typedef void (*FFSAsyncWrite)(void *opaque, FFSVol *v, uint64_t byte_offset, const struct iovec *iov, uint32_t n);
 int ffs_commit_async(FFSVol *v, FFSAsyncWrite aw, bool *busy);
-void ffs_write_done(FFSVol *v, bool ok);
+/* the run aw() was given at byte_offset, of len bytes */
+void ffs_write_done(FFSVol *v, bool ok, uint64_t byte_offset, uint64_t len);
+/* forgets a write error not yet reported (the VM stopped for it, as the
+   drive's werror says: the blocks are written again after it goes on) */
+void ffs_clear_error(FFSVol *v);
 bool ffs_commit_in_flight(FFSVol *v);
 /* bytes queued for the next commit */
 uint64_t ffs_pending_bytes(FFSVol *v);
@@ -166,7 +177,6 @@ uint64_t ffs_pending_bytes(FFSVol *v);
  * device calls when the volume is idle and before unmounting. A volume
  * found with the flag clear is validated (bitmap rebuilt) at mount.
  */
-void ffs_set_flush(FFSVol *v, FFSFlush flush);
 int ffs_mark_clean(FFSVol *v);
 bool ffs_is_clean(FFSVol *v);
 /* for tests: compares the directory caches (DOS\4, \5) below dir with

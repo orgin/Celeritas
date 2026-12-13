@@ -41,7 +41,11 @@
 #include <stddef.h>
 #include "celeritas_fs.h"
 
-#define VSTRING "celfs-handler 0.15 (11.12.2026) Celeritas"
+#ifndef ACTION_DIE
+#define ACTION_DIE 5 /* dos/obsolete.h; ACTION_SHUTDOWN replaces it */
+#endif
+
+#define VSTRING "celfs-handler 0.16 (13.12.2026) Celeritas"
 static const char USED verstag[] = "$VER: " VSTRING;
 
 struct ExecIFace *IExec;
@@ -76,7 +80,12 @@ struct Vol {
     struct Info *batch; /* directory entries from CF_OP_DIRBATCH */
     struct MinList nreqs; /* notification requests (struct NReq) */
     uint32 nnreqs;
+    uint32 notify_busy; /* notify() walks the list: requests ended meanwhile
+                           (a hook may call EndNotify) are freed after it */
     BOOL fastcall; /* a change through a fast path (dos.library bypassed) */
+    BOOL dead;     /* shut down (ACTION_SHUTDOWN): the process ends */
+    uint32 inh_id[4]; /* the volume's identity when it was inhibited */
+    struct DeviceNode *devnode;
     BOOL nobatch;       /* the host has no CF_OP_DIRBATCH */
     uint32 nlocks;
     BPTR locklist; /* our locks, chained through fl_Link */
@@ -135,6 +144,11 @@ static int32 call_dev(volatile uint32 *regs, uint32 vol, struct Req *rq, uint32 
 
 static int32 call(struct Vol *v, struct Req *rq, uint32 op)
 {
+    if (v->dead) {
+        /* dismounted: its host slot may belong to another partition now
+           (a caller that found the port before the dismount) */
+        return ERROR_DEVICE_NOT_MOUNTED;
+    }
     return call_dev(v->regs, v->vol, rq, op);
 }
 
@@ -619,11 +633,26 @@ struct NReq {
     BOOL dosonly;    /* NRF_DOS_NOTIFY_ONLY: dos.library's own request, notified
                         here only for changes that bypass it (fast_StartNotify) */
     uint32 outstanding; /* dosonly: messages sent and not yet replied */
+    BOOL gone;       /* ended during a notify() walk: freed after it */
     char name[112];  /* the object's name in parent */
     char path[256];  /* the path below the root, for resolving again */
 };
 
 static struct UtilityIFace *IUtility;
+
+/* request n ends (the caller holds v->sem): freed now, or after the walk
+   that is in progress (a notification hook that calls EndNotify) */
+static void nreq_end(struct Vol *v, struct NReq *n)
+{
+    v->nnreqs--;
+    if (v->notify_busy) {
+        n->gone = TRUE;
+        n->nr = NULL; /* matches nothing any more */
+        return;
+    }
+    IExec->Remove((struct Node *)n);
+    IExec->FreeVec(n);
+}
 
 static int nameeq(const char *a, const char *b)
 {
@@ -694,6 +723,10 @@ static void nreq_fire(struct Vol *v, struct NReq *n, int32 action, const char *n
             n->missed = TRUE; /* sent when the outstanding one comes back */
             return;
         }
+        /* AllocVec memory: should dos.library's EndNotify free a message
+           of its own (NRF_DOS_NOTIFY_ONLY) request still queued at the
+           client instead of replying it, FreeVec from any task is right;
+           a reply comes back here and is freed in notify_replied */
         struct NotifyMessage *m =
             IExec->AllocVecTags(sizeof *m, AVT_Type, MEMF_SHARED, AVT_ClearWithValue, 0, TAG_END);
         if (!m) {
@@ -758,10 +791,11 @@ static void notify(struct Vol *v, uint32 dir, const char *name, int32 action)
             dir = k;
         }
     }
+    v->notify_busy++;
     for (struct MinNode *nd = v->nreqs.mlh_Head; nd->mln_Succ; nd = nd->mln_Succ) {
         struct NReq *n = (struct NReq *)nd;
-        if (n->dosonly && !v->fastcall) {
-            continue; /* dos.library notifies it itself */
+        if (n->gone || (n->dosonly && !v->fastcall)) {
+            continue; /* ended; or dos.library notifies it itself */
         }
         if (!n->parent && !n->root) {
             nreq_resolve(v, n);
@@ -770,8 +804,16 @@ static void notify(struct Vol *v, uint32 dir, const char *name, int32 action)
         if (self || (n->objkey && n->objkey == dir)) {
             /* the object itself, or an entry of the directory it is */
             nreq_fire(v, n, action, last);
-            if (self) {
+            if (self && !n->gone) {
                 nreq_resolve(v, n);
+            }
+        }
+    }
+    if (--v->notify_busy == 0) {
+        for (struct MinNode *nd = v->nreqs.mlh_Head, *nx; (nx = nd->mln_Succ); nd = nx) {
+            if (((struct NReq *)nd)->gone) {
+                IExec->Remove((struct Node *)nd);
+                IExec->FreeVec(nd);
             }
         }
     }
@@ -837,9 +879,7 @@ static int32 do_remove_notify(struct Vol *v, struct NotifyRequest *nr)
     for (struct MinNode *nd = v->nreqs.mlh_Head; nd->mln_Succ; nd = nd->mln_Succ) {
         struct NReq *n = (struct NReq *)nd;
         if (n->nr == nr && !n->dosonly) {
-            IExec->Remove((struct Node *)n);
-            v->nnreqs--;
-            IExec->FreeVec(n);
+            nreq_end(v, n);
             nr->nr_FSPrivate = NULL;
             return 0;
         }
@@ -853,8 +893,11 @@ static void notify_replied(struct Vol *v, struct NotifyMessage *m)
     IExec->ObtainSemaphore(v->sem);
     for (struct MinNode *nd = v->nreqs.mlh_Head; nd->mln_Succ; nd = nd->mln_Succ) {
         struct NReq *n = (struct NReq *)nd;
+        if (n->gone || n->nr != m->nm_NReq) {
+            continue;
+        }
         uint32 *count = n->dosonly ? &n->outstanding : &n->nr->nr_MsgCount;
-        if (n->nr == m->nm_NReq && *count) {
+        if (*count) {
             (*count)--;
             if (n->missed && !*count) {
                 /* the change that came meanwhile: one message for it */
@@ -1024,30 +1067,40 @@ static struct OpenFile *fh_file(struct FileHandle *fh)
     return fh->fh_Arg2 ? fh->fh_Arg2 : (struct OpenFile *)fh->fh_Arg1;
 }
 
+/* reads and writes go to the host in pieces of at most this much: one
+   host call holds QEMU's global lock, so it must not take long */
+#define IO_PIECE (1UL << 20)
+
 static int32 do_read(struct Vol *v, struct OpenFile *f, APTR buf, int32 len, int32 *err)
 {
     if (f->noread) {
         *err = ERROR_READ_PROTECTED;
         return -1;
     }
-    struct Req rq;
-    clear(&rq);
-    rq.w[CF_RQ_A0] = f->key;
-    rq.w[CF_RQ_A0 + 1] = (uint32)(f->pos >> 32);
-    rq.w[CF_RQ_A0 + 2] = (uint32)f->pos;
-    rq.w[CF_RQ_BUF] = (uint32)buf;
-    rq.w[CF_RQ_LEN] = len > 0 ? len : 0;
-    *err = call(v, &rq, CF_OP_READ);
-    if (*err) {
-        return -1;
-    }
-    f->pos += rq.w[CF_RQ_R0];
-    return (int32)rq.w[CF_RQ_R0];
+    int32 total = 0;
+    *err = 0;
+    do {
+        uint32 piece = (uint32)(len - total) > IO_PIECE ? IO_PIECE : (uint32)(len - total);
+        struct Req rq;
+        clear(&rq);
+        rq.w[CF_RQ_A0] = f->key;
+        rq.w[CF_RQ_A0 + 1] = (uint32)(f->pos >> 32);
+        rq.w[CF_RQ_A0 + 2] = (uint32)f->pos;
+        rq.w[CF_RQ_BUF] = (uint32)((uint8 *)buf + total);
+        rq.w[CF_RQ_LEN] = len > 0 ? piece : 0;
+        *err = call(v, &rq, CF_OP_READ);
+        if (*err) {
+            break;
+        }
+        int32 n = (int32)rq.w[CF_RQ_R0];
+        f->pos += n;
+        total += n;
+        if (n < (int32)piece) {
+            break; /* the end of the file */
+        }
+    } while (total < len);
+    return *err && total == 0 ? -1 : total;
 }
-
-/* writes go to the host in pieces of at most this much: one host call
-   holds QEMU's global lock, so it must not take long */
-#define WRITE_PIECE (1UL << 20)
 
 static int32 do_write(struct Vol *v, struct OpenFile *f, CONST_APTR buf, int32 len, int32 *err)
 {
@@ -1058,7 +1111,7 @@ static int32 do_write(struct Vol *v, struct OpenFile *f, CONST_APTR buf, int32 l
     int32 total = 0;
     *err = 0;
     do {
-        uint32 piece = (uint32)(len - total) > WRITE_PIECE ? WRITE_PIECE : (uint32)(len - total);
+        uint32 piece = (uint32)(len - total) > IO_PIECE ? IO_PIECE : (uint32)(len - total);
         struct Req rq;
         clear(&rq);
         rq.w[CF_RQ_A0] = f->key;
@@ -1318,6 +1371,10 @@ static int32 lock_mode(struct Vol *v, struct Lock *l, int32 mode)
 {
     int32 newmode = mode == EXCLUSIVE_LOCK ? EXCLUSIVE_LOCK : SHARED_LOCK;
     if (newmode == EXCLUSIVE_LOCK) {
+        /* the root is never locked exclusively (as in new_lock) */
+        if ((uint32)l->fl_Key == v->rootkey) {
+            return ERROR_OBJECT_IN_USE;
+        }
         if (key_in_use(v, (uint32)l->fl_Key, FALSE, MKBADDR(l))) {
             return ERROR_OBJECT_IN_USE;
         }
@@ -1462,7 +1519,17 @@ static int32 do_inhibit(struct Vol *v, BOOL on)
 {
     if (on) {
         if (v->inhibit++ == 0) {
-            do_flush(v);
+            /* the identity first: the host drops the volume now */
+            vol_identity(v, v->inh_id);
+            /* the host writes nothing more until the remount: tools may
+               write the partition directly now */
+            struct Req rq;
+            clear(&rq);
+            rq.w[CF_RQ_A0] = CF_FLUSH_DETACH;
+            int32 e = call(v, &rq, CF_OP_FLUSH);
+            if (e) {
+                IExec->DebugPrintF("[celfs] Inhibit: the last writes failed (error %ld), they are lost\n", e);
+            }
             vol_detach(v);
         }
         return 0;
@@ -1470,8 +1537,7 @@ static int32 do_inhibit(struct Vol *v, BOOL on)
     if (!v->inhibit || --v->inhibit) {
         return 0;
     }
-    uint32 before[4], after[4];
-    vol_identity(v, before);
+    uint32 *before = v->inh_id, after[4];
     struct Req rq;
     clear(&rq);
     vol_detach(v);
@@ -1481,6 +1547,126 @@ static int32 do_inhibit(struct Vol *v, BOOL on)
         stale_all(v);
     }
     return e;
+}
+
+/*
+ * ACTION_SHUTDOWN (DismountDevice) and the old ACTION_DIE: the queued
+ * writes go out, the locks still held (assigns) and the notification
+ * requests go to dos.library's lock handler (ACTION_COLLECT), the host
+ * frees the partition's slot (so it can be mounted again), the volume
+ * node goes and the process ends. Refused while files are open (they are
+ * not collected) or a notification message is out (its reply comes here).
+ */
+static struct Vol *fast_vols[CF_MAX_VOLUMES]; /* the volumes with fast paths (fast_add, below) */
+static void unmount_slot(struct Vol *v);
+
+/*
+ * One ACTION_COLLECT to the lock handler, answered at a port of its own:
+ * DoPkt would wait at this process's port, where (in packet mode) client
+ * packets arrive too
+ */
+static BOOL collect(struct MsgPort *lh, int32 id, APTR obj)
+{
+    struct MsgPort *rp = IExec->AllocSysObjectTags(ASOT_PORT, TAG_END);
+    struct DosPacket *dp = rp ? IDOS->AllocDosObjectTags(DOS_STDPKT, TAG_END) : NULL;
+    BOOL ok = FALSE;
+    if (dp) {
+        dp->dp_Type = ACTION_COLLECT;
+        dp->dp_Arg1 = id;
+        dp->dp_Arg2 = (int32)obj;
+        IDOS->SendPkt(dp, lh, rp);
+        IExec->WaitPort(rp);
+        IExec->GetMsg(rp);
+        ok = dp->dp_Res1 != DOSFALSE;
+        IDOS->FreeDosObject(DOS_STDPKT, dp);
+    }
+    if (rp) {
+        IExec->FreeSysObject(ASOT_PORT, rp);
+    }
+    return ok;
+}
+
+static int32 do_shutdown(struct Vol *v)
+{
+    if (v->files.mlh_Head->mln_Succ || v->notify_busy) {
+        IExec->DebugPrintF("[celfs] dismount refused: %s\n",
+                           v->notify_busy ? "inside a notification" : "files open");
+        return ERROR_OBJECT_IN_USE;
+    }
+    for (struct MinNode *nd = v->nreqs.mlh_Head; nd->mln_Succ; nd = nd->mln_Succ) {
+        struct NReq *n = (struct NReq *)nd;
+        if (n->dosonly ? n->outstanding != 0 : n->nr->nr_MsgCount != 0) {
+            IExec->DebugPrintF("[celfs] dismount refused: notification messages not replied yet\n");
+            return ERROR_OBJECT_IN_USE;
+        }
+    }
+    if (!v->inhibit && !v->ndos) {
+        int32 e = do_flush(v);
+        if (e) {
+            return e;
+        }
+    }
+    if (v->locklist || v->nreqs.mlh_Head->mln_Succ) {
+        IExec->Forbid();
+        struct MsgPort *lh = IExec->FindPort("dos_lock_handler_port");
+        IExec->Permit();
+        if (!lh) {
+            return ERROR_OBJECT_IN_USE;
+        }
+        /* notification requests: the handler's own go to the lock
+           handler; dos.library's (NRF_DOS_NOTIFY_ONLY) are only shadowed
+           here and stay with it */
+        for (struct MinNode *nd = v->nreqs.mlh_Head, *nx; (nx = nd->mln_Succ); nd = nx) {
+            struct NReq *n = (struct NReq *)nd;
+            if (!n->dosonly) {
+                struct NotifyRequest *nr = n->nr;
+                APTR priv = nr->nr_FSPrivate;
+                nr->nr_FSPrivate = NULL;
+                if (!collect(lh, ID_COLLECT_NOTIFICATION, nr)) {
+                    /* refused (the SDK says it does not happen): those
+                       collected so far are the lock handler's, the rest
+                       stay with the volume, which stays mounted */
+                    nr->nr_FSPrivate = priv;
+                    IExec->DebugPrintF("[celfs] dismount: the lock handler refused a notification request\n");
+                    return ERROR_OBJECT_IN_USE;
+                }
+            }
+            nreq_end(v, n);
+        }
+        while (v->locklist) {
+            struct Lock *l = BADDR(v->locklist);
+            BPTR next = l->fl_Link;
+            /* the lock handler takes the lock (its port and volume) and
+               answers UnLock for it later */
+            if (!collect(lh, ID_COLLECT_LOCK, l)) {
+                IExec->DebugPrintF("[celfs] dismount: the lock handler refused a lock\n");
+                return ERROR_OBJECT_IN_USE; /* as above */
+            }
+            v->locklist = next;
+            v->nlocks--;
+        }
+    }
+    IExec->Forbid();
+    for (int i = 0; i < CF_MAX_VOLUMES; i++) {
+        if (fast_vols[i] == v) {
+            fast_vols[i] = NULL;
+        }
+    }
+    IExec->Permit();
+    unmount_slot(v);
+    vol_detach(v);
+    v->ndos = TRUE; /* callers that found it before: no disk any more */
+    v->dead = TRUE; /* and no host calls (call) */
+    v->vol = CF_MAX_VOLUMES;
+    IDOS->LockDosList(LDF_DEVICES | LDF_WRITE);
+    if (v->vp) {
+        v->vp->FSV.Version = 0; /* dos.library calls no vector any more */
+    }
+    if (v->devnode && v->devnode->dn_Port == v->port) {
+        v->devnode->dn_Port = NULL; /* the next access starts a new handler */
+    }
+    IDOS->UnLockDosList(LDF_DEVICES | LDF_WRITE);
+    return 0;
 }
 
 static int32 do_format(struct Vol *v, const char *name, uint32 dostype)
@@ -2176,11 +2362,15 @@ static BOOL find_device(void)
             dev->FreeResourceRange(rr);
         }
         IPCI->FreeDevice(dev);
-        if (r && r[CF_REG_MAGIC / 4] == CF_MAGIC && r[CF_REG_VERSION / 4] == CF_VERSION) {
+        /* an older host lacks what this handler relies on (deleting a hard
+           link itself, not its target): DOS\7 stays with FFS then */
+        if (r && r[CF_REG_MAGIC / 4] == CF_MAGIC && r[CF_REG_VERSION / 4] == CF_VERSION &&
+            (r[CF_REG_CAPS / 4] & CF_CAPS) == CF_CAPS) {
             devs[n++] = r;
         } else if (r) {
-            IExec->DebugPrintF("[celfs] device at %p: magic %08lx version %ld\n", r, r[CF_REG_MAGIC / 4],
-                               r[CF_REG_VERSION / 4]);
+            IExec->DebugPrintF("[celfs] device at %p: magic %08lx version %ld capabilities %08lx (needs %08lx): "
+                               "an older Celeritas, not used\n", r, r[CF_REG_MAGIC / 4], r[CF_REG_VERSION / 4],
+                               r[CF_REG_CAPS / 4], (uint32)CF_CAPS);
         }
     }
     if (IPCI) {
@@ -2279,6 +2469,7 @@ static int32 startup(struct Vol *v, struct DosPacket *pkt)
         return e;
     }
     dn->dn_Port = v->port;
+    v->devnode = dn;
     pkt->dp_Arg4 = (int32)v->port;
     IExec->DebugPrintF("[celfs] %s: %s%s, dostype %08lx, %lu blocks of %lu bytes (host, %s)\n", VSTRING,
                        v->ndos ? "no file system on " : "volume ", nodename, v->dostype, v->blocks_total, v->blocksize,
@@ -2315,6 +2506,8 @@ static void handle(struct Vol *v, struct DosPacket *pkt)
         case ACTION_FREE_LOCK:
         case ACTION_END:
         case ACTION_SAME_LOCK:
+        case ACTION_SHUTDOWN:
+        case ACTION_DIE:
             break;
         case ACTION_CHANGE_FILE_POSITION64:
         case ACTION_GET_FILE_POSITION64:
@@ -2479,6 +2672,11 @@ static void handle(struct Vol *v, struct DosPacket *pkt)
         r2 = do_inhibit(v, pkt->dp_Arg1 != DOSFALSE);
         r1 = BOOLRES(r2);
         break;
+    case ACTION_SHUTDOWN:
+    case ACTION_DIE:
+        r2 = do_shutdown(v);
+        r1 = BOOLRES(r2);
+        break;
     case ACTION_FORMAT:
         bstr(pkt->dp_Arg1, name, sizeof name);
         r2 = do_format(v, name, (uint32)pkt->dp_Arg2);
@@ -2578,7 +2776,7 @@ static void handle(struct Vol *v, struct DosPacket *pkt)
  * variable celfs-nofast set when the first volume starts: not installed.
  */
 
-static struct Vol *fast_vols[CF_MAX_VOLUMES];
+/* fast_vols: defined before do_shutdown */
 static BPTR (*orig_Lock)(struct DOSIFace *, CONST_STRPTR, LONG);
 static BPTR (*orig_Open)(struct DOSIFace *, CONST_STRPTR, LONG);
 static struct ExamineData *(*orig_ExamineObject)(struct DOSIFace *, const struct TagItem *);
@@ -3746,9 +3944,7 @@ static LONG APICALL fast_EndNotify(struct DOSIFace *Self, struct NotifyRequest *
         for (struct MinNode *nd = v->nreqs.mlh_Head; nd->mln_Succ; nd = nd->mln_Succ) {
             struct NReq *n = (struct NReq *)nd;
             if (n->nr == nr && n->dosonly) {
-                IExec->Remove((struct Node *)n);
-                v->nnreqs--;
-                IExec->FreeVec(n);
+                nreq_end(v, n);
                 break;
             }
         }
@@ -3980,6 +4176,28 @@ int32 _start(STRPTR args, int32 len, struct ExecBase *sysbase)
             IExec->ObtainSemaphore(v->sem);
             handle(v, p);
             IExec->ReleaseSemaphore(v->sem);
+            if (v->dead) {
+                /* packets sent before the device node lost its port; then
+                   the port signals nobody (a vector port outlives this
+                   process) */
+                IExec->Forbid();
+                v->port->mp_Flags = PA_IGNORE;
+                IExec->Permit();
+                while ((m = IExec->GetMsg(v->port))) {
+                    struct DosPacket *q = (struct DosPacket *)m->mn_Node.ln_Name;
+                    if (m->mn_Node.ln_Type == NT_REPLYMSG &&
+                        ((struct NotifyMessage *)m)->nm_Class == NOTIFY_CLASS) {
+                        notify_replied(v, (struct NotifyMessage *)m);
+                    } else if (q && q->dp_Link == m) {
+                        IDOS->ReplyPkt(q, DOSFALSE, ERROR_DEVICE_NOT_MOUNTED);
+                    } else if (m->mn_Node.ln_Type != NT_REPLYMSG) {
+                        IExec->ReplyMsg(m);
+                    }
+                }
+                /* v stays allocated: a fast path may still hold it; so does
+                   IDOS (the fast paths and other handlers use it) */
+                return RETURN_OK;
+            }
         }
     }
     return RETURN_OK;
@@ -4050,6 +4268,8 @@ static void reset_statics(void)
     ml_free = NULL;
     ml_nfree = 0;
     orig_Lock = NULL;
+    orig_StartNotify = NULL;
+    orig_EndNotify = NULL;
     orig_ExamineObject = NULL;
     orig_ExamineObjectTags = NULL;
     orig_Open = NULL;
@@ -4073,7 +4293,7 @@ static struct Library *libInit(struct Library *lib, BPTR seglist, struct ExecIFa
     lib->lib_Node.ln_Name = (STRPTR) "celfs.library";
     lib->lib_Flags = LIBF_SUMUSED | LIBF_CHANGED;
     lib->lib_Version = 0;
-    lib->lib_Revision = 13;
+    lib->lib_Revision = 16;
     lib->lib_IdString = (STRPTR)VSTRING;
     if (!find_device()) {
         return NULL;

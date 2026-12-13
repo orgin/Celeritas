@@ -11,6 +11,8 @@
  *
  *   CF_REG_MAGIC    R   CF_MAGIC
  *   CF_REG_VERSION  R   CF_VERSION
+ *   CF_REG_CAPS     R   CF_CAP_* bits: what this host does beyond version
+ *                       1 (an older host reads 0 here)
  *   CF_REG_CALL     W   guest virtual address of a struct CFReq; the call
  *                       is done before the write returns
  *
@@ -31,6 +33,13 @@
 #define CF_REG_MAGIC   0x00
 #define CF_REG_VERSION 0x04
 #define CF_REG_CALL    0x08
+#define CF_REG_CAPS    0x0c
+
+/* CF_REG_CAPS */
+#define CF_CAP_LOCATE_NOFOLLOW 0x01 /* CF_OP_LOCATE a1 bit 0 */
+#define CF_CAP_UNMOUNT         0x02 /* CF_OP_UNMOUNT frees the volume slot */
+#define CF_CAP_FLUSH_DETACH    0x04 /* CF_OP_FLUSH a0 bit 0 */
+#define CF_CAPS (CF_CAP_LOCATE_NOFOLLOW | CF_CAP_UNMOUNT | CF_CAP_FLUSH_DETACH)
 
 /* operations (CFReq.op) */
 #define CF_OP_MOUNT    1  /* a0/a1 partition byte offset hi/lo, a2 blocks,
@@ -68,7 +77,11 @@
 #define CF_OP_MAKELINK   18 /* a0 dir, name, a1 target key (hard link) or
                                a2 = 1 and name2 = soft link text -> r0 key */
 #define CF_OP_RELABEL    19 /* name */
-#define CF_OP_FLUSH      20 /* the volume's queued writes to the disk now */
+#define CF_OP_FLUSH      20 /* the volume's queued writes to the disk now; a0
+                               bit 0 (CF_FLUSH_DETACH, for Inhibit): then the
+                               host drops the volume and writes nothing more
+                               to it until CF_OP_REMOUNT or CF_OP_FORMAT */
+#define CF_FLUSH_DETACH  0x01
 #define CF_OP_FORMAT     21 /* name = volume name, a1 dostype, a3..a5 date: a new,
                                empty file system; then mounted -> r1 dostype,
                                r2 root */

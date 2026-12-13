@@ -50,6 +50,7 @@ struct iovec {
 typedef struct CacheSlot {
     uint32_t key;
     bool valid;
+    bool hdr_ok;   /* checked as a header (get_header) since filled or stored */
     uint8_t *data;
 } CacheSlot;
 
@@ -57,13 +58,16 @@ struct FFSVol {
     FFSBlockIO io;
     void *opaque;
     FFSFlush flush;     /* the disk's write cache to stable storage (or NULL) */
-    struct BlockList *blc; /* the block list of the file last written (blc_key) */
-    uint32_t blc_key;
+    /* the block lists of the files last written (blc_key), most recent
+       first: programs that write two or three files in turn */
+#define BLC_FILES 4
+    struct BlockList *blc[BLC_FILES];
+    uint32_t blc_key[BLC_FILES];
     /* directory listing order: the entries of ord_dir sorted by header key
-       (FFS's own order), valid while ord_gen == dir_gen; dir_gen counts
-       every change of a hash chain */
+       (FFS's own order); a link or unlink in ord_dir patches it (ord_add,
+       ord_del), changes elsewhere leave it alone */
     uint32_t *ord_keys;
-    uint32_t ord_n, ord_cap, ord_dir, ord_gen, dir_gen;
+    uint32_t ord_n, ord_cap, ord_dir;
     bool ord_valid;
     bool disk_valid;    /* the root on the disk says "bitmap valid" */
     bool marking_clean;
@@ -95,6 +99,16 @@ struct FFSVol {
     uint32_t pend_n, pend_cap, *pend_key, *pend_hash, pend_hsize;
     uint8_t *pend_data;
     int pend_err;
+    /* blocks were lost (a failed write that could not be queued again):
+       the volume is not marked clean again in this mount */
+    bool io_lost;
+    /* the validator could not walk part of the tree (val_dir) */
+    bool val_incomplete;
+    bool read_failed;   /* a disk read failed (raw_read), for val_dir */
+    /* the validator's chain cuts (block, word), made only when the whole
+       tree could be walked */
+    uint32_t (*val_cuts)[2];
+    uint32_t val_ncuts, val_cap;
     /* blocks of an asynchronous commit still being written (sorted keys);
        reads see them under the queued writes */
     uint32_t infl_n, infl_out, *infl_key, *infl_idx, *infl_owner_keys;
@@ -206,6 +220,7 @@ static int raw_read(FFSVol *v, uint32_t key, void *buf)
         return FFS_ERR_OBJECT_NOT_FOUND;
     }
     if (v->io(v->opaque, v->part_offset + (uint64_t)key * v->bsize, buf, v->bsize, false)) {
+        v->read_failed = true;
         return FFS_ERR_NOT_A_DOS_DISK;
     }
     pend_overlay(v, key, 1, buf);
@@ -232,12 +247,14 @@ static const uint8_t *get_block(FFSVol *v, uint32_t key, int *err)
             CacheSlot *o = &v->cache[(base + i) & v->cache_mask];
             if (base + i == key || !o->valid) {
                 memcpy(o->data, v->ra_buf + (uint64_t)i * v->bsize, v->bsize);
+                o->hdr_ok = false;
                 o->key = base + i;
                 o->valid = true;
             }
         }
         return s->data;
     }
+    s->hdr_ok = false;
     *err = raw_read(v, key, s->data);
     if (*err) {
         s->valid = false;
@@ -296,10 +313,19 @@ static const uint8_t *get_header(FFSVol *v, uint32_t key, int *err)
     if (!b) {
         return NULL;
     }
+    /* the checksum once per fill or store, not at every look-up */
+    CacheSlot *s = &v->cache[key & v->cache_mask];
+    bool cached = s->valid && s->key == key && s->data == b;
+    if (cached && s->hdr_ok) {
+        return b;
+    }
     if (W(v, b, 0) != T_SHORT || !checksum_ok(v, b, 5) ||
         (key != v->root && W(v, b, 1) != key)) {
         *err = FFS_ERR_NOT_A_DOS_DISK;
         return NULL;
+    }
+    if (cached) {
+        s->hdr_ok = true;
     }
     return b;
 }
@@ -372,7 +398,7 @@ static int load_bitmap(FFSVol *v);
 static int ffs_validate(FFSVol *v);
 static void blc_drop(FFSVol *v);
 
-FFSVol *ffs_mount(FFSBlockIO io, void *opaque, uint64_t part_offset,
+FFSVol *ffs_mount(FFSBlockIO io, FFSFlush flush, void *opaque, uint64_t part_offset,
                   uint32_t num_blocks, uint32_t block_size, uint32_t reserved,
                   bool read_only, int *err)
 {
@@ -386,6 +412,7 @@ FFSVol *ffs_mount(FFSBlockIO io, void *opaque, uint64_t part_offset,
         return NULL;
     }
     v->io = io;
+    v->flush = flush;
     v->opaque = opaque;
     v->part_offset = part_offset;
     v->num_blocks = num_blocks;
@@ -454,6 +481,14 @@ void ffs_unmount(FFSVol *v)
     if (v->bm || !v->dircache) {
         ffs_commit(v);
         ffs_mark_clean(v);
+    }
+    ffs_discard(v);
+}
+
+void ffs_discard(FFSVol *v)
+{
+    if (!v) {
+        return;
     }
     blc_drop(v);
     free(v->bm);
@@ -814,16 +849,78 @@ static int ord_build(FFSVol *v, uint32_t dir)
             v->ord_keys[v->ord_n++] = k;
             const uint8_t *h = get_header(v, k, &e);
             if (!h) {
-                return e;
+                /* the chain ends here: the listing gives the entries
+                   with lower keys, then this one's error (FFS lists up to
+                   a bad entry; before, the whole listing failed) */
+                break;
             }
             k = W(v, h, -4);
         }
     }
     qsort(v->ord_keys, v->ord_n, sizeof *v->ord_keys, cmp_key);
     v->ord_dir = dir;
-    v->ord_gen = v->dir_gen;
     v->ord_valid = true;
     return FFS_OK;
+}
+
+/* the first index of ord_keys whose key is not below key */
+static uint32_t ord_find(FFSVol *v, uint32_t key)
+{
+    uint32_t lo = 0, hi = v->ord_n;
+    while (lo < hi) {
+        uint32_t mid = lo + (hi - lo) / 2;
+        if (v->ord_keys[mid] < key) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    return lo;
+}
+
+/* key was linked into dir's hash table: the listing order follows */
+static void ord_add(FFSVol *v, uint32_t dir, uint32_t key)
+{
+    if (!v->ord_valid || v->ord_dir != dir) {
+        return;
+    }
+    uint32_t i = ord_find(v, key);
+    if (i < v->ord_n && v->ord_keys[i] == key) {
+        return;
+    }
+    if (v->ord_n == v->ord_cap) {
+        size_t cap = v->ord_cap ? (size_t)v->ord_cap * 2 : 256;
+        uint32_t *n = cap <= v->num_blocks ? realloc(v->ord_keys, cap * sizeof *n) : NULL;
+        if (!n) {
+            v->ord_valid = false; /* built again at the next listing */
+            return;
+        }
+        v->ord_keys = n;
+        v->ord_cap = (uint32_t)cap;
+    }
+    memmove(v->ord_keys + i + 1, v->ord_keys + i, (size_t)(v->ord_n - i) * sizeof *v->ord_keys);
+    v->ord_keys[i] = key;
+    v->ord_n++;
+}
+
+/* key left dir's hash table (or dir itself went away) */
+static void ord_del(FFSVol *v, uint32_t dir, uint32_t key)
+{
+    if (!v->ord_valid) {
+        return;
+    }
+    if (key == v->ord_dir) {
+        v->ord_valid = false;
+        return;
+    }
+    if (v->ord_dir != dir) {
+        return;
+    }
+    uint32_t i = ord_find(v, key);
+    if (i < v->ord_n && v->ord_keys[i] == key) {
+        memmove(v->ord_keys + i, v->ord_keys + i + 1, (size_t)(v->ord_n - i - 1) * sizeof *v->ord_keys);
+        v->ord_n--;
+    }
 }
 
 int ffs_dir_next(FFSVol *v, uint32_t dir, uint64_t *cursor, FFSInfo *info)
@@ -850,7 +947,7 @@ int ffs_dir_next(FFSVol *v, uint32_t dir, uint64_t *cursor, FFSInfo *info)
         return FFS_ERR_OBJECT_WRONG_TYPE;
     }
     for (int pass = 0; pass < 2; pass++) {
-        if (pass || !v->ord_valid || v->ord_dir != dir || v->ord_gen != v->dir_gen) {
+        if (pass || !v->ord_valid || v->ord_dir != dir) {
             e = ord_build(v, dir);
             if (e) {
                 return e;
@@ -871,10 +968,14 @@ int ffs_dir_next(FFSVol *v, uint32_t dir, uint64_t *cursor, FFSInfo *info)
         uint32_t next = v->ord_keys[lo];
         const uint8_t *h = get_header(v, next, &e);
         if (!h) {
+            /* an unreadable entry: the listing ends with its error; the
+               entries after it in its chain are not known, so the order
+               is built again next time (the error may not last) */
+            v->ord_valid = false;
             return e;
         }
         if (W(v, h, -3) != dir && !pass) {
-            continue; /* a change the counter missed: read the table again */
+            continue; /* a change the order missed: read the table again */
         }
         *cursor = next;
         return ffs_examine(v, next, info);
@@ -1201,15 +1302,21 @@ int ffs_commit(FFSVol *v)
     if (!v->pend_n) {
         return e;
     }
-    /* by block number: key << 32 | entry */
+    /* by block number: key << 32 | entry; failed: entries to write again */
     uint64_t *ord = malloc((uint64_t)v->pend_n * sizeof *ord);
     uint8_t *run = ord ? malloc((uint64_t)v->pend_n * v->bsize) : NULL;
+    uint8_t *failed = calloc(v->pend_n, 1);
+    bool any_failed = false;
     if (!run) {
         /* no memory for runs: one write per block */
         for (uint32_t i = 0; i < v->pend_n; i++) {
             if (v->io(v->opaque, v->part_offset + (uint64_t)v->pend_key[i] * v->bsize,
                       v->pend_data + (uint64_t)i * v->bsize, v->bsize, true)) {
                 e = FFS_ERR_DISK_WRITE_PROTECTED;
+                any_failed = true;
+                if (failed) {
+                    failed[i] = 1;
+                }
             }
         }
     } else {
@@ -1226,14 +1333,38 @@ int ffs_commit(FFSVol *v)
             }
             if (v->io(v->opaque, v->part_offset + (uint64_t)first * v->bsize, run, n * v->bsize, true)) {
                 e = FFS_ERR_DISK_WRITE_PROTECTED;
+                any_failed = true;
+                for (uint32_t j = 0; failed && j < n; j++) {
+                    failed[(uint32_t)ord[i + j]] = 1;
+                }
             }
             i += n;
         }
     }
     free(run);
     free(ord);
-    v->pend_n = 0;
+    /* the blocks that failed stay queued (all of them when there is no
+       memory to tell which) */
+    uint32_t keep = 0;
+    for (uint32_t i = 0; any_failed && i < v->pend_n; i++) {
+        if (!failed || failed[i]) {
+            if (keep != i) {
+                v->pend_key[keep] = v->pend_key[i];
+                memmove(v->pend_data + (uint64_t)keep * v->bsize, v->pend_data + (uint64_t)i * v->bsize,
+                        v->bsize);
+            }
+            keep++;
+        }
+    }
+    free(failed);
+    v->pend_n = keep;
     memset(v->pend_hash, 0, v->pend_hsize * sizeof *v->pend_hash);
+    for (uint32_t i = 0; i < keep; i++) {
+        pend_index(v, i);
+    }
+    if (keep) {
+        return e;
+    }
     /* keep a large buffer from one big write from staying around */
     if (v->pend_cap > 4096) {
         free(v->pend_key);
@@ -1341,10 +1472,38 @@ uint64_t ffs_pending_bytes(FFSVol *v)
     return (uint64_t)v->pend_n * v->bsize;
 }
 
-void ffs_write_done(FFSVol *v, bool ok)
+void ffs_write_done(FFSVol *v, bool ok, uint64_t byte_offset, uint64_t len)
 {
-    if (!ok && !v->pend_err) {
-        v->pend_err = FFS_ERR_DISK_WRITE_PROTECTED;
+    if (!ok) {
+        if (!v->pend_err) {
+            v->pend_err = FFS_ERR_DISK_WRITE_PROTECTED;
+        }
+        /*
+         * the run's blocks are queued again, unless a newer version of a
+         * block is queued already; the run is consecutive keys, so it is
+         * consecutive in the sorted in-flight keys
+         */
+        uint32_t key0 = (uint32_t)((byte_offset - v->part_offset) / v->bsize);
+        uint32_t n = (uint32_t)(len / v->bsize), lo = 0, hi = v->infl_n;
+        while (lo < hi) {
+            uint32_t mid = lo + (hi - lo) / 2;
+            if (v->infl_key[mid] < key0) {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        for (uint32_t c = 0; c < n; c++) {
+            uint32_t p = lo + c;
+            if (p >= v->infl_n || v->infl_key[p] != key0 + c) {
+                v->io_lost = true;
+                continue;
+            }
+            if (pend_find(v, key0 + c) < 0 &&
+                !pend_put(v, key0 + c, v->infl_data + (uint64_t)v->infl_idx[p] * v->bsize)) {
+                v->io_lost = true;
+            }
+        }
     }
     if (v->infl_out && --v->infl_out == 0) {
         free(v->infl_key);
@@ -1399,6 +1558,7 @@ static int store(FFSVol *v, uint32_t key, uint8_t *buf, int chk_word)
     if (chk_word >= 0 || (s->valid && s->key == key)) {
         /* metadata into the block cache; data only where it was there */
         memcpy(s->data, buf, v->bsize);
+        s->hdr_ok = false;
         s->key = key;
         s->valid = true;
     }
@@ -1763,6 +1923,16 @@ static int dc_rebuild(FFSVol *v, uint32_t dir)
         PW(v, b, 2, dir);
         PW(v, b, 3, nrec);
         PW(v, b, 4, i + 1 < need ? keys[i + 1] : 0);
+        if (i < nold) {
+            /* a block whose records did not change, with a right checksum
+               (word 5), is not written again (dc_chain has just read it) */
+            int ge;
+            const uint8_t *cur = get_block(v, keys[i], &ge);
+            if (cur && !memcmp(cur, b, 20) && !memcmp(cur + 24, b + 24, v->bsize - 24) &&
+                checksum_ok(v, cur, 5)) {
+                continue;
+            }
+        }
         if ((e = store(v, keys[i], b, 5)) != FFS_OK) {
             goto out;
         }
@@ -2097,7 +2267,11 @@ static int dir_link(FFSVol *v, uint32_t dir, uint32_t key, const char *name)
         PW(v, d, slot, key);
         e = store(v, dir, d, 5);
     }
-    v->dir_gen++;
+    if (e) {
+        v->ord_valid = false;
+    } else {
+        ord_add(v, dir, key);
+    }
     free(d);
     free(h);
     return e;
@@ -2119,7 +2293,6 @@ static int dir_unlink(FFSVol *v, uint32_t dir, uint32_t key)
     uint32_t nlen;
     const uint8_t *n = entry_name(v, h, &nlen);
     uint32_t slot = 6 + name_hash(v, n, nlen), next = W(v, h, -4);
-    v->dir_gen++;
     e = load(v, dir, d);
     if (e) {
         goto out;
@@ -2145,6 +2318,11 @@ static int dir_unlink(FFSVol *v, uint32_t dir, uint32_t key)
     }
     e = FFS_ERR_OBJECT_NOT_FOUND;
 out:
+    if (e) {
+        v->ord_valid = false;
+    } else {
+        ord_del(v, dir, key);
+    }
     free(d);
     free(h);
     free(p);
@@ -2189,7 +2367,8 @@ bool ffs_writable(FFSVol *v)
 int ffs_create(FFSVol *v, uint32_t dir, const char *name, int32_t type, const FFSDate *now,
                uint32_t *key)
 {
-    blc_drop(v);
+    /* the cached block lists stay: a new header changes no file's list
+       (archive extractors create a file between writes to others) */
     if (v->read_only) {
         return FFS_ERR_DISK_WRITE_PROTECTED;
     }
@@ -2311,31 +2490,46 @@ static int bl_read(FFSVol *v, uint32_t key, BlockList *l)
  */
 static void blc_drop(FFSVol *v)
 {
-    if (v->blc) {
-        bl_free(v->blc);
-        free(v->blc);
-        v->blc = NULL;
+    for (int i = 0; i < BLC_FILES; i++) {
+        if (v->blc[i]) {
+            bl_free(v->blc[i]);
+            free(v->blc[i]);
+            v->blc[i] = NULL;
+        }
     }
 }
 
 static int blc_get(FFSVol *v, uint32_t key, BlockList **out)
 {
-    if (v->blc && v->blc_key == key) {
-        *out = v->blc;
-        return FFS_OK;
+    int i = 0;
+    while (i < BLC_FILES && !(v->blc[i] && v->blc_key[i] == key)) {
+        i++;
     }
-    blc_drop(v);
-    BlockList *l = malloc(sizeof *l);
-    if (!l) {
-        return FFS_ERR_NO_FREE_STORE;
+    BlockList *l;
+    if (i < BLC_FILES) {
+        l = v->blc[i];
+    } else {
+        l = malloc(sizeof *l);
+        if (!l) {
+            return FFS_ERR_NO_FREE_STORE;
+        }
+        int e = bl_read(v, key, l);
+        if (e) {
+            free(l);
+            return e;
+        }
+        /* the least recent goes */
+        i = BLC_FILES - 1;
+        if (v->blc[i]) {
+            bl_free(v->blc[i]);
+            free(v->blc[i]);
+        }
     }
-    int e = bl_read(v, key, l);
-    if (e) {
-        free(l);
-        return e;
-    }
-    v->blc = l;
-    v->blc_key = key;
+    /* to the front */
+    memmove(&v->blc[1], &v->blc[0], i * sizeof v->blc[0]);
+    memmove(&v->blc_key[1], &v->blc_key[0], i * sizeof v->blc_key[0]);
+    v->blc[0] = l;
+    v->blc_key[0] = key;
     *out = l;
     return FFS_OK;
 }
@@ -2489,18 +2683,24 @@ int ffs_write(FFSVol *v, uint32_t key, uint64_t pos, const void *buf, uint32_t l
             return FFS_ERR_NO_FREE_STORE;
         }
         lp->data = nd;
-        while (lp->n < need) {
-            uint32_t goal = lp->n ? lp->data[lp->n - 1] + 1 : key + 1;
-            e = alloc_block(v, goal, &lp->data[lp->n]);
-            if (e) {
-                break;
-            }
+        /* a full disk part way: what fits is written (DISK_FULL below) */
+        while (lp->n < need && alloc_block(v, lp->n ? lp->data[lp->n - 1] + 1 : key + 1,
+                                           &lp->data[lp->n]) == FFS_OK) {
             lp->n++;
+        }
+        /* and the extension blocks bl_write needs for them must fit too
+           (also when every data block did) */
+        uint32_t per = v->longs - 56;
+        while (lp->n > old_n && (lp->n > per ? (lp->n - 1) / per : 0) > lp->next + v->bm_free) {
+            free_block(v, lp->data[--lp->n]);
         }
     }
     uint32_t avail = (uint64_t)lp->n * v->dsize > pos ? (uint32_t)MIN_U64((uint64_t)lp->n * v->dsize - pos, len) : 0;
     uint64_t new_size = pos + avail > size ? pos + avail : size;
     uint8_t *b = malloc(v->bsize);
+    if (!b) {
+        e = FFS_ERR_NO_FREE_STORE;
+    }
     const uint8_t *in = buf;
     uint64_t p = pos;
     uint32_t first_idx = (uint32_t)(pos / v->dsize);
@@ -2552,7 +2752,21 @@ int ffs_write(FFSVol *v, uint32_t key, uint64_t pos, const void *buf, uint32_t l
             e = e ? e : ex;
         }
     }
+    uint32_t old_next = lp->next;
     int e2 = bl_write(v, key, lp, new_size, now, MIN_U64(old_n, lp->n));
+    if (e2 && e2 != FFS_ERR_NO_FREE_STORE && lp->n > old_n) {
+        /* the list could not be stored (no block for an extension, a
+           disk error): the blocks this call added are not the file's;
+           they go back, and only what the old blocks hold was written */
+        while (lp->n > old_n) {
+            free_block(v, lp->data[--lp->n]);
+        }
+        while (lp->next > old_next) {
+            free_block(v, lp->ext[--lp->next]);
+        }
+        uint64_t cap = (uint64_t)old_n * v->dsize;
+        *done = cap > pos ? (uint32_t)MIN_U64(cap - pos, *done) : 0;
+    }
     if (e || e2) {
         blc_drop(v); /* the list may be half updated: read it again next time */
     }
@@ -2940,8 +3154,13 @@ int ffs_set_comment(FFSVol *v, uint32_t key, const char *comment)
     if (strlen(comment) > FFS_MAX_COMMENT) {
         return FFS_ERR_COMMENT_TOO_BIG;
     }
+    /* an entry's header, as SetProtection and SetDate check */
+    int e = check_entry(v, key);
+    if (e) {
+        return e;
+    }
     FFSInfo fi;
-    int e = ffs_examine(v, key, &fi);
+    e = ffs_examine(v, key, &fi);
     if (e) {
         return e;
     }
@@ -3253,14 +3472,16 @@ int ffs_format(FFSBlockIO io, void *opaque, uint64_t part_offset, uint32_t num_b
     return e;
 }
 
-void ffs_set_flush(FFSVol *v, FFSFlush flush)
-{
-    v->flush = flush;
-}
-
 bool ffs_is_clean(FFSVol *v)
 {
-    return v->disk_valid || v->read_only || !v->bm;
+    /* io_lost: blocks that could not be written again were lost; it
+       cannot become clean this session (the error was reported once) */
+    return v->disk_valid || v->read_only || !v->bm || v->io_lost;
+}
+
+void ffs_clear_error(FFSVol *v)
+{
+    v->pend_err = FFS_OK;
 }
 
 /*
@@ -3277,6 +3498,10 @@ int ffs_mark_clean(FFSVol *v)
     if (e || v->disk_valid) {
         return e;
     }
+    /* blocks went missing: the next mount validates */
+    if (v->io_lost) {
+        return FFS_ERR_DISK_WRITE_PROTECTED;
+    }
     if (v->flush && v->flush(v->opaque)) {
         return FFS_ERR_DISK_WRITE_PROTECTED;
     }
@@ -3291,6 +3516,12 @@ int ffs_mark_clean(FFSVol *v)
         e = store(v, v->root, b, 5);
         if (!e) {
             e = ffs_commit(v);
+        }
+        if (e && !load(v, v->root, b)) {
+            /* the root stays queued for another try: not with the flag,
+               which must follow a flush of everything else */
+            PW(v, b, -50, 0);
+            store(v, v->root, b, 5);
         }
         v->marking_clean = false;
     }
@@ -3321,14 +3552,37 @@ static bool val_use(FFSVol *v, uint32_t key)
 
 /* cuts a hash chain: slot 'slot' of directory dir (prev 0) or the chain
    link of header prev now ends there */
+/* the chain ends before an entry: noted now, written by val_apply_cuts
+   once the whole tree was walked (an incomplete walk writes nothing) */
 static void val_cut(FFSVol *v, uint32_t dir, uint32_t slot, uint32_t prev)
 {
-    v->dir_gen++;
+    if (v->val_ncuts == v->val_cap) {
+        uint32_t cap = v->val_cap ? v->val_cap * 2 : 16;
+        void *n = realloc(v->val_cuts, cap * sizeof *v->val_cuts);
+        if (!n) {
+            v->val_incomplete = true;
+            return;
+        }
+        v->val_cuts = n;
+        v->val_cap = cap;
+    }
+    v->val_cuts[v->val_ncuts][0] = prev ? prev : dir;
+    v->val_cuts[v->val_ncuts][1] = (uint32_t)(prev ? -4 : 6 + (int)slot);
+    v->val_ncuts++;
+}
+
+static void val_apply_cuts(FFSVol *v)
+{
     uint8_t *b = malloc(v->bsize);
-    uint32_t k = prev ? prev : dir;
-    if (b && load(v, k, b) == FFS_OK) {
-        PW(v, b, prev ? -4 : 6 + (int)slot, 0);
-        store(v, k, b, 5);
+    for (uint32_t i = 0; b && i < v->val_ncuts; i++) {
+        uint32_t k = v->val_cuts[i][0];
+        if (load(v, k, b) == FFS_OK) {
+            PW(v, b, (int)v->val_cuts[i][1], 0);
+            store(v, k, b, 5);
+        }
+    }
+    if (v->val_ncuts) {
+        v->ord_valid = false;
         if (v->dircache) {
             v->dirty_all = true;
         }
@@ -3336,11 +3590,17 @@ static void val_cut(FFSVol *v, uint32_t dir, uint32_t slot, uint32_t prev)
     free(b);
 }
 
+/*
+ * Marks every block below dir used. A part it cannot walk (too deep, a
+ * file's block list it cannot read) would leave blocks in use marked free
+ * for the allocator: val_incomplete, and the volume is not validated
+ */
 static void val_dir(FFSVol *v, uint32_t dir, int depth)
 {
     const uint8_t *d;
     int e;
     if (depth > 1000) {
+        v->val_incomplete = true;
         return;
     }
     if (v->dircache) {
@@ -3356,11 +3616,18 @@ static void val_dir(FFSVol *v, uint32_t dir, int depth)
     for (uint32_t slot = 0; slot < v->hash_size; slot++) {
         d = get_header(v, dir, &e);
         if (!d) {
+            v->val_incomplete = true;
             return;
         }
         uint32_t k = W(v, d, 6 + (int)slot), prev = 0;
         while (k) {
+            v->read_failed = false;
             const uint8_t *h = k >= v->reserved && k < v->num_blocks ? get_header(v, k, &e) : NULL;
+            if (!h && v->read_failed) {
+                /* the disk did not answer: not a damaged chain to cut */
+                v->val_incomplete = true;
+                break;
+            }
             int32_t st = h ? (int32_t)W(v, h, -1) : 0;
             bool entry = h && W(v, h, -3) == dir &&
                          (st == FFS_ST_FILE || st == FFS_ST_USERDIR || st == FFS_ST_SOFTLINK ||
@@ -3373,6 +3640,10 @@ static void val_dir(FFSVol *v, uint32_t dir, int depth)
                 break;
             }
             uint32_t next = W(v, h, -4);
+            /* the comment block of a long name (DOS\6, \7), any type */
+            if (v->longname && W(v, h, -18)) {
+                val_use(v, W(v, h, -18));
+            }
             if (st == FFS_ST_USERDIR) {
                 val_dir(v, k, depth + 1);
             } else if (st == FFS_ST_FILE) {
@@ -3385,6 +3656,8 @@ static void val_dir(FFSVol *v, uint32_t dir, int depth)
                         val_use(v, l.ext[i]);
                     }
                     bl_free(&l);
+                } else {
+                    v->val_incomplete = true;
                 }
             }
             prev = k;
@@ -3434,7 +3707,21 @@ static int ffs_validate(FFSVol *v)
         ext = W(v, b, -1);
         free(b);
     }
+    v->val_incomplete = false;
+    v->val_ncuts = 0;
     val_dir(v, v->root, 0);
+    if (v->val_incomplete) {
+        /* read-only, as a read-only mount of an unvalidated volume; the
+           cuts are not written either */
+        free(v->val_cuts);
+        v->val_cuts = NULL;
+        v->val_ncuts = v->val_cap = 0;
+        return FFS_ERR_DISK_NOT_VALIDATED;
+    }
+    val_apply_cuts(v);
+    free(v->val_cuts);
+    v->val_cuts = NULL;
+    v->val_ncuts = v->val_cap = 0;
     if (v->dircache) {
         v->dirty_all = true; /* every directory cache rebuilt from its chains */
     }

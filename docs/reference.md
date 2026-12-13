@@ -87,7 +87,17 @@ over the DOS\7 file system entry; partitions on a drive with a
 FastFileSystem. Writes are queued and committed in the background; while a
 volume has unwritten changes its root block's "bitmap valid" flag is
 cleared, so a volume found invalid at mount (after a crash) is validated
-like FFS does. Directory listings come in FFS's own order (ascending header
+like FFS does. That validation runs in the host during the mount, with
+the VM stopped meanwhile: a few seconds for a large volume with very many
+files (FFS validates in the background instead); a validation that cannot
+read the whole tree leaves the volume read-only. A write error is handled
+as the drive's `werror` says (QEMU's default, `enospc`, stops the VM
+when the host disk is full and reports other errors): after a stop the
+failed blocks are written again when the VM goes on, and the guest hears
+nothing of it; otherwise the next change gets the error. Failed blocks
+stay queued and are tried again, less often while they keep failing
+(changes are refused while more than 64 MB is queued then); the volume
+is not marked valid until they are written. Directory listings come in FFS's own order (ascending header
 block), so programs that act in listing order behave as with FFS.
 
 ### Limits

@@ -65,14 +65,23 @@ struct CFState {
     /* an error from writing a volume's queued blocks, given to the guest
        with its next change */
     int verr[CF_MAX_VOLUMES];
+    /* writes failing: failures in a row (since the last clean commit), for
+       the retry delay and one warning per streak */
+    uint32_t fail_streak;
+    bool stopped_on_error; /* werror stopped the VM: no error to the guest */
     VMChangeStateEntry *vmstate;
     Notifier exit_notifier;
+    uint8_t *rbuf;      /* READ's bounce buffer (CF_READ_CHUNK), kept */
 };
 
 #define CF_COMMIT_DELAY_MS 50
 #define CF_COMMIT_MAX_OPS  256
 #define CF_CLEAN_DELAY_MS  1000
 #define CF_COMMIT_MAX_BYTES (16u << 20) /* queued data that starts a commit at once */
+/* queued while a commit is still being written: past this the guest waits
+   for it (the queue would grow at the guest's speed, not the disk's) */
+#define CF_COMMIT_WAIT_BYTES (64u << 20)
+#define CF_READ_CHUNK (1u << 20)
 
 /* ---- optional timing (CELERITAS_FS_STATS=1): printed when QEMU exits ---- */
 
@@ -140,21 +149,62 @@ static bool guest_rw(CPUState *cpu, uint32_t va, void *buf, uint32_t len, bool w
     return true;
 }
 
+/* a NUL-terminated string: read up to each page end, not byte by byte
+   (the bytes after the NUL in that page are read too, never past it) */
 static bool guest_string(CPUState *cpu, uint32_t va, char *out, uint32_t size)
 {
-    for (uint32_t i = 0; i < size; i++) {
-        if (!guest_rw(cpu, va + i, &out[i], 1, false)) {
+    uint32_t page = qemu_target_page_size();
+    for (uint32_t i = 0; i < size;) {
+        uint32_t n = MIN(size - i, page - ((va + i) & (page - 1)));
+        if (!guest_rw(cpu, va + i, &out[i], n, false)) {
             return false;
         }
-        if (!out[i]) {
+        if (memchr(&out[i], 0, n)) {
             return true;
         }
+        i += n;
     }
     out[size - 1] = 0;
     return false;
 }
 
 /* ---- disk ---- */
+
+/*
+ * A failed write: the drive's werror policy (as IDE): with "stop" or
+ * "enospc" on a full disk the VM stops; the engine keeps the blocks
+ * queued and writes them again after the VM goes on (cf_vm_state)
+ */
+static void cf_write_error(CFState *s, int ret)
+{
+    if (s->fail_streak++ == 0) {
+        warn_report("celeritas-fs: writing to the disk failed (%d); the blocks stay queued and "
+                    "are written again, less often while it keeps failing", ret);
+    }
+    if (runstate_is_running()) {
+        BlockErrorAction a = blk_get_error_action(s->blk, false, -ret);
+        if (a == BLOCK_ERROR_ACTION_STOP) {
+            s->stopped_on_error = true;
+            blk_error_action(s->blk, a, false, -ret);
+        }
+    }
+}
+
+/* the delay before queued writes are tried again: 1 s, doubling while
+   they keep failing, up to 32 s */
+static int64_t cf_retry_ms(CFState *s)
+{
+    return (int64_t)CF_CLEAN_DELAY_MS << MIN(s->fail_streak, 5u);
+}
+
+/* a commit's error for the guest (the next change hears of it), unless
+   the VM stopped for it */
+static void cf_note_error(CFState *s, int i, int e)
+{
+    if (!s->stopped_on_error) {
+        s->verr[i] = e;
+    }
+}
 
 static int disk_io(void *opaque, uint64_t off, void *buf, uint32_t len, bool write)
 {
@@ -166,6 +216,9 @@ static int disk_io(void *opaque, uint64_t off, void *buf, uint32_t len, bool wri
         stats.io_bytes[write] += len;
         stats.io_ns[write] += get_clock() - t0;
     }
+    if (r < 0 && write) {
+        cf_write_error(s, r);
+    }
     return r < 0 ? -1 : 0;
 }
 
@@ -175,7 +228,8 @@ static int disk_flush(void *opaque)
     return blk_flush(s->blk) < 0 ? -1 : 0;
 }
 
-static void put_info(CPUState *cpu, uint32_t va, const FFSInfo *fi)
+/* false: the guest buffer is not writable (the call fails, as READ) */
+static bool put_info(CPUState *cpu, uint32_t va, const FFSInfo *fi)
 {
     uint8_t b[CF_IN_BYTES];
     memset(b, 0, sizeof b);
@@ -187,7 +241,7 @@ static void put_info(CPUState *cpu, uint32_t va, const FFSInfo *fi)
     }
     memcpy(b + CF_IN_NAME_OFF, fi->name, sizeof fi->name);
     memcpy(b + CF_IN_COMMENT_OFF, fi->comment, sizeof fi->comment);
-    guest_rw(cpu, va, b, sizeof b, true);
+    return guest_rw(cpu, va, b, sizeof b, true);
 }
 
 /* ---- calls ---- */
@@ -197,6 +251,7 @@ typedef struct CFWrite {
     CFState *s;
     FFSVol *v;
     QEMUIOVector qiov;
+    uint64_t off;
     uint32_t len;
     int64_t t0;
 } CFWrite;
@@ -210,9 +265,9 @@ static void cf_write_done(void *opaque, int ret)
         stats.io_ns[1] += get_clock() - w->t0;
     }
     if (ret < 0) {
-        warn_report("celeritas-fs: writing to the disk failed (%d)", ret);
+        cf_write_error(w->s, ret);
     }
-    ffs_write_done(w->v, ret >= 0);
+    ffs_write_done(w->v, ret >= 0, w->off, w->len);
     qemu_iovec_destroy(&w->qiov);
     g_free(w);
 }
@@ -223,6 +278,7 @@ static void cf_write_async(void *opaque, FFSVol *v, uint64_t off, const struct i
     CFWrite *w = g_new0(CFWrite, 1);
     w->s = s;
     w->v = v;
+    w->off = off;
     w->t0 = stats.on ? get_clock() : 0;
     qemu_iovec_init(&w->qiov, n);
     for (uint32_t i = 0; i < n; i++) {
@@ -250,14 +306,27 @@ static void cf_commit_async_all(CFState *s)
         cf_commit_all(s);
         return;
     }
+    if (s->fail_streak) {
+        /* writes are failing: they are tried again from the clean timer,
+           with a growing delay, not at each change */
+        s->pending_ops = 0;
+        timer_del(s->commit_timer);
+        if (s->clean_timer && !timer_pending(s->clean_timer)) {
+            timer_mod(s->clean_timer, qemu_clock_get_ms(QEMU_CLOCK_REALTIME) + cf_retry_ms(s));
+        }
+        return;
+    }
     bool again = false;
     for (int i = 0; i < CF_MAX_VOLUMES; i++) {
         if (s->vol[i]) {
             bool busy;
             int e = ffs_commit_async(s->vol[i], cf_write_async, &busy);
+            if (busy && ffs_pending_bytes(s->vol[i]) > CF_COMMIT_WAIT_BYTES) {
+                blk_drain(s->blk);
+                e = ffs_commit_async(s->vol[i], cf_write_async, &busy);
+            }
             if (e) {
-                warn_report("celeritas-fs: writing to the disk failed (error %d)", e);
-                s->verr[i] = e;
+                cf_note_error(s, i, e);
             }
             again |= busy;
         }
@@ -286,13 +355,24 @@ static void cf_clean_timer(void *opaque)
         timer_mod(s->clean_timer, qemu_clock_get_ms(QEMU_CLOCK_REALTIME) + CF_CLEAN_DELAY_MS);
         return;
     }
+    bool again = false;
     for (int i = 0; i < CF_MAX_VOLUMES; i++) {
         if (s->vol[i] && !ffs_is_clean(s->vol[i])) {
             int e = ffs_mark_clean(s->vol[i]);
             if (e) {
-                s->verr[i] = e;
+                cf_note_error(s, i, e);
+                again = true;
             }
         }
+    }
+    if (!again && s->fail_streak) {
+        info_report("celeritas-fs: the queued writes are on the disk again");
+        s->fail_streak = 0;
+    }
+    /* failed writes stay queued: try again later (not while stopped) */
+    if (again && runstate_is_running()) {
+        s->fail_streak++;
+        timer_mod(s->clean_timer, qemu_clock_get_ms(QEMU_CLOCK_REALTIME) + cf_retry_ms(s));
     }
 }
 
@@ -314,8 +394,7 @@ static void cf_commit_all(CFState *s)
                 e = ffs_mark_clean(s->vol[i]);
             }
             if (e) {
-                warn_report("celeritas-fs: writing to the disk failed (error %d)", e);
-                s->verr[i] = e;
+                cf_note_error(s, i, e);
             }
         }
     }
@@ -332,8 +411,24 @@ static void cf_commit_timer(void *opaque)
 
 static void cf_vm_state(void *opaque, bool running, RunState state)
 {
+    CFState *s = opaque;
     if (!running) {
-        cf_commit_all(opaque);
+        cf_commit_all(s);
+    } else if (s->clean_timer) {
+        if (s->stopped_on_error) {
+            /* the VM stopped for a write error (werror=stop): the guest
+               hears nothing of it, the blocks are written again now */
+            s->stopped_on_error = false;
+            s->fail_streak = 0;
+            for (int i = 0; i < CF_MAX_VOLUMES; i++) {
+                s->verr[i] = 0;
+                if (s->vol[i]) {
+                    ffs_clear_error(s->vol[i]);
+                }
+            }
+        }
+        /* writes that failed before a stop (werror) go out again */
+        timer_mod(s->clean_timer, qemu_clock_get_ms(QEMU_CLOCK_REALTIME) + CF_CLEAN_DELAY_MS);
     }
 }
 
@@ -382,7 +477,7 @@ static void cf_config_write(PCIDevice *dev, uint32_t addr, uint32_t val, int len
 static int cf_mount_slot(CFState *s, uint32_t vi, uint32_t *r)
 {
     int e;
-    FFSVol *v = ffs_mount(disk_io, s, s->slot[vi].off, s->slot[vi].blocks, s->slot[vi].bsize,
+    FFSVol *v = ffs_mount(disk_io, disk_flush, s, s->slot[vi].off, s->slot[vi].blocks, s->slot[vi].bsize,
                           s->slot[vi].reserved, s->slot[vi].read_only, &e);
     if (!v) {
         r[1] = r[2] = 0;
@@ -390,7 +485,6 @@ static int cf_mount_slot(CFState *s, uint32_t vi, uint32_t *r)
     }
     ffs_set_data_cache(v, (uint64_t)s->cache_mb << 20);
     ffs_set_meta_cache(v, (uint64_t)s->meta_mb << 20);
-    ffs_set_flush(v, disk_flush);
     s->vol[vi] = v;
     r[1] = ffs_dostype(v);
     r[2] = ffs_root_key(v);
@@ -470,6 +564,11 @@ static int cf_call(CFState *s, CPUState *cpu, uint32_t *rq)
         s->verr[vi] = 0;
         return e;
     }
+    /* while writes keep failing, the queue does not grow without bound */
+    if (op >= CF_OP_CREATE && op <= CF_OP_RELABEL && s->fail_streak && s->vol[vi] &&
+        ffs_pending_bytes(s->vol[vi]) > CF_COMMIT_WAIT_BYTES) {
+        return FFS_ERR_DISK_WRITE_PROTECTED;
+    }
     switch (op) {
     case CF_OP_UNMOUNT:
         ffs_unmount(s->vol[vi]);
@@ -477,13 +576,21 @@ static int cf_call(CFState *s, CPUState *cpu, uint32_t *rq)
         s->slot[vi].used = false;
         return FFS_OK;
     case CF_OP_FLUSH:
-        /* everything on stable storage, the volume marked clean */
-        if (s->verr[vi]) {
+        /* everything on stable storage, the volume marked clean; an
+           earlier failed write is reported after that */
+        e = s->vol[vi] ? ffs_mark_clean(s->vol[vi]) : FFS_OK;
+        if (!e && s->verr[vi]) {
             e = s->verr[vi];
-            s->verr[vi] = 0;
-            return e;
         }
-        return s->vol[vi] ? ffs_mark_clean(s->vol[vi]) : FFS_OK;
+        s->verr[vi] = 0;
+        if (a[0] & CF_FLUSH_DETACH) {
+            /* Inhibit: tools may write the partition now; what this
+               volume still holds (writes that failed) must not go over
+               theirs later, from the timer or an unmount */
+            ffs_discard(s->vol[vi]);
+            s->vol[vi] = NULL;
+        }
+        return e;
     case CF_OP_REMOUNT:
         /* the partition again from the disk (after an inhibit: tools may
            have written it directly) */
@@ -529,8 +636,7 @@ static int cf_call(CFState *s, CPUState *cpu, uint32_t *rq)
         fi.blocks = used;
         r[0] = bs;
         r[1] = ffs_writable(v);
-        put_info(cpu, rq[CF_RQ_BUF], &fi);
-        return FFS_OK;
+        return put_info(cpu, rq[CF_RQ_BUF], &fi) ? FFS_OK : FFS_ERR_NO_FREE_STORE;
     }
     case CF_OP_LOCATE:
         if (!guest_string(cpu, rq[CF_RQ_NAME], name, sizeof name)) {
@@ -539,8 +645,8 @@ static int cf_call(CFState *s, CPUState *cpu, uint32_t *rq)
         return (a[1] & 1) ? ffs_locate_entry(v, a[0], name, &r[0]) : ffs_locate(v, a[0], name, &r[0]);
     case CF_OP_EXAMINE:
         e = ffs_examine(v, a[0], &fi);
-        if (!e) {
-            put_info(cpu, rq[CF_RQ_BUF], &fi);
+        if (!e && !put_info(cpu, rq[CF_RQ_BUF], &fi)) {
+            e = FFS_ERR_NO_FREE_STORE;
         }
         return e;
     case CF_OP_DIRNEXT: {
@@ -549,7 +655,9 @@ static int cf_call(CFState *s, CPUState *cpu, uint32_t *rq)
         if (!e) {
             r[0] = cur >> 32;
             r[1] = (uint32_t)cur;
-            put_info(cpu, rq[CF_RQ_BUF], &fi);
+            if (!put_info(cpu, rq[CF_RQ_BUF], &fi)) {
+                e = FFS_ERR_NO_FREE_STORE;
+            }
         }
         return e;
     }
@@ -563,8 +671,11 @@ static int cf_call(CFState *s, CPUState *cpu, uint32_t *rq)
             if (e) {
                 break;
             }
+            if (!put_info(cpu, rq[CF_RQ_BUF] + n * CF_IN_BYTES, &fi)) {
+                e = FFS_ERR_NO_FREE_STORE;
+                break; /* the cursor stays before this entry */
+            }
             cur = next;
-            put_info(cpu, rq[CF_RQ_BUF] + n * CF_IN_BYTES, &fi);
         }
         r[0] = cur >> 32;
         r[1] = (uint32_t)cur;
@@ -576,8 +687,11 @@ static int cf_call(CFState *s, CPUState *cpu, uint32_t *rq)
     case CF_OP_READ: {
         uint64_t pos = ((uint64_t)a[1] << 32) | a[2];
         uint32_t len = rq[CF_RQ_LEN], va = rq[CF_RQ_BUF], total = 0;
-        uint32_t csize = MIN(len, 1u << 20);
-        g_autofree uint8_t *chunk = g_malloc(csize ? csize : 1);
+        uint32_t csize = CF_READ_CHUNK;
+        if (!s->rbuf) {
+            s->rbuf = g_malloc(CF_READ_CHUNK);
+        }
+        uint8_t *chunk = s->rbuf;
         r[0] = 0;
         while (len > 0) {
             uint32_t n = MIN(len, csize), done;
@@ -609,8 +723,7 @@ static int cf_call(CFState *s, CPUState *cpu, uint32_t *rq)
         if (n > rq[CF_RQ_LEN]) {
             return FFS_ERR_OBJECT_TOO_LARGE;
         }
-        guest_rw(cpu, rq[CF_RQ_BUF], link, n, true);
-        return FFS_OK;
+        return guest_rw(cpu, rq[CF_RQ_BUF], link, n, true) ? FFS_OK : FFS_ERR_NO_FREE_STORE;
     }
     }
 
@@ -705,6 +818,8 @@ static uint64_t cf_read(void *opaque, hwaddr addr, unsigned size)
         return CF_MAGIC;
     case CF_REG_VERSION:
         return CF_VERSION;
+    case CF_REG_CAPS:
+        return CF_CAPS;
     }
     return 0;
 }
@@ -791,6 +906,9 @@ static void cf_exit(PCIDevice *dev)
     timer_free(s->commit_timer);
     timer_free(s->clean_timer);
     s->commit_timer = NULL;
+    s->clean_timer = NULL;
+    g_free(s->rbuf);
+    s->rbuf = NULL;
 }
 
 static const Property cf_props[] = {

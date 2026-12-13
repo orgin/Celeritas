@@ -97,7 +97,7 @@ static FFSVol *fresh(uint32_t dostype)
     memset(disk, 0, (size_t)4 << 20);
     madvise(disk, (size_t)BLOCKS * BS, MADV_DONTNEED);
     e = ffs_format(io, NULL, 0, BLOCKS, BS, 2, dostype, "T", &date0);
-    FFSVol *v = e ? NULL : ffs_mount(io, NULL, 0, BLOCKS, BS, 2, false, &e);
+    FFSVol *v = e ? NULL : ffs_mount(io, NULL, NULL, 0, BLOCKS, BS, 2, false, &e);
     if (!v) {
         printf("FAIL format/mount %08x: %d\n", dostype, e);
         exit(1);
@@ -108,7 +108,7 @@ static FFSVol *fresh(uint32_t dostype)
 static FFSVol *remount(void)
 {
     int e;
-    FFSVol *v = ffs_mount(io, NULL, 0, BLOCKS, BS, 2, false, &e);
+    FFSVol *v = ffs_mount(io, NULL, NULL, 0, BLOCKS, BS, 2, false, &e);
     if (!v) {
         printf("     (remount refused: %d)\n", e);
     }
@@ -259,7 +259,7 @@ static void validate_loops(void)
     fixsum(root);
     int e;
     double t0 = now_s();
-    v = ffs_mount(io, NULL, 0, BLOCKS, BS, 2, false, &e);
+    v = ffs_mount(io, NULL, NULL, 0, BLOCKS, BS, 2, false, &e);
     double dt = now_s() - t0;
     tests++;
     if (dt > 10 * MAX_SECONDS) { /* validation reads the whole bitmap */
@@ -324,6 +324,44 @@ static void dir_tree_loop(void)
     free(many);
 }
 
+/* one entry's header with a bad checksum: the entries with lower keys
+   are still listed, then the error (before: the listing failed at once) */
+static void bad_entry(void)
+{
+    FFSVol *v = fresh(0x444f5303);
+    uint32_t keys[8];
+    char name[16];
+    for (int i = 0; i < 8; i++) {
+        snprintf(name, sizeof name, "f%d", i);
+        ffs_create(v, 0, name, FFS_ST_FILE, &date0, &keys[i]);
+    }
+    ffs_unmount(v);
+    uint32_t bad = keys[5];
+    put32(blk(bad) + 20, get32(blk(bad) + 20) + 1);
+    v = remount();
+    if (!v) {
+        return;
+    }
+    uint64_t cur = 0;
+    FFSInfo fi;
+    int n = 0, e;
+    while ((e = ffs_dir_next(v, 0, &cur, &fi)) == FFS_OK) {
+        n++;
+    }
+    int lower = 0;
+    for (int i = 0; i < 8; i++) {
+        lower += keys[i] < bad;
+    }
+    tests++;
+    if (n == lower && e != FFS_ERR_NO_MORE_ENTRIES) {
+        printf("ok   a bad entry: %d entries listed before it, then error %d\n", n, e);
+    } else {
+        fails++;
+        printf("FAIL a bad entry: %d entries listed (must be %d), then %d\n", n, lower, e);
+    }
+    ffs_unmount(v);
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -340,6 +378,7 @@ int main(void)
     link_loop();
     validate_loops();
     dir_tree_loop();
+    bad_entry();
     printf("%s (%d of %d failed)\n", fails ? "FAILED" : "ALL PASSED", fails, tests);
     return fails != 0;
 }

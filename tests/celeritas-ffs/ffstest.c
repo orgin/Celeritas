@@ -345,7 +345,7 @@ int main(int argc, char **argv)
         }
         return e ? 1 : 0;
     }
-    vol = ffs_mount(io, NULL, off, blocks, bsize, res, !wr, &e);
+    vol = ffs_mount(io, NULL, NULL, off, blocks, bsize, res, !wr, &e);
     if (!vol) {
         fprintf(stderr, "mount failed: error %d\n", e);
         return 1;
