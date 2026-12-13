@@ -35,8 +35,8 @@
 
 #define LIBNAME "bsdsocket.library"
 #define VERSION 4
-#define REVISION 904
-#define VSTRING "bsdsocket.library 4.904 (13.12.2026) Celeritas"
+#define REVISION 905
+#define VSTRING "bsdsocket.library 4.905 (13.12.2026) Celeritas"
 static const char __attribute__((used)) verstag[] = "$VER: " VSTRING;
 
 /* errno values (Roadshow's sys/errno.h) */
@@ -70,6 +70,8 @@ struct Ctx {
     int32 herr;
     int32 *herrptr;
     struct Hook *errhook; /* SBTC_ERROR_HOOK: told of every errno/h_errno change */
+    uint32 inh_pid;  /* the process errptr/herrptr/errhook were taken from (inherit) */
+    uint32 inh_mask; /* which of them still are the parent's: INH_* */
     uint32 rq[16];
     struct hostent he;
     char *he_aliases[1];
@@ -170,8 +172,46 @@ static void callerrhook(struct Ctx *c, uint32 action, int32 e)
     }
 }
 
+#define INH_ERR 1
+#define INH_HERR 2
+#define INH_HOOK 4
+
+/* A thread's errno pointers and error hook taken from its parent point into
+   the parent's memory and code: once the parent's state is gone (it closed
+   the library or ended), they are dropped, as they may be freed or
+   unloaded. */
+static void inherited_check(struct Ctx *c)
+{
+    if (!c->inh_mask) {
+        return;
+    }
+    BOOL alive = FALSE;
+    IExec->Disable();
+    for (struct Ctx *p = (struct Ctx *)base->ctxs.mlh_Head; p->node.mln_Succ;
+         p = (struct Ctx *)p->node.mln_Succ) {
+        if (p != c && p->pid == c->inh_pid) {
+            alive = TRUE;
+            break;
+        }
+    }
+    IExec->Enable();
+    if (!alive) {
+        if (c->inh_mask & INH_ERR) {
+            c->errptr = NULL;
+        }
+        if (c->inh_mask & INH_HERR) {
+            c->herrptr = NULL;
+        }
+        if (c->inh_mask & INH_HOOK) {
+            c->errhook = NULL;
+        }
+        c->inh_mask = 0;
+    }
+}
+
 static void seterr(struct Ctx *c, int32 e)
 {
+    inherited_check(c);
     c->err = e;
     if (c->errptr) {
         if (c->errsize == 1) {
@@ -187,6 +227,7 @@ static void seterr(struct Ctx *c, int32 e)
 
 static void setherr(struct Ctx *c, int32 e)
 {
+    inherited_check(c);
     c->herr = e;
     if (c->herrptr) {
         *c->herrptr = e;
@@ -417,6 +458,8 @@ static void inherit(struct Ctx *c, struct Task *me)
             c->errsize = p->errsize;
             c->herrptr = p->herrptr;
             c->errhook = p->errhook;
+            c->inh_pid = ppid;
+            c->inh_mask = (p->errptr ? INH_ERR : 0) | (p->herrptr ? INH_HERR : 0) | (p->errhook ? INH_HOOK : 0);
             break;
         }
     }
@@ -1272,12 +1315,18 @@ static int32 APICALL _Socket_SocketBaseTagList(struct SocketIFace *Self, struct 
             if (set) {
                 c->errptr = (APTR)v;
                 c->errsize = code == SBTC_ERRNOBYTEPTR ? 1 : code == SBTC_ERRNOWORDPTR ? 2 : 4;
+                c->inh_mask &= ~INH_ERR; /* its own now */
             } else {
                 *where = (uint32)c->errptr;
             }
             break;
         case SBTC_HERRNOLONGPTR:
-            if (set) c->herrptr = (int32 *)v; else *where = (uint32)c->herrptr;
+            if (set) {
+                c->herrptr = (int32 *)v;
+                c->inh_mask &= ~INH_HERR;
+            } else {
+                *where = (uint32)c->herrptr;
+            }
             break;
         case SBTC_LOGTAGPTR:
         case SBTC_LOGFACILITY:
@@ -1286,7 +1335,12 @@ static int32 APICALL _Socket_SocketBaseTagList(struct SocketIFace *Self, struct 
             if (!set) *where = 0;
             break;
         case SBTC_ERROR_HOOK:
-            if (set) c->errhook = (struct Hook *)v; else *where = (uint32)c->errhook;
+            if (set) {
+                c->errhook = (struct Hook *)v;
+                c->inh_mask &= ~INH_HOOK;
+            } else {
+                *where = (uint32)c->errhook;
+            }
             break;
         case SBTC_CAN_SHARE_LIBRARY_BASES:
             if (!set) *where = TRUE;
@@ -1361,6 +1415,10 @@ static struct List *APICALL _Socket_ObtainDomainNameServerList(struct SocketIFac
     args(c, (uint32)ns, sizeof ns, 0, 0, 0, 0);
     call(c, CN_OP_DNSSERVERS);
     int32 n = result(c);
+    if (n < 0) {
+        IExec->FreeVec(b); /* the host could not say: no list (errno set) */
+        return NULL;
+    }
     for (int32 i = 0; i < n && i < 16; i++) {
         struct DomainNameServerNode *d = &b->node[i];
         ntoa(ns[i], b->addr[i]);
@@ -1370,6 +1428,18 @@ static struct List *APICALL _Socket_ObtainDomainNameServerList(struct SocketIFac
         IExec->AddTail(&b->list, (struct Node *)&d->dnsn_MinNode);
     }
     return &b->list;
+}
+
+/* the servers are the host's: one a DHCP client or prefs program adds or
+   removes is accepted and not used */
+static int32 APICALL _Socket_AddDomainNameServer(struct SocketIFace *Self, STRPTR address)
+{
+    return 0;
+}
+
+static int32 APICALL _Socket_RemoveDomainNameServer(struct SocketIFace *Self, STRPTR address)
+{
+    return 0;
 }
 
 static void APICALL _Socket_ReleaseDomainNameServerList(struct SocketIFace *Self, struct List *list)
