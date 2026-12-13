@@ -80,7 +80,9 @@ static int op_fill(const C2DRegion *r, const uint32_t *b, uint32_t bpp)
 {
     uint32_t w = b[CA_B_W], h = b[CA_B_H], bpr = b[CA_B_DBPR], n = w * bpp, c = b[CA_B_SRC];
     int64_t off = rect_off(r, b[CA_B_DST], bpr, n, h);
-    if (off < 0) {
+    /* overlapping rows (bpr < n): the row copy below would not draw what
+       the guest's pixel loop draws; leave those to the guest */
+    if (off < 0 || (h > 1 && bpr < n)) {
         return -1;
     }
     uint8_t *p = r->mem + off, *first = p;
@@ -220,7 +222,7 @@ static int op_template(const C2DRegion *r, const uint32_t *b, uint32_t bpp)
         }
     } else {
         for (uint32_t y = 0; y < h; y++) {
-            if (r->read(r->opaque, b[CA_B_SRC] + (uint32_t)((int32_t)y * tb), t + y * need, need)) {
+            if (r->read(r->opaque, b[CA_B_SRC] + y * (uint32_t)tb, t + y * need, need)) {
                 goto out;
             }
         }
@@ -291,8 +293,13 @@ static int op_line(const C2DRegion *r, uint32_t *b, uint32_t bpp)
     int32_t sx = (int16_t)b[CA_B_LDX] >= 0 ? 1 : -1, sy = (int16_t)b[CA_B_LDY] >= 0 ? 1 : -1;
     int32_t sd = (int16_t)b[CA_B_LSD], ld = (int16_t)b[CA_B_LLD], err0 = (int16_t)b[CA_B_LERR];
     int horiz = (b[CA_B_LHORIZ] & 0xffff) != 0;
-    /* the box first (all pixels checked before any is written) */
-    int32_t px = x0, py = y0, err = err0, minx = px, maxx = px, miny = py, maxy = py;
+    /*
+     * The box first (all pixels checked before any is written). px and py
+     * stay within int16 +- 65536; err moves by up to 4 * 32767 per pixel,
+     * so it is int64 (no signed overflow over 65536 pixels).
+     */
+    int32_t px = x0, py = y0, minx = px, maxx = px, miny = py, maxy = py;
+    int64_t err = err0;
     for (uint32_t i = 0; i <= len; i++) {
         minx = px < minx ? px : minx;
         maxx = px > maxx ? px : maxx;
@@ -302,49 +309,59 @@ static int op_line(const C2DRegion *r, uint32_t *b, uint32_t bpp)
             px += sx;
             if (err >= 0) {
                 py += sy;
-                err -= 2 * ld;
+                err -= 2 * (int64_t)ld;
             }
         } else {
             py += sy;
             if (err >= 0) {
                 px += sx;
-                err -= 2 * ld;
+                err -= 2 * (int64_t)ld;
             }
         }
-        err += 2 * sd;
+        err += 2 * (int64_t)sd;
     }
     if (minx < 0 || miny < 0) {
         return -1;
     }
-    int64_t off = rect_off(r, b[CA_B_DST] + (uint32_t)miny * bpr + (uint32_t)minx * bpp, bpr,
-                           (uint32_t)(maxx - minx + 1) * bpp, (uint32_t)(maxy - miny + 1));
+    /*
+     * The box's first byte in 64 bits: an address past 4 GB is refused (the
+     * guest's own 32-bit address would wrap there). Every pixel below is
+     * addressed from the checked offset, in 64 bits, so it lies in the box.
+     */
+    uint64_t a = (uint64_t)b[CA_B_DST] + (uint64_t)miny * bpr + (uint64_t)minx * bpp;
+    if (a > UINT32_MAX) {
+        return -1;
+    }
+    uint32_t n = (uint32_t)(maxx - minx + 1) * bpp;
+    int64_t off = rect_off(r, (uint32_t)a, bpr, n, (uint32_t)(maxy - miny + 1));
     if (off < 0) {
         return -1;
     }
-    uint8_t *base = r->mem + (off - (int64_t)miny * bpr - (int64_t)minx * bpp);
+    uint8_t *base = r->mem + off;
     px = x0, py = y0, err = err0;
     for (uint32_t i = 0; i <= len; i++) {
-        mode_px(base + (uint32_t)py * bpr + (uint32_t)px * bpp, bpp, (ptrn >> ((shift - i) & 15)) & 1, dm, fg, bg);
+        mode_px(base + (uint64_t)(py - miny) * bpr + (uint64_t)(px - minx) * bpp, bpp,
+                (ptrn >> ((shift - i) & 15)) & 1, dm, fg, bg);
         if (horiz) {
             px += sx;
             if (err >= 0) {
                 py += sy;
-                err -= 2 * ld;
+                err -= 2 * (int64_t)ld;
             }
         } else {
             py += sy;
             if (err >= 0) {
                 px += sx;
-                err -= 2 * ld;
+                err -= 2 * (int64_t)ld;
             }
         }
-        err += 2 * sd;
+        err += 2 * (int64_t)sd;
     }
     b[CA_B_BOX] = minx;
     b[CA_B_BOX + 1] = miny;
     b[CA_B_BOX + 2] = maxx;
     b[CA_B_BOX + 3] = maxy;
-    dirty(r, off, (uint64_t)(maxy - miny) * bpr + (uint32_t)(maxx - minx + 1) * bpp);
+    dirty(r, off, (uint64_t)(maxy - miny) * bpr + n);
     return 0;
 }
 

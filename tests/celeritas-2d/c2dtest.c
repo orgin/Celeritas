@@ -363,6 +363,76 @@ static void check(int op, uint32_t bpp, const uint32_t *b, const int32_t *rbox)
     }
 }
 
+
+/*
+ * Hostile requests from the 12-13 review: each must be refused (or stay
+ * inside the region) with nothing written outside it. Before the fix the
+ * LINE cases wrote k x 4 GB away from the region (a crash, or host memory
+ * corruption); run under ASan to see any stray access.
+ */
+static void line_req(uint32_t *b, uint32_t bpp, uint32_t dst, uint32_t bpr, int32_t x, int32_t y,
+                     uint32_t len, int32_t dx, int32_t dy, int horiz)
+{
+    memset(b, 0, CA_B_WORDS * sizeof(*b));
+    b[CA_B_OP] = CA_OP_LINE | bpp << 8;
+    b[CA_B_DST] = dst, b[CA_B_DBPR] = bpr, b[CA_B_W] = 1, b[CA_B_H] = 1;
+    b[CA_B_A] = 0xffffffff, b[CA_B_D] = JAM2;
+    b[CA_B_LX] = (uint16_t)x, b[CA_B_LY] = (uint16_t)y, b[CA_B_LLEN] = len;
+    b[CA_B_LDX] = (uint16_t)dx, b[CA_B_LDY] = (uint16_t)dy;
+    b[CA_B_LSD] = 0, b[CA_B_LLD] = 0, b[CA_B_LERR] = 0xffff;
+    b[CA_B_LPTRN] = 0xffff, b[CA_B_LSHIFT] = 15, b[CA_B_LHORIZ] = horiz;
+}
+
+static void hostile(const C2DRegion *R)
+{
+    uint32_t b[CA_B_WORDS];
+    uint8_t *save = malloc(REGION_SIZE);
+    struct { const char *what; int want_ok; } cases[] = {
+        {"LINE y*bpr past 4 GB, DST wrapped back into the region (A)", 0},
+        {"LINE bpp 4, DBPR 0x80000001, Y 2 (B)", 0},
+        {"LINE bpr 131076 from Y 32767 down (C)", 0},
+        {"LINE err near int32 overflow, inside the region", 1},
+        {"FILL with overlapping rows (bpr < row)", 0},
+    };
+    for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        switch (i) {
+        case 0: {
+            uint32_t bpr = 0x30000, y = 30000;
+            line_req(b, 1, REGION_VA + 0x100 - (uint32_t)((uint64_t)y * bpr), bpr, 0, (int32_t)y, 0, 1, 0, 1);
+            break;
+        }
+        case 1:
+            line_req(b, 4, REGION_VA, 0x80000001u, 0, 2, 0, 1, 0, 1);
+            break;
+        case 2:
+            line_req(b, 1, REGION_VA - (uint32_t)(32767ull * 131076), 131076, 0, 32767, 1, 0, -1, 0);
+            break;
+        case 3:
+            /* 65536 horizontal pixels on one row with sDelta 32767: err
+               climbs past 2^31 (it stays >= 0 only while sd > ld; here
+               ld = -32768 makes each minor step add 65536) */
+            line_req(b, 1, REGION_VA, 0, 0, 0, 65535, 1, 0, 1);
+            b[CA_B_LSD] = 0x7fff, b[CA_B_LLD] = 0x8000, b[CA_B_LERR] = 0x7fff, b[CA_B_LDY] = 0;
+            b[CA_B_DBPR] = 0; /* every row on the first: stays inside */
+            break;
+        case 4:
+            memset(b, 0, sizeof(b));
+            b[CA_B_OP] = CA_OP_FILL | 4 << 8;
+            b[CA_B_DST] = REGION_VA, b[CA_B_DBPR] = 6, b[CA_B_W] = 4, b[CA_B_H] = 8, b[CA_B_SRC] = 0x11223344;
+            break;
+        }
+        memcpy(save, dev, REGION_SIZE);
+        int rc = c2d_run(R, b);
+        int ok = cases[i].want_ok ? rc == 0 : rc != 0 && !memcmp(save, dev, REGION_SIZE);
+        tests[0]++;
+        if (!ok) {
+            fails++;
+            printf("FAIL hostile: %s (rc %d)\n", cases[i].what, rc);
+        }
+    }
+    free(save);
+}
+
 int main(int argc, char **argv)
 {
     uint32_t rounds = argc > 1 ? strtoul(argv[1], NULL, 0) : 20000;
@@ -372,6 +442,8 @@ int main(int argc, char **argv)
     for (uint32_t i = 0; i < RAM_SIZE; i++) ram[i] = rnd();
     C2DRegion R = {dev, REGION_VA, REGION_SIZE, ram_read, on_dirty, NULL};
     uint32_t cur_bpp = 1;
+    hostile(&R);
+    printf("hostile    %6u tests\n", tests[0]);
     memcpy(ref, dev, REGION_SIZE); /* the reference view for bpp 1 */
     for (uint32_t n = 0; n < rounds; n++) {
         int op = 1 + rr(7);
