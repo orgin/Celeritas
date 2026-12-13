@@ -87,8 +87,9 @@ jobs:
         include:
           - arch: arm64
             os: macos-15
-          - arch: x86-64
-            os: macos-15-intel
+          # no Intel macOS job: Homebrew has no Intel macOS bottles any more,
+          # so brew builds everything there from source (llvm for mesa)
+          # and the job never finished within hours
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

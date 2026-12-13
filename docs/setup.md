@@ -179,8 +179,10 @@ home-directory install, configure with `--prefix=$HOME/celeritas`.
 
 **Limits:**
 
-- **Intel Macs** are untested. The script finds Homebrew with `brew --prefix`
-  (`/usr/local` there), so the steps should work as they are.
+- **Intel Macs** are untested and not in CI. The script finds Homebrew with
+  `brew --prefix` (`/usr/local` there), so the steps should work as they are,
+  but Homebrew no longer has ready-built packages for Intel Macs: `brew
+  install` builds everything from source (mesa needs llvm), which takes hours.
 - **No fastmem.** Direct guest memory access needs an x86-64 host with Linux
   or Windows; on macOS (and on any ARM64 host) the soft TLB is used, which
   is slower for memory-heavy programs.
