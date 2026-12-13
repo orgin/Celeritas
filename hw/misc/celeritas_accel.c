@@ -527,8 +527,14 @@ static void ca_blit(CAState *s, CPUState *cpu, uint32_t va)
                 loc.s = g->s;
             } while (seqlock_read_retry(&g->seq, sq));
             if (loc.valid && b[CA_B_DST] - loc.r.base < loc.r.size) {
-                loc.r.opaque = &loc; /* c2d_dirty: this copy's mr and ram */
-                rc = c2d_run(&loc.r, b);
+                /* the region was writable when it was registered; the
+                   destination's page must still be, in the caller's mode
+                   (one TLB probe: the rest of the rectangle is trusted to
+                   the same mapping) */
+                if (celeritas_guest_can_access(cpu, b[CA_B_DST], 1, true)) {
+                    loc.r.opaque = &loc; /* c2d_dirty: this copy's mr and ram */
+                    rc = c2d_run(&loc.r, b);
+                }
                 break;
             }
         }
