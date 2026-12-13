@@ -1,18 +1,18 @@
 diff -ruN a/src/vrend/vrend_blitter.h b/src/vrend/vrend_blitter.h
---- a/src/vrend/vrend_blitter.h	2026-12-09 18:23:39
-+++ b/src/vrend/vrend_blitter.h	2026-12-09 18:23:39
+--- a/src/vrend/vrend_blitter.h	2026-12-13 20:30:00
++++ b/src/vrend/vrend_blitter.h	2026-12-13 20:30:00
 @@ -29,11 +29,19 @@
  
  /* shaders for blitting */
  
 +#ifdef __APPLE__
- #define FS_HEADER_GL                               \
++#define FS_HEADER_GL                               \
 +   "#version 150\n"                             \
 +   "// Blitter\n"                               \
 +   "%s"                                         \
 +
 +#else
-+#define FS_HEADER_GL                               \
+ #define FS_HEADER_GL                               \
     "#version 130\n"                             \
     "// Blitter\n"                               \
     "%s"                                         \
@@ -26,12 +26,12 @@ diff -ruN a/src/vrend/vrend_blitter.h b/src/vrend/vrend_blitter.h
     "precision mediump float;\n"                 \
  
 +#ifdef __APPLE__
- #define HEADER_GL                               \
++#define HEADER_GL                               \
 +   "#version 150\n"                             \
 +   "// Blitter\n"                               \
 +
 +#else
-+#define HEADER_GL                               \
+ #define HEADER_GL                               \
     "#version 130\n"                             \
     "// Blitter\n"                               \
  
@@ -40,20 +40,20 @@ diff -ruN a/src/vrend/vrend_blitter.h b/src/vrend/vrend_blitter.h
     "#version 310 es\n"                          \
     "// Blitter\n"                               \
 diff -ruN a/src/vrend/vrend_formats.c b/src/vrend/vrend_formats.c
---- a/src/vrend/vrend_formats.c	2026-12-09 18:23:39
-+++ b/src/vrend/vrend_formats.c	2026-12-09 18:23:39
+--- a/src/vrend/vrend_formats.c	2026-12-13 20:30:00
++++ b/src/vrend/vrend_formats.c	2026-12-13 20:30:00
 @@ -569,9 +569,17 @@
       add_compressed_formats(dxtn_srgb_formats);
    }
  
 +#ifdef __APPLE__
 +  /* RGTC is core in GL 3.0; macOS does not list the ARB name */
-   if (epoxy_has_gl_extension("GL_ARB_texture_compression_rgtc") ||
++  if (epoxy_has_gl_extension("GL_ARB_texture_compression_rgtc") ||
 +      epoxy_has_gl_extension("GL_EXT_texture_compression_rgtc") ||
 +      epoxy_gl_version() >= 30)
 +     add_compressed_formats(rgtc_formats);
 +#else
-+  if (epoxy_has_gl_extension("GL_ARB_texture_compression_rgtc") ||
+   if (epoxy_has_gl_extension("GL_ARB_texture_compression_rgtc") ||
        epoxy_has_gl_extension("GL_EXT_texture_compression_rgtc") )
       add_compressed_formats(rgtc_formats);
 +#endif
@@ -112,8 +112,8 @@ diff -ruN a/src/vrend/vrend_formats.c b/src/vrend/vrend_formats.c
        if (status == GL_NO_ERROR) {
           glBindFramebuffer(GL_FRAMEBUFFER, fbo);
 diff -ruN a/src/vrend/vrend_renderer.c b/src/vrend/vrend_renderer.c
---- a/src/vrend/vrend_renderer.c	2026-12-09 18:23:39
-+++ b/src/vrend/vrend_renderer.c	2026-12-09 18:23:39
+--- a/src/vrend/vrend_renderer.c	2026-12-13 20:30:00
++++ b/src/vrend/vrend_renderer.c	2026-12-13 20:30:00
 @@ -2301,6 +2301,11 @@
  
  void vrend_sync_make_current(virgl_gl_context gl_cxt) {
@@ -162,7 +162,28 @@ diff -ruN a/src/vrend/vrend_renderer.c b/src/vrend/vrend_renderer.c
           glVertexAttribBinding(i, ve->base.vertex_buffer_index);
           glVertexBindingDivisor(i, ve->base.instance_divisor);
           glEnableVertexAttribArray(i);
-@@ -7555,12 +7575,18 @@
+@@ -5131,6 +5151,20 @@
+          /* for 0 stride we are kinda screwed */
+          data = glMapBufferRange(GL_ARRAY_BUFFER, vbo->base.buffer_offset, ve->nr_chan * sizeof(GLfloat), GL_MAP_READ_BIT);
+ 
++#ifdef __APPLE__
++         /* The shader declares a pure integer input as ivec/uvec (see the
++          * masks above): set it with the integer call, which Apple's GL
++          * does not convert. Missing components are 0, 0, 1 as in GL. */
++         if (data && ve->nr_chan >= 1 && ve->nr_chan <= 4 &&
++             util_format_is_pure_integer(ve->base.src_format)) {
++            GLint v[4] = { 0, 0, 0, 1 };
++            memcpy(v, data, ve->nr_chan * sizeof(GLint));
++            if (util_format_is_pure_sint(ve->base.src_format))
++               glVertexAttribI4iv(loc, v);
++            else
++               glVertexAttribI4uiv(loc, (const GLuint *)v);
++         } else
++#endif
+          switch (ve->nr_chan) {
+          case 1:
+             glVertexAttrib1fv(loc, data);
+@@ -7555,12 +7589,18 @@
     if (getenv("VIRGL_USE_INTEGER"))
        return true;
  
@@ -181,7 +202,7 @@ diff -ruN a/src/vrend/vrend_renderer.c b/src/vrend/vrend_renderer.c
  }
  
  static bool vrend_use_gbm_layout_feature(UNUSED uint32_t flags)
-@@ -8024,6 +8050,11 @@
+@@ -8024,6 +8064,11 @@
     grctx->shader_cfg.has_dual_src_blend = has_feature(feat_dual_src_blend);
     grctx->shader_cfg.has_fbfetch_coherent = has_feature(feat_framebuffer_fetch);
     grctx->shader_cfg.has_cull_distance = has_feature(feat_cull_distance);
@@ -193,25 +214,23 @@ diff -ruN a/src/vrend/vrend_renderer.c b/src/vrend/vrend_renderer.c
     grctx->shader_cfg.has_nopersective = has_feature(feat_shader_noperspective_interpolation);
     grctx->shader_cfg.has_texture_shadow_lod = has_feature(feat_texture_shadow_lod);
     grctx->shader_cfg.has_vs_layer = has_feature(feat_vs_layer_viewport);
-@@ -10926,8 +10957,17 @@
+@@ -10926,6 +10971,15 @@
        return false;
  
     /* different depth formats */
 +#ifdef __APPLE__
 +   /* macOS: Apple's GL rejects a depth blit between S8_UINT_Z24 and Z24X8 (1282);
 +    * a different depth format takes the GL fallback path */
-    if (vrend_format_is_ds(src_res->base.format) &&
-        vrend_format_is_ds(dst_res->base.format)) {
++   if (vrend_format_is_ds(src_res->base.format) &&
++       vrend_format_is_ds(dst_res->base.format)) {
 +      if (src_res->base.format != dst_res->base.format)
 +         return false;
 +   }
 +#else
-+   if (vrend_format_is_ds(src_res->base.format) &&
-+       vrend_format_is_ds(dst_res->base.format)) {
+    if (vrend_format_is_ds(src_res->base.format) &&
+        vrend_format_is_ds(dst_res->base.format)) {
        if (src_res->base.format != dst_res->base.format) {
-          if (!(src_res->base.format == PIPE_FORMAT_S8_UINT_Z24_UNORM &&
-                (dst_res->base.format == PIPE_FORMAT_Z24X8_UNORM))) {
-@@ -10935,6 +10975,7 @@
+@@ -10935,6 +10989,7 @@
           }
        }
     }
@@ -219,7 +238,7 @@ diff -ruN a/src/vrend/vrend_renderer.c b/src/vrend/vrend_renderer.c
     /* glBlitFramebuffer - can support depth stencil with NEAREST
        which we use for mipmaps */
     if ((info->b.mask & (PIPE_MASK_Z | PIPE_MASK_S)) && info->gl_filter != GL_NEAREST)
-@@ -12507,8 +12548,13 @@
+@@ -12507,8 +12562,13 @@
           glGetIntegerv(GL_MAX_IMAGE_SAMPLES, (GLint*)&caps->v2.max_image_samples);
     }
  
@@ -234,8 +253,8 @@ diff -ruN a/src/vrend/vrend_renderer.c b/src/vrend/vrend_renderer.c
     caps->v2.capability_bits |= VIRGL_CAP_TGSI_INVARIANT | VIRGL_CAP_SET_MIN_SAMPLES |
                                 VIRGL_CAP_TGSI_PRECISE | VIRGL_CAP_APP_TWEAK_SUPPORT;
 diff -ruN a/src/vrend/vrend_shader.c b/src/vrend/vrend_shader.c
---- a/src/vrend/vrend_shader.c	2026-12-09 18:23:39
-+++ b/src/vrend/vrend_shader.c	2026-12-09 18:23:39
+--- a/src/vrend/vrend_shader.c	2026-12-13 20:30:00
++++ b/src/vrend/vrend_shader.c	2026-12-13 20:30:00
 @@ -6172,6 +6172,12 @@
  static void emit_ext(struct vrend_glsl_strbufs *glsl_strbufs, const char *name,
                       const char *verb)
