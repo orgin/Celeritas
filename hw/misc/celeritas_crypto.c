@@ -168,12 +168,26 @@ static EVP_CIPHER_CTX *thread_ctx(void)
 
 /* keystream XOR for blocks from the counter block ctr, 128-bit counting by
    libcrypto: the caller keeps runs within one 32-bit counter cycle */
-static int ctr_run(EVP_CIPHER_CTX *c, const EVP_CIPHER *ci, const uint8_t *key, const uint8_t ctr[16],
-                   const uint8_t *in, uint8_t *out, size_t blocks)
+static int ctr_run(EVP_CIPHER_CTX *c, const EVP_CIPHER *ci, int keybits, const uint8_t *key,
+                   const uint8_t ctr[16], const uint8_t *in, uint8_t *out, size_t blocks)
 {
+    /* the thread's context keeps the last key's schedule: the same key
+       (a TLS connection's records) sets only the counter block */
+    static __thread uint8_t last[32];
+    static __thread int lastbits;
     int outl;
-    if (!EVP_EncryptInit_ex(c, ci, NULL, key, ctr)) {
-        return -1;
+    if (keybits == lastbits && !memcmp(key, last, keybits / 8)) {
+        if (!EVP_EncryptInit_ex(c, NULL, NULL, NULL, ctr)) {
+            lastbits = 0;
+            return -1;
+        }
+    } else {
+        if (!EVP_EncryptInit_ex(c, ci, NULL, key, ctr)) {
+            lastbits = 0;
+            return -1;
+        }
+        memcpy(last, key, keybits / 8);
+        lastbits = keybits;
     }
     while (blocks > 0) {
         size_t n = blocks > (1u << 20) ? (1u << 20) : blocks;
@@ -202,7 +216,7 @@ static int ctr32(const uint8_t *key, int keybits, const uint8_t ivec[16], const 
         uint32_t lo = (uint32_t)ctr[12] << 24 | ctr[13] << 16 | ctr[14] << 8 | ctr[15];
         uint64_t room = 0x100000000ull - lo;
         size_t n = blocks < room ? blocks : (size_t)room;
-        if (ctr_run(c, ci, key, ctr, in, out, n)) {
+        if (ctr_run(c, ci, keybits, key, ctr, in, out, n)) {
             return -1;
         }
         in += n * 16;
@@ -255,8 +269,8 @@ int ccr_aes_gcm(int enc, const uint8_t *key, int keybits, uint8_t Yi[16], uint8_
     if (len % 16) {
         return -1;
     }
-    /* H = AES_K(0): the keystream of counter block 0 over zeros */
-    if (ctr32(key, keybits, zero, zero, H, 1)) {
+    /* H = AES_K(0), with the block cipher's cached key schedule */
+    if (ccr_aes_block(key, keybits, zero, H)) {
         return -1;
     }
     if (!enc) {
