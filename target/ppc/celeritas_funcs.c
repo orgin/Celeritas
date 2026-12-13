@@ -278,20 +278,25 @@ uint32_t helper_cel_func(CPUPPCState *env, uint32_t f)
         }
         uint32_t rounds = ldl_be_p(rb);
         int bits = rounds == 10 ? 128 : rounds == 12 ? 192 : rounds == 14 ? 256 : 0;
-        if (!bits || !gmem(env, r5, key, bits / 8, false) || !gmem(env, r3, a, 16, false) ||
+        /* the output writable first: a write stopping at a page boundary
+           would leave half a block for the guest's own routine */
+        if (!bits || !gwritable(env, r4, 16) || !gmem(env, r5, key, bits / 8, false) || !gmem(env, r3, a, 16, false) ||
             ccr_aes_block(key, bits, a, b) || !gmem(env, r4, b, 16, true)) {
             return 0;
         }
         return 1;
     }
     case CEL_FN_GCM_GMULT: /* gcm_gmult_4bit(Xi, Htable): H is Htable[8] */
-        if (!gmem(env, r3, a, 16, false) || !gmem(env, r4 + 8 * 16, H, 16, false)) {
+        /* Xi writable first, as above: the guest's routine goes on from
+           the Xi it finds when this returns 0 */
+        if (!gwritable(env, r3, 16) || !gmem(env, r3, a, 16, false) || !gmem(env, r4 + 8 * 16, H, 16, false)) {
             return 0;
         }
         ccr_ghash(a, H, zero, 16);
         return gmem(env, r3, a, 16, true);
     case CEL_FN_GCM_GHASH: /* gcm_ghash_4bit(Xi, Htable, inp, len) */
-        if (r6 % 16 || r6 > (1u << 20) || !gmem(env, r3, a, 16, false) || !gmem(env, r4 + 8 * 16, H, 16, false)) {
+        if (r6 % 16 || r6 > (1u << 20) || !gwritable(env, r3, 16) || !gmem(env, r3, a, 16, false) ||
+            !gmem(env, r4 + 8 * 16, H, 16, false)) {
             return 0;
         }
         data = g_malloc(r6 ? r6 : 1);
