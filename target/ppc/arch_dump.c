@@ -14,6 +14,7 @@
 
 #include "qemu/osdep.h"
 #include "cpu.h"
+#include "internal.h"
 #include "elf.h"
 #include "system/dump.h"
 #include "system/kvm.h"
@@ -149,7 +150,7 @@ static void ppc_write_elf_fpregset(NoteFuncArg *arg, PowerPCCPU *cpu, int id)
         uint64_t *fpr = cpu_fpr_ptr(&cpu->env, i);
         fpregset->fpr[i] = cpu_to_dump64(s, *fpr);
     }
-    fpregset->fpscr = cpu_to_dump_reg(s, cpu->env.fpscr);
+    fpregset->fpscr = cpu_to_dump_reg(s, celeritas_fpscr_read(&cpu->env)); /* with a lazy record */
 }
 
 static void ppc_write_elf_vmxregset(NoteFuncArg *arg, PowerPCCPU *cpu, int id)

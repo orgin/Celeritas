@@ -188,6 +188,13 @@ static int cpu_post_load(void *opaque, int version_id)
     int i;
 
     /*
+     * Celeritas lazy FPSCR: a record left from the running VM belongs to
+     * its old state; the snapshot's FPSCR already holds its own (pre_save
+     * syncs it), so replaying this one would put stale FI/FPRF/XX into it.
+     */
+    env->hf_lz_op = 0;
+
+    /*
      * If we're operating in compat mode, we should be ok as long as
      * the destination supports the same compatibility mode.
      *
