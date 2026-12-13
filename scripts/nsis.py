@@ -18,6 +18,15 @@ def signcode(path):
         return
     subprocess.run([cmd, path])
 
+def find_dll(dep, search_path):
+    # the first folder that has it (Celeritas: a list, so a dependency
+    # built into its own prefix wins over the environment's copy)
+    for d in search_path:
+        dll = os.path.join(d, dep)
+        if os.path.exists(dll):
+            return dll
+    return None
+
 def find_deps(exe_or_dll, search_path, analyzed_deps):
     deps = [exe_or_dll]
     output = subprocess.check_output(["objdump", "-p", exe_or_dll], text=True)
@@ -30,8 +39,8 @@ def find_deps(exe_or_dll, search_path, analyzed_deps):
         if dep in analyzed_deps:
             continue
 
-        dll = os.path.join(search_path, dep)
-        if not os.path.exists(dll):
+        dll = find_dll(dep, search_path)
+        if not dll:
             # assume it's a Windows provided dll, skip it
             continue
 
@@ -87,8 +96,8 @@ def main():
                 !insertmacro MUI_DESCRIPTION_TEXT ${{Section_{0}}} "{1}"
                 """.format(arch, desc))
 
-        search_path = args.dlldir
-        print("Searching '%s' for the dependent dlls ..." % search_path)
+        search_path = [d for d in args.dlldir.split(";") if d]
+        print("Searching %s for the dependent dlls ..." % search_path)
         dlldir = os.path.join(destdir + prefix, "dll")
         os.mkdir(dlldir)
 

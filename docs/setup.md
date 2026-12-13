@@ -24,7 +24,7 @@ For the details of every device, option and switch see
 ## 1. What you need
 
 - A PC with Linux (x86-64), where Celeritas is developed and tested. It also
-  builds and runs on Windows with MSYS2 MINGW64 (tested on Windows 11 with
+  builds and runs on Windows with MSYS2 UCRT64 (tested on Windows 11 with
   `-display sdl,gl=on`, `celeritas-accel`, `celeritas-net` and
   `celeritas-fs`) and macOS on Apple Silicon (section 2, macOS part); the
   steps below are for Linux.
@@ -71,7 +71,7 @@ a buffer (a crash, or host memory shown to the guest). Upstream has fixed it,
 but no release has the fix yet. `tools/virglrenderer/build.sh` downloads
 virglrenderer 1.3.0, checks its SHA-256, applies the fix and installs it to
 `~/.local/celeritas-virgl` (or the folder given as its argument). It also
-works in an MSYS2 MINGW64 shell on Windows. Build it first, then configure
+works in an MSYS2 UCRT64 shell on Windows. Build it first, then configure
 with it on pkg-config's path:
 
 ```

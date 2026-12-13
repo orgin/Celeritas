@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds virglrenderer 1.3.0 with Celeritas's security backport
 # (virglrenderer-1.x-check-iov-bounds.patch) for Linux and Windows (MSYS2
-# MINGW64), and installs it to a prefix of its own. macOS has
+# UCRT64), and installs it to a prefix of its own. macOS has
 # tools/macos/build-deps.sh, which applies the same patch.
 #
 #   tools/virglrenderer/build.sh [PREFIX]

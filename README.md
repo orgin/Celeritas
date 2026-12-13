@@ -115,7 +115,7 @@ device, savevm and migration are refused.
 Host side: TCG, OpenGL with virglrenderer, SDL, GTK, VNC, egl-headless,
 user-mode networking (slirp), on Linux hosts (macOS: see below, OpenGL
 through the SDL window only); Windows hosts build with
-MSYS2 MINGW64 (celeritas-net uses Winsock there; one known limit: two
+MSYS2 UCRT64 (celeritas-net uses Winsock there; one known limit: two
 guest contexts cannot both wait on duplicates of one socket).
 
 Graphics: every graphics card QEMU offers the AmigaOne machine works as on
@@ -151,23 +151,24 @@ first and configure against it (`tools/virglrenderer/build.sh`;
 docs/setup.md section 2): released virglrenderer up to 1.3.0 lets a guest
 program reach memory past its buffers.
 
-### Windows (MSYS2 MINGW64)
+### Windows (MSYS2 UCRT64)
 
-In an MSYS2 MINGW64 shell, the MINGW64 names of the libraries above (this
-list has not been re-checked on a fresh MSYS2 install):
+In an MSYS2 UCRT64 shell (MSYS2 no longer builds libslirp or virglrenderer
+for MINGW64; an older MINGW64 install that still has them builds as well):
 
 ```
-pacman -S --needed git base-devel mingw-w64-x86_64-toolchain mingw-w64-x86_64-ninja \
-    mingw-w64-x86_64-python mingw-w64-x86_64-glib2 mingw-w64-x86_64-pixman \
-    mingw-w64-x86_64-libslirp mingw-w64-x86_64-dtc mingw-w64-x86_64-SDL2 \
-    mingw-w64-x86_64-gtk3 mingw-w64-x86_64-libepoxy mingw-w64-x86_64-virglrenderer \
-    mingw-w64-x86_64-openssl mingw-w64-x86_64-libjpeg-turbo mingw-w64-x86_64-libpng
+pacman -S --needed git base-devel mingw-w64-ucrt-x86_64-toolchain mingw-w64-ucrt-x86_64-ninja \
+    mingw-w64-ucrt-x86_64-python mingw-w64-ucrt-x86_64-glib2 mingw-w64-ucrt-x86_64-pixman \
+    mingw-w64-ucrt-x86_64-libslirp mingw-w64-ucrt-x86_64-SDL2 \
+    mingw-w64-ucrt-x86_64-gtk3 mingw-w64-ucrt-x86_64-libepoxy \
+    mingw-w64-ucrt-x86_64-openssl mingw-w64-ucrt-x86_64-libjpeg-turbo mingw-w64-ucrt-x86_64-libpng \
+    mingw-w64-ucrt-x86_64-meson mingw-w64-ucrt-x86_64-python-yaml
 ```
 
-Then the same `./configure` and `make` as above. For `virtio-gpu-gl`, build
-virglrenderer with its security fix first (`tools/virglrenderer/build.sh`,
-docs/setup.md section 2). `make installer`
-(with `makensis` from `mingw-w64-x86_64-nsis`) builds
+Then build virglrenderer with its security fix (`tools/virglrenderer/build.sh`,
+docs/setup.md section 2) and run the same `./configure` and `make` as above,
+with `PKG_CONFIG_PATH=$HOME/.local/celeritas-virgl/lib/pkgconfig`. `make installer`
+(with `makensis` from `mingw-w64-ucrt-x86_64-nsis`) builds
 `celeritas-setup-VERSION.exe`.
 
 ### macOS (Apple Silicon)

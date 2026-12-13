@@ -4510,7 +4510,10 @@ if host_machine.system() == 'windows'
     '@OUTPUT@',
     get_option('prefix'),
     meson.current_source_dir(),
-    glib_pc.get_variable('bindir'),
+    # Celeritas: virglrenderer's own folder first (tools/virglrenderer/build.sh)
+    ';'.join((virgl.found() and virgl.type_name() == 'pkgconfig' ?
+              [virgl.get_variable(pkgconfig: 'prefix') / 'bin'] : []) +
+             [glib_pc.get_variable('bindir')]),
     host_machine.cpu(),
     '--',
     '-DDISPLAYVERSION=' + meson.project_version(),
