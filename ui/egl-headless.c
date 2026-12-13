@@ -281,10 +281,11 @@ static void egl_scanout_flush(DisplayChangeListener *dcl,
         egl_catch_up(edpy);
         return;
     }
-    /* the flushed rectangle only, clipped to the surface */
+    /* the flushed rectangle only, clipped to the surface (the guest gives
+       it: 64-bit sums, so x >= 2^31 or x + w past 2^32 cannot wrap) */
     int sw = surface_width(edpy->ds), sh = surface_height(edpy->ds);
-    int x0 = MIN((int)x, sw), y0 = MIN((int)y, sh);
-    int x1 = MIN((int)(x + w), sw), y1 = MIN((int)(y + h), sh);
+    int x0 = (int)MIN((uint64_t)x, (uint64_t)sw), y0 = (int)MIN((uint64_t)y, (uint64_t)sh);
+    int x1 = (int)MIN((uint64_t)x + w, (uint64_t)sw), y1 = (int)MIN((uint64_t)y + h, (uint64_t)sh);
     if (w == 0 || h == 0) { /* no rectangle given: the whole screen */
         x0 = y0 = 0;
         x1 = sw;

@@ -1518,6 +1518,26 @@ void qemu_console_resize(QemuConsole *s, int width, int height)
     dpy_gfx_replace_surface(s, surface);
 }
 
+/*
+ * The picture a screendump saves: the 2D surface; with a GL scanout, the
+ * console's surface when a listener keeps it current on request
+ * (dpy_dump_sync: egl-headless reads its GL frames back into it).
+ */
+DisplaySurface *qemu_console_dump_surface(QemuConsole *con)
+{
+    DisplaySurface *s = qemu_console_surface(con);
+    DisplayChangeListener *dcl;
+    if (s || !con->surface || !con->ds) {
+        return s;
+    }
+    QLIST_FOREACH(dcl, &con->ds->listeners, next) {
+        if (dcl->con == con && dcl->ops->dpy_dump_sync) {
+            return con->surface;
+        }
+    }
+    return NULL;
+}
+
 DisplaySurface *qemu_console_surface(QemuConsole *console)
 {
     switch (console->scanout.kind) {
