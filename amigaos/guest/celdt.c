@@ -52,8 +52,8 @@
 
 #define LIBNAME "celdt.library"
 #define VERSION 1
-#define REVISION 2
-#define VSTRING "celdt.library 1.2 (13.12.2026) Celeritas"
+#define REVISION 3
+#define VSTRING "celdt.library 1.3 (13.12.2026) Celeritas"
 static const char __attribute__((used)) verstag[] = "$VER: " VSTRING;
 
 struct ExecIFace *IExec;
@@ -361,19 +361,28 @@ static BOOL install_zlib(void)
 /* ---- the library ---- */
 
 static int install_state; /* 0 not yet, 1 done, -1 failed */
+/* held while installing: a second caller waits for the answer (it was
+   told "failed" while the first was still at work) */
+static struct SignalSemaphore install_sem;
+static uint32 install_n; /* the libraries helped (Install's answer) */
 
 /* opens what the dispatcher needs and takes over the classes, once */
+static void do_install(void);
+
 static uint32 APICALL m_Install(struct Interface *Self)
 {
-    IExec->Forbid();
-    int first = install_state == 0;
-    if (first) {
-        install_state = -1;
+    IExec->ObtainSemaphore(&install_sem);
+    if (install_state == 0) {
+        install_state = -1; /* until done */
+        do_install();
     }
-    IExec->Permit();
-    if (!first) {
-        return install_state == 1;
-    }
+    uint32 r = install_state == 1 ? install_n : 0;
+    IExec->ReleaseSemaphore(&install_sem);
+    return r;
+}
+
+static void do_install(void)
+{
     struct Library *dos = IExec->OpenLibrary("dos.library", 50);
     struct Library *intui = IExec->OpenLibrary("intuition.library", 50);
     struct Library *util = IExec->OpenLibrary("utility.library", 50);
@@ -383,15 +392,15 @@ static uint32 APICALL m_Install(struct Interface *Self)
     IUtility = util ? (struct UtilityIFace *)IExec->GetInterface(util, "main", 1, NULL) : NULL;
     IDataTypes = dt ? (struct DataTypesIFace *)IExec->GetInterface(dt, "main", 1, NULL) : NULL;
     if (!IDOS || !IIntuition || !IUtility || !IDataTypes) {
-        return 0; /* the libraries stay open: they are never released */
+        return; /* the libraries stay open: they are never released */
     }
     int n = 0;
     for (uint32 i = 0; i < NPATCHED; i++) {
         n += install_one(&patched[i]);
     }
     n += install_zlib();
+    install_n = n;
     install_state = n ? 1 : -1;
-    return n;
 }
 
 static uint32 APICALL m_Obtain(struct Interface *Self) { return ++Self->Data.RefCount; }
@@ -469,6 +478,7 @@ static const CONST_APTR libInterfaces[] = { lib_managerTags, mainTags, NULL };
 static struct Library *libInit(struct Library *lib, BPTR seglist, struct ExecIFace *iexec)
 {
     IExec = iexec;
+    IExec->InitSemaphore(&install_sem);
     lib->lib_Node.ln_Type = NT_LIBRARY;
     lib->lib_Node.ln_Name = (STRPTR)LIBNAME;
     lib->lib_Flags = LIBF_SUMUSED | LIBF_CHANGED;

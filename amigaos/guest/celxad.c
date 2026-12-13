@@ -72,8 +72,8 @@ void *memcpy(void *d, const void *s, size_t n)
 
 #define LIBNAME "celxad.library"
 #define VERSION 1
-#define REVISION 1
-#define VSTRING "celxad.library 1.1 (13.12.2026) Celeritas"
+#define REVISION 2
+#define VSTRING "celxad.library 1.2 (13.12.2026) Celeritas"
 static const char __attribute__((used)) verstag[] = "$VER: " VSTRING;
 
 struct ExecIFace *IExec;
@@ -824,29 +824,37 @@ static void APICALL nFreeInfo(struct XadMasterIFace *Self, struct xadArchiveInfo
 /* ---- the library ---- */
 
 static int install_state; /* 0 not yet, 1 done, -1 failed */
+/* held while installing: a second caller waits for the answer (it was
+   told "failed" while the first was still at work) */
+static struct SignalSemaphore install_sem;
+
+static void do_install(void);
 
 static uint32 APICALL m_Install(struct Interface *Self)
 {
-    IExec->Forbid();
-    int first = install_state == 0;
-    if (first) {
-        install_state = -1;
+    IExec->ObtainSemaphore(&install_sem);
+    if (install_state == 0) {
+        install_state = -1; /* until done */
+        do_install();
     }
-    IExec->Permit();
-    if (!first) {
-        return install_state == 1;
-    }
+    uint32 r = install_state == 1;
+    IExec->ReleaseSemaphore(&install_sem);
+    return r;
+}
+
+static void do_install(void)
+{
     struct Library *util = IExec->OpenLibrary("utility.library", 50);
     IUtility = util ? (struct UtilityIFace *)IExec->GetInterface(util, "main", 1, NULL) : NULL;
     struct Library *xb = IExec->OpenLibrary("xadmaster.library", XAD_VERSION);
     IXad = xb ? (struct XadMasterIFace *)IExec->GetInterface(xb, "main", 1, NULL) : NULL;
     if (!IUtility || !IXad) {
-        return 0;
+        return;
     }
     if (xb->lib_Version != XAD_VERSION || xb->lib_Revision != XAD_REVISION) {
         IExec->DebugPrintF("[celxad] xadmaster.library %ld.%ld is not the checked %ld.%ld: not used\n",
                            (int32)xb->lib_Version, (int32)xb->lib_Revision, (int32)XAD_VERSION, (int32)XAD_REVISION);
-        return 0;
+        return;
     }
     /* xadmaster.library stays open, so the patched interface stays */
     IExec->Forbid();
@@ -861,7 +869,6 @@ static uint32 APICALL m_Install(struct Interface *Self)
     IExec->DebugPrintF("[celxad] xadmaster.library %ld.%ld: entries of LhA, LZX, Zip and gzip archives decoded by the host%s\n",
                        (int32)xb->lib_Version, (int32)xb->lib_Revision, lzx_client ? ", LZX 1.7 listed natively" : "");
     install_state = 1;
-    return 1;
 }
 
 /* counters for status programs: taken, refused per client */
@@ -956,6 +963,7 @@ static const CONST_APTR libInterfaces[] = { lib_managerTags, mainTags, NULL };
 static struct Library *libInit(struct Library *lib, BPTR seglist, struct ExecIFace *iexec)
 {
     IExec = iexec;
+    IExec->InitSemaphore(&install_sem);
     lib->lib_Node.ln_Type = NT_LIBRARY;
     lib->lib_Node.ln_Name = (STRPTR)LIBNAME;
     lib->lib_Flags = LIBF_SUMUSED | LIBF_CHANGED;
