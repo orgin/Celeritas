@@ -60,7 +60,33 @@ struct jerr {
     jmp_buf jb;
     bool warned;
     JSAMPROW volatile row; /* CMYK scanline */
+    struct jpeg_progress_mgr prog;
+    int64_t deadline;
 };
+
+/*
+ * A decode runs in one request, while the guest's CPU waits for it: a
+ * picture whose decode would hold it longer is refused (the datatype
+ * decodes it, in time slices of its own). A progressive JPEG can have any
+ * number of scans, each a pass over the whole picture: more than
+ * CIM_MAX_SCANS is refused too (libjpeg-turbo's djpeg advises such a
+ * limit for untrusted files).
+ */
+#ifndef CIM_DEADLINE_US /* the tests set lower ones */
+#define CIM_DEADLINE_US (2 * G_USEC_PER_SEC)
+#endif
+#ifndef CIM_MAX_SCANS
+#define CIM_MAX_SCANS 1000
+#endif
+
+static void j_progress(j_common_ptr c)
+{
+    struct jerr *je = (struct jerr *)c->err; /* mgr is its first member */
+    if ((c->is_decompressor && ((j_decompress_ptr)c)->input_scan_number > CIM_MAX_SCANS) ||
+        g_get_monotonic_time() > je->deadline) {
+        longjmp(je->jb, 1);
+    }
+}
 
 static void j_error_exit(j_common_ptr c)
 {
@@ -176,12 +202,15 @@ static int jpeg_run(const uint8_t *src, size_t len, CIInfo *info, uint8_t *dst, 
     je.mgr.output_message = j_output;
     je.warned = false;
     je.row = NULL;
+    je.prog.progress_monitor = j_progress;
+    je.deadline = g_get_monotonic_time() + CIM_DEADLINE_US;
     if (setjmp(je.jb)) {
         g_free(je.row);
         jpeg_destroy_decompress(&d);
         return -1;
     }
     jpeg_create_decompress(&d);
+    d.progress = &je.prog; /* after create, which clears the struct */
     jpeg_mem_src(&d, (unsigned char *)src, len);
     if (jpeg_read_header(&d, TRUE) != JPEG_HEADER_OK || j_setup(&d, info)) {
         goto out;
@@ -236,6 +265,7 @@ struct pread {
     const uint8_t *src;
     size_t len, pos;
     bool warned;
+    int64_t deadline; /* as CIM_DEADLINE_US for JPEG */
     jmp_buf jb;
     png_bytep *volatile rows; /* row pointers */
     uint8_t *volatile tmp;    /* grey+alpha rows before conversion */
@@ -254,6 +284,15 @@ static void p_read(png_structp p, png_bytep out, png_size_t n)
 static void p_error(png_structp p, png_const_charp msg)
 {
     longjmp(((struct pread *)png_get_error_ptr(p))->jb, 1);
+}
+
+/* after each row (each pass's row for interlaced pictures) */
+static void p_row_done(png_structp p, png_uint_32 row, int pass)
+{
+    struct pread *r = png_get_error_ptr(p);
+    if (g_get_monotonic_time() > r->deadline) {
+        longjmp(r->jb, 1);
+    }
 }
 
 static void p_warning(png_structp p, png_const_charp msg)
@@ -282,6 +321,8 @@ static int png_run(const uint8_t *src, size_t len, CIInfo *info, uint8_t *dst, s
         return -1;
     }
     png_set_read_fn(p, &r, p_read);
+    r.deadline = g_get_monotonic_time() + CIM_DEADLINE_US;
+    png_set_read_status_fn(p, p_row_done);
     png_set_user_limits(p, 1u << 20, 1u << 20);
     png_read_info(p, pi);
     png_uint_32 w, h;
