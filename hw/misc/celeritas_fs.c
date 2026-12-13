@@ -76,7 +76,16 @@ struct CFState {
 
 #define CF_COMMIT_DELAY_MS 50
 #define CF_COMMIT_MAX_OPS  256
-#define CF_CLEAN_DELAY_MS  1000
+/*
+ * Idle this long, the volume is marked clean on the disk (two flushes); the
+ * next write marks it dirty first (one more). Each flush holds the BQL, so
+ * the guest stops for it (about 3 ms on an SSD, 10-100 ms on a hard disk or
+ * with macOS's full fsync). 5 s, as ext4's commit interval: work that writes
+ * every few seconds no longer pays three flushes each time. A crash before
+ * the clean mark means a validation at the next mount, as before.
+ */
+#define CF_CLEAN_DELAY_MS  5000
+#define CF_RETRY_MS        1000 /* first retry of failed writes */
 #define CF_COMMIT_MAX_BYTES (16u << 20) /* queued data that starts a commit at once */
 /* queued while a commit is still being written: past this the guest waits
    for it (the queue would grow at the guest's speed, not the disk's) */
@@ -194,7 +203,7 @@ static void cf_write_error(CFState *s, int ret)
    they keep failing, up to 32 s */
 static int64_t cf_retry_ms(CFState *s)
 {
-    return (int64_t)CF_CLEAN_DELAY_MS << MIN(s->fail_streak, 5u);
+    return (int64_t)CF_RETRY_MS << MIN(s->fail_streak, 5u);
 }
 
 /* a commit's error for the guest (the next change hears of it), unless
@@ -428,7 +437,7 @@ static void cf_vm_state(void *opaque, bool running, RunState state)
             }
         }
         /* writes that failed before a stop (werror) go out again */
-        timer_mod(s->clean_timer, qemu_clock_get_ms(QEMU_CLOCK_REALTIME) + CF_CLEAN_DELAY_MS);
+        timer_mod(s->clean_timer, qemu_clock_get_ms(QEMU_CLOCK_REALTIME) + CF_RETRY_MS);
     }
 }
 
