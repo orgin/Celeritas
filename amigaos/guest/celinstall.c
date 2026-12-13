@@ -5,7 +5,8 @@
  *   CelInstall            install (again: updates the files)
  *   CelInstall STARTUP    only the startup file changes (the Installer
  *                         script copies the files itself)
- *   CelInstall UNINSTALL  restore the startup files and the Kicklayout,
+ *   CelInstall UNINSTALL  take its lines out of the startup files and the
+ *                         Kicklayout again,
  *                         delete the files
  *
  * Installing copies Libs/#?.library to SYS:Celeritas/ and C/CelProbe and
@@ -46,6 +47,14 @@
  * so on QEMU without Celeritas only the first interface started. A file
  * patched that way is changed in place.
  *
+ * 1.8: UNINSTALL takes out only CelInstall's own lines (from
+ * Network-Startup, Startup-Sequence and Kicklayout) instead of copying the
+ * install-time backups back over later changes, and deletes celfs.kmod
+ * only when Kicklayout no longer loads it. Files are replaced through a
+ * temporary file (a reset part way leaves the old one) and keep their
+ * protection bits. "C:AddNetInterface" and "Run ... AddNetInterface" lines
+ * are recognised too.
+ *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include <stdio.h>
@@ -55,7 +64,7 @@
 #include <proto/exec.h>
 #include <proto/dos.h>
 
-#define VSTRING "CelInstall 1.7 (13.12.2026)"
+#define VSTRING "CelInstall 1.8 (13.12.2026)"
 static const char __attribute__((used)) verstag[] = "\0$VER: " VSTRING; /* a string of its own for strings(1) */
 
 #define NS "S:Network-Startup"
@@ -136,19 +145,66 @@ static char *read_text(const char *path)
     return t;
 }
 
+/*
+ * The file replaced by the text: written to PATH.celtmp first, then renamed
+ * over it, so that a full disk or a reset part way leaves the old file (a
+ * truncated Startup-Sequence does not boot). The protection bits stay those
+ * of the old file (a new one gets the script bit).
+ */
 static int write_text(const char *path, const char *t)
 {
-    BPTR f = IDOS->Open(path, MODE_NEWFILE);
+    char tmp[300];
+    snprintf(tmp, sizeof tmp, "%s.celtmp", path);
+    uint32 prot = EXDF_SCRIPT;
+    struct ExamineData *ed = IDOS->ExamineObjectTags(EX_StringNameInput, path, TAG_END);
+    if (ed) {
+        prot = ed->Protection;
+        IDOS->FreeDosObject(DOS_EXAMINEDATA, ed);
+    }
+    BPTR f = IDOS->Open(tmp, MODE_NEWFILE);
     if (!f) {
         return 0;
     }
     int32 len = strlen(t);
     int ok = IDOS->Write(f, t, len) == len;
-    IDOS->Close(f);
-    if (ok) {
-        IDOS->SetProtection(path, EXDF_SCRIPT); /* a script (s, rwed), as before */
+    ok &= IDOS->Close(f) != DOSFALSE;
+    if (!ok) {
+        IDOS->Delete(tmp);
+        return 0;
     }
-    return ok;
+    IDOS->Delete(path); /* Rename does not replace */
+    if (!IDOS->Rename(tmp, path)) {
+        printf("  %s could not be replaced; the new text is in %s\n", path, tmp);
+        return 0;
+    }
+    IDOS->SetProtection(path, prot);
+    return 1;
+}
+
+/* the line's command, lower case, without leading blanks and a "C:" */
+static void line_cmd(const char *line, size_t l, char *buf, size_t size)
+{
+    const char *p = line;
+    while (p < line + l && (*p == ' ' || *p == '\t')) {
+        p++;
+    }
+    snprintf(buf, size, "%.*s", (int)(line + l - p), p);
+    for (char *c = buf; *c; c++) {
+        *c = tolower((unsigned char)*c);
+    }
+    if (!strncmp(buf, "c:", 2)) {
+        memmove(buf, buf + 2, strlen(buf + 2) + 1);
+    }
+}
+
+/* a line that starts Roadshow: AddNetInterface, C:AddNetInterface, or
+   Run ... AddNetInterface */
+static int is_addnet(const char *line, size_t l)
+{
+    char buf[256];
+    line_cmd(line, l, buf, sizeof buf);
+    return !strncmp(buf, "addnetinterface", 15) ||
+           (!strncmp(buf, "run", 3) && (buf[3] == ' ' || buf[3] == '\t') && strstr(buf, "addnetinterface"));
 }
 
 static char *put(char *o, const char *s)
@@ -225,7 +281,7 @@ static int patch_startup(void)
         while (p < line + l && (*p == ' ' || *p == '\t')) {
             p++;
         }
-        if (!strncasecmp(p, "AddNetInterface", 15)) {
+        if (is_addnet(p, line + l - p)) {
             if (!found) {
                 /* CelProbe's result in a variable: each interface line
                    tests it (a second "If WARN" would test the line before) */
@@ -370,6 +426,122 @@ static void unpatch_user_startup(void)
     IExec->FreeVec(t);
 }
 
+/*
+ * UNINSTALL: CelInstall's lines out of a startup file again, the rest (OS
+ * updates and the user's edits since the install) left as it is: the
+ * marked block (its comment lines, C:CelProbe, the CelRoadshow variable)
+ * and the If/EndIf around each line that starts Roadshow. Returns 1 when
+ * the file has none of them now.
+ */
+static int unpatch_startup(const char *path)
+{
+    static const char set[] = "If WARN\n  Set CelRoadshow 1\nElse\n  Set CelRoadshow 0\nEndIf\n";
+    char *t = read_text(path);
+    if (!t || !strstr(t, MARK)) {
+        IExec->FreeVec(t);
+        return 1;
+    }
+    char *out = IExec->AllocVecTags(strlen(t) + 1, AVT_ClearWithValue, 0, TAG_DONE);
+    if (!out) {
+        IExec->FreeVec(t);
+        return 0;
+    }
+    char *o = out;
+    int block = 0;
+    for (const char *p = t; *p;) {
+        const char *end = strchr(p, '\n');
+        size_t l = end ? (size_t)(end - p) : strlen(p);
+        const char *next = end ? end + 1 : p + l;
+        char cmd[256];
+        line_cmd(p, l, cmd, sizeof cmd);
+        if (!strncmp(p, MARK, strlen(MARK))) {
+            block = 1;
+            p = next;
+            continue;
+        }
+        if (block) {
+            block = 0;
+            if (cmd[0] == ';') {
+                block = 1; /* the block's comment lines */
+                p = next;
+                continue;
+            }
+            if (!strncmp(cmd, "celprobe", 8)) {
+                p = next;
+                if (!strncmp(p, set, sizeof set - 1)) {
+                    p += sizeof set - 1;
+                }
+                continue;
+            }
+        }
+        /* If $CelRoadshow EQ 1 (or If WARN) / a Roadshow line / EndIf */
+        if ((!strcmp(cmd, "if $celroadshow eq 1") || !strcmp(cmd, "if warn")) && end) {
+            const char *l2 = next, *e2 = strchr(l2, '\n');
+            const char *l3 = e2 ? e2 + 1 : NULL;
+            const char *e3 = l3 ? strchr(l3, '\n') : NULL;
+            char c3[32] = "";
+            if (l3) {
+                line_cmd(l3, e3 ? (size_t)(e3 - l3) : strlen(l3), c3, sizeof c3);
+            }
+            if (e2 && is_addnet(l2, e2 - l2) && !strcmp(c3, "endif")) {
+                const char *q = l2;
+                while (q < e2 && (*q == ' ' || *q == '\t')) {
+                    q++;
+                }
+                memcpy(o, q, e2 - q);
+                o += e2 - q;
+                *o++ = '\n';
+                p = e3 ? e3 + 1 : l3 + strlen(l3);
+                continue;
+            }
+        }
+        memcpy(o, p, l);
+        o += l;
+        if (end) {
+            *o++ = '\n';
+        }
+        p = next;
+    }
+    *o = 0;
+    int ok = !strstr(out, MARK) && write_text(path, out);
+    printf(ok ? "%s: the Celeritas lines taken out.\n" : "%s: the Celeritas lines could not be taken out.\n", path);
+    IExec->FreeVec(out);
+    IExec->FreeVec(t);
+    return ok;
+}
+
+/* the "MODULE Kickstart/celfs.kmod" lines (CelInstall 1.2-1.5 KICKSTART)
+   out of Kicklayout; 1: none left */
+static int unpatch_kicklayout(void)
+{
+    char *t = read_text(KL);
+    if (!t || !strstr(t, "celfs.kmod")) {
+        IExec->FreeVec(t);
+        return 1;
+    }
+    char *out = IExec->AllocVecTags(strlen(t) + 1, AVT_ClearWithValue, 0, TAG_DONE);
+    char *o = out;
+    for (const char *p = t; out && *p;) {
+        const char *end = strchr(p, '\n');
+        size_t l = end ? (size_t)(end - p) : strlen(p);
+        char cmd[256];
+        line_cmd(p, l, cmd, sizeof cmd);
+        if (!(strncmp(cmd, "module", 6) == 0 && strstr(cmd, "celfs.kmod"))) {
+            memcpy(o, p, l);
+            o += l;
+            if (end) {
+                *o++ = '\n';
+            }
+        }
+        p = end ? end + 1 : p + l;
+    }
+    int ok = out && write_text(KL, out);
+    printf(ok ? "%s: the celfs.kmod lines taken out.\n" : "%s: the celfs.kmod lines could not be taken out.\n", KL);
+    IExec->FreeVec(out);
+    IExec->FreeVec(t);
+    return ok;
+}
+
 static int install(void)
 {
     char from[300], to[300];
@@ -407,21 +579,13 @@ static int uninstall(void)
 {
     char path[300];
     printf("%s: taking the Celeritas guest parts out\n", VSTRING);
-    if (exists(NS_BACKUP)) {
-        if (copy_file(NS_BACKUP, NS)) {
-            IDOS->SetProtection(NS, EXDF_SCRIPT);
-            IDOS->Delete(NS_BACKUP);
-            printf("%s restored.\n", NS);
-        }
-    } else {
-        printf("No %s: %s left as it is.\n", NS_BACKUP, NS);
+    /* only CelInstall's own lines come out: the .pre-celeritas copies
+       are from install time and would undo every change made since */
+    if (unpatch_startup(NS)) {
+        IDOS->Delete(NS_BACKUP);
     }
-    if (exists(SS_BACKUP)) {
-        if (copy_file(SS_BACKUP, SS)) {
-            IDOS->SetProtection(SS, EXDF_SCRIPT);
-            IDOS->Delete(SS_BACKUP);
-            printf("%s restored.\n", SS);
-        }
+    if (unpatch_startup(SS)) {
+        IDOS->Delete(SS_BACKUP);
     }
     unpatch_user_startup();
     for (size_t i = 0; i < sizeof libs / sizeof libs[0]; i++) {
@@ -434,15 +598,15 @@ static int uninstall(void)
         snprintf(path, sizeof path, "C:%s", cmds[i]);
         IDOS->Delete(path);
     }
-    if (exists(KL_BACKUP)) {
-        if (copy_file(KL_BACKUP, KL)) {
-            IDOS->SetProtection(KL, 0);
-            IDOS->Delete(KL_BACKUP);
-            printf("%s restored.\n", KL);
+    /* the module only once Kicklayout no longer loads it (a missing
+       module stops the boot) */
+    if (unpatch_kicklayout()) {
+        IDOS->Delete(KL_BACKUP);
+        if (exists(KMOD) && IDOS->Delete(KMOD)) {
+            printf("%s deleted.\n", KMOD);
         }
-    }
-    if (exists(KMOD) && IDOS->Delete(KMOD)) {
-        printf("%s deleted.\n", KMOD);
+    } else if (exists(KMOD)) {
+        printf("%s kept: %s still loads it.\n", KMOD, KL);
     }
     printf("Done. The libraries already loaded stay in memory until the next boot.\n");
     return 0;
