@@ -262,6 +262,9 @@ static inline int check_prot_access_type(int prot, MMUAccessType access_type)
 
 /* PowerPC MMU emulation */
 
+/* Celeritas: set around fastmem's walk (mmu-hash32.c) */
+extern __thread bool cel_xlate_quiet;
+extern __thread uint64_t cel_xlate_pte;
 bool ppc_xlate(PowerPCCPU *cpu, vaddr eaddr, MMUAccessType access_type,
                       hwaddr *raddrp, int *psizep, int *protp,
                       int mmu_idx, bool guest_visible);

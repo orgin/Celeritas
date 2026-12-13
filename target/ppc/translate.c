@@ -91,15 +91,20 @@ bool ppc_cel_so_flag = true;
 static __thread DisasContext *cel_ctx;
 /* Celeritas fastmem check: the page-table walk without side effects */
 static bool ppc_fastmem_xlate(CPUState *cs, vaddr addr, int mmu_idx,
-                              uint64_t *phys, int *prot)
+                              uint64_t *phys, int *prot, uint64_t *pte)
 {
     hwaddr raddr;
     int psize;
 
-    if (!ppc_xlate(POWERPC_CPU(cs), addr, MMU_DATA_LOAD, &raddr, &psize, prot,
-                   mmu_idx, false)) {
+    cel_xlate_quiet = true;
+    cel_xlate_pte = UINT64_MAX;
+    bool ok = ppc_xlate(POWERPC_CPU(cs), addr, MMU_DATA_LOAD, &raddr, &psize,
+                        prot, mmu_idx, false);
+    cel_xlate_quiet = false;
+    if (!ok) {
         return false;
     }
+    *pte = cel_xlate_pte;
     *phys = raddr & ~(hwaddr)(TARGET_PAGE_SIZE - 1);
     return true;
 }

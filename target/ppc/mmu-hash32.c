@@ -28,6 +28,12 @@
 #include "mmu-hash32.h"
 #include "mmu-books.h"
 #include "exec/log.h"
+#include "exec/fastmem.h"
+
+/* fastmem_xlate is walking: no referenced bit set (ppc_fastmem_xlate),
+   and the page table entry's address goes to cel_xlate_pte */
+__thread bool cel_xlate_quiet;
+__thread uint64_t cel_xlate_pte;
 
 /* #define DEBUG_BATS */
 
@@ -381,6 +387,7 @@ bool ppc_hash32_xlate(PowerPCCPU *cpu, vaddr eaddr, MMUAccessType access_type,
     }
     qemu_log_mask(CPU_LOG_MMU,
                 "found PTE at offset %08" HWADDR_PRIx "\n", pte_offset);
+    cel_xlate_pte = ppc_hash32_hpt_base(cpu) + pte_offset;
 
     /* 7. Check access permissions */
     key = ppc_hash32_key(mmuidx_pr(mmu_idx), sr);
@@ -412,7 +419,16 @@ bool ppc_hash32_xlate(PowerPCCPU *cpu, vaddr eaddr, MMUAccessType access_type,
     /* 8. Update PTE referenced and changed bits if necessary */
 
     if (!(pte.pte1 & HPTE32_R_R)) {
-        ppc_hash32_set_r(cpu, pte_offset, pte.pte1);
+        /*
+         * Celeritas: not for fastmem's walk (its check and tlbie), which
+         * learns the bit is clear instead. A probe fills the TLB, so it
+         * sets the bit as before, as does the debugger.
+         */
+        if (!cel_xlate_quiet) {
+            ppc_hash32_set_r(cpu, pte_offset, pte.pte1);
+        } else {
+            prot |= FASTMEM_PROT_UNREF;
+        }
     }
     if (!(pte.pte1 & HPTE32_R_C)) {
         if (access_type == MMU_DATA_STORE) {

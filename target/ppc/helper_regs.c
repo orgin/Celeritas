@@ -441,16 +441,19 @@ void check_tlb_flush(CPUPPCState *env, bool global)
         }
         bool one_cpu = first_cpu == cs && !CPU_NEXT(cs);
         if (classes_on && one_cpu && !(env->tlb_need_flush & TLB_NEED_LOCAL_FLUSH)) {
-            tlb_flush_page_classes(cs, env->tlb_flush_classes);
+            uint64_t classes = env->tlb_flush_classes;
+            tlb_flush_page_classes(cs, classes);
             env->tlb_flush_classes = 0;
             /*
-             * Celeritas fastmem: the arena keeps pages the soft TLB evicts,
-             * so it drops exactly the pages tlbie named (the class flush
-             * above is the soft TLB's business); more than it records: all
+             * Celeritas fastmem: the arena keeps pages the soft TLB evicts.
+             * It drops the pages tlbie named and checks the rest of their
+             * classes against the page tables (fastmem_tlbie); more pages
+             * than it records: all
              */
             if (fastmem_on) {
                 if (env->cel_tlbie_n <= CEL_TLBIE_PAGES) {
-                    fastmem_tlbie(cs, env->cel_tlbie_page, env->cel_tlbie_n);
+                    fastmem_tlbie(cs, classes, env->cel_tlbie_page,
+                                  env->cel_tlbie_n);
                 } else {
                     for (int m = 0; m < NB_MMU_MODES; m++) {
                         fastmem_flush_idx(cs, m);

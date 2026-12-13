@@ -29,6 +29,7 @@
 #include "qemu/osdep.h"
 #include "qemu/thread.h"
 #include "qemu/atomic.h"
+#include "qemu/rcu.h"
 #include "hw/core/cpu.h"
 #include "exec/cputlb.h"
 #include "accel/tcg/probe.h"
@@ -47,7 +48,7 @@
 bool fastmem_on;
 bool fastmem_check;
 bool (*fastmem_xlate)(CPUState *cpu, vaddr addr, int mmu_idx,
-                      uint64_t *phys, int *prot);
+                      uint64_t *phys, int *prot, uint64_t *pte);
 
 #if (defined(__linux__) || defined(_WIN32)) && defined(__x86_64__) && \
     !defined(CONFIG_USER_ONLY)
@@ -74,6 +75,10 @@ typedef struct FMArena {
     uint8_t *base;
     uint8_t *prot;        /* per page: 0, PROT_READ, PROT_READ|PROT_WRITE */
     uintptr_t *host;      /* per page: host address of the mapped RAM page */
+    uint8_t *listed;      /* per page, a bit: in its class list (cls) */
+    uint8_t *stale;       /* per page, a bit: mapped or unmapped since its
+                             class entry's snapshot was taken */
+    uint32_t nlisted;     /* entries of this arena in the class lists */
 #ifdef _WIN32
     uint8_t *split;       /* per page, a bit: the page is its own placeholder */
     uint32_t lo, hi;      /* pages [lo, hi) hold every mapped page */
@@ -100,11 +105,55 @@ static int nblocks;
 static QemuMutex fm_lock;
 /* host RAM page -> arena pages mapping it ((mmu_idx << 20) | page, per CPU) */
 static GHashTable **rmap;
+/*
+ * The 750/74xx TLB congruence classes: 64 sets, (EA >> 12) & 63. Per CPU
+ * and class, the arena pages mapped since the class was last flushed,
+ * each once (FMArena.listed); a page unmapped since stays listed until
+ * then. Each entry keeps the page table entry that mapped the page at its
+ * last check, so that the next check is one compare (fm_revalidate).
+ * spare: an empty list per CPU to swap in at a flush
+ */
+#define FM_CLASSES 64
+#define FM_NO_PTE ((uintptr_t)1)
+typedef struct FMClassEnt {
+    uint32_t key;       /* (mmu_idx << 20) | page */
+    uintptr_t pte_host; /* host address of the page table entry; 0: none
+                           yet (walk); FM_NO_PTE: no entry maps it (a BAT,
+                           real mode), only a full flush changes that */
+    uint64_t pte_val;   /* its 8 bytes then */
+} FMClassEnt;
+static GArray **cls, **cls_spare;
+static bool fm_classes = true;  /* CELERITAS_FASTMEM_CLASSES=0: named pages only */
+/* arenas emptied while fastmem_tlbie walks a list (fm_arena_reset) */
+static uint32_t fm_walk_reset;
+/* CELERITAS_FASTMEM_FAILTEST=N: every Nth unmap or protect fails (tests) */
+static unsigned fm_failtest, fm_failcount;
+
+static bool fm_fail_now(void)
+{
+    return fm_failtest && ++fm_failcount % fm_failtest == 0;
+}
+
+static inline void fm_bit_set(uint8_t *map, uint32_t page)
+{
+    map[page >> 3] |= 1 << (page & 7);
+}
+
+static inline void fm_bit_clear(uint8_t *map, uint32_t page)
+{
+    map[page >> 3] &= ~(1 << (page & 7));
+}
+
+static inline bool fm_bit(const uint8_t *map, uint32_t page)
+{
+    return map[page >> 3] & (1 << (page & 7));
+}
 static struct {
     uint64_t maps, unmaps, fault_maps, fault_slow, patched, tlbie, flushes, ro;
     uint64_t checked, mismatches;
-    uint64_t f_absent, f_noprot, f_rightswrong, f_mapfail;
+    uint64_t f_absent, f_noprot, f_rightswrong, f_mapfail, f_unmapfail;
     uint64_t p_inval, p_mmio, p_ram, repeat;
+    uint64_t reval_seen, reval, reval_ro, reval_drop;
 } st;
 
 static int fm_cpu_index(CPUState *cpu)
@@ -171,9 +220,9 @@ static DWORD fm_win_prot(int prot)
     return prot & PROT_WRITE ? PAGE_READWRITE : PAGE_READONLY;
 }
 
-static void fm_os_unmap(FMArena *a, uint32_t page)
+static bool fm_os_unmap(FMArena *a, uint32_t page)
 {
-    fm_uv2(GetCurrentProcess(), FM_AT(a, page), MEM_PRESERVE_PLACEHOLDER);
+    return fm_uv2(GetCurrentProcess(), FM_AT(a, page), MEM_PRESERVE_PLACEHOLDER);
 }
 
 /* map RAM page @h of @b at @page, replacing what is there; false: nothing is */
@@ -222,17 +271,19 @@ static bool fm_os_protect(FMArena *a, uint32_t page, int prot)
 }
 
 /* unmap every page of the arena, and zero its prot and host */
-static void fm_os_unmap_all(FMArena *a)
+static bool fm_os_unmap_all(FMArena *a)
 {
+    bool ok = true;
     for (uint32_t p = a->lo; p < a->hi; p++) {
         if (a->prot[p]) {
-            fm_os_unmap(a, p);
+            ok &= fm_os_unmap(a, p);
             a->prot[p] = 0;
             a->host[p] = 0;
         }
     }
     a->lo = FM_PAGES;
     a->hi = 0;
+    return ok;
 }
 
 static bool fm_os_arena(FMArena *a)
@@ -266,10 +317,11 @@ static void *fm_zeroed(size_t size)
     return p == MAP_FAILED ? NULL : p;
 }
 
-static void fm_os_unmap(FMArena *a, uint32_t page)
+static bool fm_os_unmap(FMArena *a, uint32_t page)
 {
-    mmap(FM_AT(a, page), 1 << FM_PAGE_BITS, PROT_NONE,
-         MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0);
+    return mmap(FM_AT(a, page), 1 << FM_PAGE_BITS, PROT_NONE,
+                MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED,
+                -1, 0) != MAP_FAILED;
 }
 
 static bool fm_os_map(FMArena *a, uint32_t page, const FMBlock *b, uintptr_t h,
@@ -284,13 +336,24 @@ static bool fm_os_protect(FMArena *a, uint32_t page, int prot)
     return !mprotect(FM_AT(a, page), 1 << FM_PAGE_BITS, prot);
 }
 
-static void fm_os_unmap_all(FMArena *a)
+/*
+ * one mapping over the whole arena: it needs no more of the host's mapping
+ * count than the arena had, so it is the fallback when one page fails
+ * (on Windows unmapping all is a page at a time as well: a page that
+ * refused once likely refuses again, and fm_arena_reset then gives up)
+ */
+static bool fm_os_unmap_all(FMArena *a)
 {
-    mmap(a->base, FM_SIZE, PROT_NONE,
-         MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0);
+    bool ok = mmap(a->base, FM_SIZE, PROT_NONE,
+                   MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED,
+                   -1, 0) != MAP_FAILED;
     /* zero-fill-on-demand memory: dropping the pages zeroes them */
-    madvise(a->prot, FM_PAGES, MADV_DONTNEED);
-    madvise(a->host, FM_PAGES * sizeof(uintptr_t), MADV_DONTNEED);
+    if (madvise(a->prot, FM_PAGES, MADV_DONTNEED) ||
+        madvise(a->host, FM_PAGES * sizeof(uintptr_t), MADV_DONTNEED)) {
+        memset(a->prot, 0, FM_PAGES);
+        memset(a->host, 0, FM_PAGES * sizeof(uintptr_t));
+    }
+    return ok;
 }
 
 static bool fm_os_arena(FMArena *a)
@@ -366,11 +429,86 @@ static void rmap_del(int c, uintptr_t h, uint32_t key)
     }
 }
 
+static gboolean rmap_drop_idx(gpointer k, gpointer v, gpointer m)
+{
+    GArray *a = v;
+    for (guint i = 0; i < a->len;) {
+        if ((g_array_index(a, uint32_t, i) >> 20) == GPOINTER_TO_UINT(m)) {
+            g_array_remove_index_fast(a, i);
+        } else {
+            i++;
+        }
+    }
+    return a->len == 0;
+}
+
+/* page @page of arena @m was mapped anew or changed: into its class list */
+static void fm_class_add(int c, int m, uint32_t page)
+{
+    FMArena *a = &arenas[c][m];
+    if (!fm_classes || !fastmem_xlate) {
+        return;
+    }
+    fm_bit_set(a->stale, page);
+    if (!fm_bit(a->listed, page)) {
+        FMClassEnt ent = { .key = (m << 20) | page };
+        fm_bit_set(a->listed, page);
+        a->nlisted++;
+        g_array_append_val(cls[c * FM_CLASSES + page % FM_CLASSES], ent);
+    }
+}
+
+/* arena @m of CPU @c is empty: its pages leave the class lists */
+static void fm_class_drop_idx(int c, int m)
+{
+    FMArena *a = &arenas[c][m];
+    fm_walk_reset |= 1u << m;
+    if (!a->nlisted) {
+        return;
+    }
+    for (int k = 0; k < FM_CLASSES; k++) {
+        GArray *v = cls[c * FM_CLASSES + k];
+        guint j = 0;
+        for (guint i = 0; i < v->len; i++) {
+            FMClassEnt ent = g_array_index(v, FMClassEnt, i);
+            if ((int)(ent.key >> 20) == m) {
+                fm_bit_clear(a->listed, ent.key & (FM_PAGES - 1));
+            } else {
+                g_array_index(v, FMClassEnt, j++) = ent;
+            }
+        }
+        g_array_set_size(v, j);
+    }
+    a->nlisted = 0;
+}
+
+/*
+ * empty arena @m of CPU @c. A page the arena keeps mapped after the guest
+ * dropped it would be a way around the guest's MMU, so if even this fails
+ * there is no safe way on
+ */
+static void fm_arena_reset(int c, int m)
+{
+    if (!fm_os_unmap_all(&arenas[c][m])) {
+        error_report("celeritas fastmem: the host refused to unmap an arena; "
+                     "CELERITAS_FASTMEM=0 turns fastmem off");
+        abort();
+    }
+    g_hash_table_foreach_remove(rmap[c], rmap_drop_idx, GUINT_TO_POINTER(m));
+    fm_class_drop_idx(c, m);
+    st.flushes++;
+}
+
 static void fm_unmap_page(int c, int m, uint32_t page)
 {
     FMArena *a = &arenas[c][m];
     if (a->prot[page]) {
-        fm_os_unmap(a, page);
+        fm_bit_set(a->stale, page);
+        if (fm_fail_now() || !fm_os_unmap(a, page)) {
+            st.f_unmapfail++;
+            fm_arena_reset(c, m);
+            return;
+        }
         rmap_del(c, a->host[page], (m << 20) | page);
         a->prot[page] = 0;
         a->host[page] = 0;
@@ -414,6 +552,7 @@ static void fm_set_page(int c, int m, uint32_t page, uintptr_t h, int prot,
     }
     a->prot[page] = prot;
     a->host[page] = h;
+    fm_class_add(c, m, page);
     st.maps++;
 }
 
@@ -446,30 +585,14 @@ void fastmem_fill(CPUState *cpu, int mmu_idx, vaddr page,
     qemu_mutex_unlock(&fm_lock);
 }
 
-static gboolean rmap_drop_idx(gpointer k, gpointer v, gpointer m)
-{
-    GArray *a = v;
-    for (guint i = 0; i < a->len;) {
-        if ((g_array_index(a, uint32_t, i) >> 20) == GPOINTER_TO_UINT(m)) {
-            g_array_remove_index_fast(a, i);
-        } else {
-            i++;
-        }
-    }
-    return a->len == 0;
-}
-
 void fastmem_flush_idx(CPUState *cpu, int mmu_idx)
 {
     int c = fm_cpu_index(cpu);
     if (c < 0) {
         return;
     }
-    FMArena *a = &arenas[c][mmu_idx];
     qemu_mutex_lock(&fm_lock);
-    fm_os_unmap_all(a);
-    g_hash_table_foreach_remove(rmap[c], rmap_drop_idx, GUINT_TO_POINTER(mmu_idx));
-    st.flushes++;
+    fm_arena_reset(c, mmu_idx);
     qemu_mutex_unlock(&fm_lock);
 }
 
@@ -502,7 +625,81 @@ void fastmem_flush_range(CPUState *cpu, int mmu_idx, vaddr addr, vaddr len)
     qemu_mutex_unlock(&fm_lock);
 }
 
-void fastmem_tlbie(CPUState *cpu, const vaddr *pages, int n)
+/*
+ * A page of a flushed class that tlbie did not name (@ent, its class
+ * entry): the TLB entry real hardware would drop is reloaded from the page
+ * tables at once. The page stays if it maps the same host page with its
+ * rights; it becomes read-only if only the write right is gone (changed
+ * bit clear); else it goes (another page, no rights, referenced bit clear,
+ * not RAM). True: it stays, and @ent has its page table entry now.
+ * The caller has seen that the entry changed or the page did.
+ */
+static bool fm_revalidate(CPUState *cpu, int c, int m, uint32_t page, FMClassEnt *ent)
+{
+    FMArena *a = &arenas[c][m];
+    uint64_t phys, pte = UINT64_MAX;
+    int prot = 0, keep = 0;
+
+    st.reval++;
+    ent->pte_host = 0;
+    RCU_READ_LOCK_GUARD();
+    if (fastmem_xlate(cpu, (vaddr)page << FM_PAGE_BITS, m, &phys, &prot, &pte) &&
+        !(prot & FASTMEM_PROT_UNREF)) {
+        hwaddr xlat, l = 1 << FM_PAGE_BITS;
+        MemoryRegion *mr = address_space_translate(&address_space_memory, phys,
+                                                   &xlat, &l, false,
+                                                   MEMTXATTRS_UNSPECIFIED);
+        if (memory_region_is_ram(mr) &&
+            (uintptr_t)qemu_map_ram_ptr(mr->ram_block, xlat) == a->host[page]) {
+            keep = a->prot[page] & ((prot & PAGE_READ ? PROT_READ : 0) |
+                                    (prot & PAGE_WRITE ? PROT_WRITE : 0));
+        }
+    }
+    if (keep && keep != a->prot[page]) {
+        if (keep != PROT_READ || fm_fail_now() || !fm_os_protect(a, page, PROT_READ)) {
+            keep = 0;
+        } else {
+            a->prot[page] = PROT_READ;
+            st.reval_ro++;
+        }
+    }
+    if (!keep) {
+        fm_unmap_page(c, m, page);
+        st.reval_drop++;
+        return false;
+    }
+    /* the entry to compare with at the next check */
+    if (pte == UINT64_MAX) {
+        ent->pte_host = FM_NO_PTE;
+        return true;
+    }
+    hwaddr xlat, l = 8;
+    MemoryRegion *mr = address_space_translate(&address_space_memory, pte, &xlat,
+                                               &l, false, MEMTXATTRS_UNSPECIFIED);
+    if (memory_region_is_ram(mr) && l >= 8) {
+        void *p = qemu_map_ram_ptr(mr->ram_block, xlat);
+        memcpy(&ent->pte_val, p, 8);
+        ent->pte_host = (uintptr_t)p;
+    }
+    return true;
+}
+
+/*
+ * The guest's tlbie (32-bit hash MMU, one CPU): @pages, the pages it named
+ * (n <= CEL_TLBIE_PAGES), and @classes, their congruence classes as a
+ * mask. On the 750/74xx a tlbie drops every entry of the class: an OS may
+ * name any page of a class, or flush the TLB with one tlbie per class.
+ * - the named pages leave the arena, in every MMU index (as before);
+ * - every other arena page of those classes, in every index, mapped since
+ *   its class was last flushed, is checked against the page tables
+ *   (fm_revalidate), not dropped: dropping costs a host call per page now
+ *   and a fault per page later (about 4 s of a gcc run), and most pages
+ *   have not changed. A page whose page table entry is as at its last
+ *   check, and which was not mapped again since, is unchanged: one
+ *   compare (the segment registers, SDR1 and BAT changes flush the whole
+ *   TLB, and so the arenas).
+ */
+void fastmem_tlbie(CPUState *cpu, uint64_t classes, const vaddr *pages, int n)
 {
     int c = fm_cpu_index(cpu);
     if (c < 0) {
@@ -517,6 +714,49 @@ void fastmem_tlbie(CPUState *cpu, const vaddr *pages, int n)
         }
     }
     st.tlbie += n;
+    if (!fm_classes || !fastmem_xlate) {
+        classes = 0;
+    }
+    for (int k = 0; classes; k++, classes >>= 1) {
+        if (!(classes & 1)) {
+            continue;
+        }
+        /* the list is taken out first: pages still mapped go into a new one */
+        GArray *v = cls[c * FM_CLASSES + k];
+        GArray *keep = cls_spare[c];
+        cls[c * FM_CLASSES + k] = keep;
+        fm_walk_reset = 0;
+        for (guint i = 0; i < v->len; i++) {
+            FMClassEnt *ent = &g_array_index(v, FMClassEnt, i);
+            int m = ent->key >> 20;
+            uint32_t page = ent->key & (FM_PAGES - 1);
+            FMArena *a = &arenas[c][m];
+            st.reval_seen++;
+            if (fm_walk_reset & (1u << m)) {
+                /* its arena was emptied meanwhile: the entry goes too */
+                fm_bit_clear(a->listed, page);
+                continue;
+            }
+            if (!fm_bit(a->stale, page) && ent->pte_host &&
+                (ent->pte_host == FM_NO_PTE ||
+                 !memcmp((void *)ent->pte_host, &ent->pte_val, 8))) {
+                g_array_append_val(keep, *ent);
+                continue;
+            }
+            fm_bit_clear(a->stale, page);
+            bool kept = a->prot[page] && fm_revalidate(cpu, c, m, page, ent);
+            if (fm_walk_reset & (1u << m)) {
+                fm_bit_clear(a->listed, page); /* emptied by the check */
+            } else if (kept) {
+                g_array_append_val(keep, *ent);
+            } else {
+                fm_bit_clear(a->listed, page);
+                a->nlisted--;
+            }
+        }
+        g_array_set_size(v, 0);
+        cls_spare[c] = v;
+    }
     qemu_mutex_unlock(&fm_lock);
 }
 
@@ -527,6 +767,10 @@ void fastmem_reset_dirty(CPUState *cpu, uintptr_t start, uintptr_t length)
     if (c < 0) {
         return;
     }
+    /* arenas where a page stayed writable: emptied after the walk */
+    uint32_t failed = 0;
+    QEMU_BUILD_BUG_ON(NB_MMU_MODES > 32);
+
     qemu_mutex_lock(&fm_lock);
     for (uintptr_t h = start & ~(uintptr_t)((1 << FM_PAGE_BITS) - 1);
          h < start + length; h += 1 << FM_PAGE_BITS) {
@@ -536,10 +780,19 @@ void fastmem_reset_dirty(CPUState *cpu, uintptr_t start, uintptr_t length)
             FMArena *a = &arenas[c][key >> 20];
             uint32_t page = key & (FM_PAGES - 1);
             if (a->prot[page] & PROT_WRITE) {
-                fm_os_protect(a, page, PROT_READ);
+                if (fm_fail_now() || !fm_os_protect(a, page, PROT_READ)) {
+                    failed |= 1u << (key >> 20);
+                    continue;
+                }
                 a->prot[page] = PROT_READ;
                 st.ro++;
             }
+        }
+    }
+    for (int m = 0; failed; m++, failed >>= 1) {
+        if (failed & 1) {
+            st.f_unmapfail++;
+            fm_arena_reset(c, m);
         }
     }
     qemu_mutex_unlock(&fm_lock);
@@ -824,7 +1077,8 @@ void HELPER(fastmem_check)(CPUArchState *env, uint64_t addr, uint32_t oi)
     uint64_t phys = 0;
     int prot = 0;
     uintptr_t want = 0;
-    bool ok = fastmem_xlate(cpu, page, m, &phys, &prot);
+    uint64_t pte;
+    bool ok = fastmem_xlate(cpu, page, m, &phys, &prot, &pte);
     if (ok) {
         hwaddr xlat, l = 1 << FM_PAGE_BITS;
         MemoryRegion *mr = address_space_translate(&address_space_memory,
@@ -863,11 +1117,16 @@ static void fm_stats(void)
             st.maps, st.unmaps, st.ro, st.fault_maps, st.fault_slow, st.patched,
             st.tlbie, st.flushes, st.checked, st.mismatches);
     fprintf(stderr, "celeritas fastmem: slow faults: not in TLB %" PRIu64 ", TLB entry not RAM %"
-            PRIu64 ", write to read-only entry %" PRIu64 ", map failed %" PRIu64 "\n",
-            st.f_absent, st.f_noprot, st.f_rightswrong, st.f_mapfail);
+            PRIu64 ", write to read-only entry %" PRIu64 ", map failed %" PRIu64
+            "; unmap or protect failed %" PRIu64 "\n",
+            st.f_absent, st.f_noprot, st.f_rightswrong, st.f_mapfail,
+            st.f_unmapfail);
     fprintf(stderr, "celeritas fastmem: probes of absent pages: guest translation refused %" PRIu64
             ", device %" PRIu64 ", RAM %" PRIu64 "; repeat slow faults on a site %" PRIu64 "\n",
             st.p_inval, st.p_mmio, st.p_ram, st.repeat);
+    fprintf(stderr, "celeritas fastmem: tlbie classes: %" PRIu64 " pages looked at, %"
+            PRIu64 " walked: %" PRIu64 " made read-only, %" PRIu64 " dropped\n",
+            st.reval_seen, st.reval, st.reval_ro, st.reval_drop);
 }
 
 /* CELERITAS_FASTMEM unset or empty: the default (on, where it can work) */
@@ -905,9 +1164,19 @@ void fastmem_global_init(void)
     arenas = g_malloc0(sizeof(*arenas) * fm_ncpus);
     fm_cpus = g_new0(CPUState *, fm_ncpus);
     rmap = g_new0(GHashTable *, fm_ncpus);
+    cls = g_new0(GArray *, fm_ncpus * FM_CLASSES);
+    cls_spare = g_new0(GArray *, fm_ncpus);
     for (int i = 0; i < fm_ncpus; i++) {
         rmap[i] = g_hash_table_new(g_direct_hash, g_direct_equal);
+        cls_spare[i] = g_array_new(false, false, sizeof(FMClassEnt));
+        for (int k = 0; k < FM_CLASSES; k++) {
+            cls[i * FM_CLASSES + k] = g_array_new(false, false, sizeof(FMClassEnt));
+        }
     }
+    const char *ce = getenv("CELERITAS_FASTMEM_CLASSES");
+    fm_classes = !(ce && *ce == '0');
+    const char *ft = getenv("CELERITAS_FASTMEM_FAILTEST");
+    fm_failtest = ft ? (unsigned)atoi(ft) : 0;
     fm_os_handler();
     const char *e = getenv("CELERITAS_FASTMEM_STATS");
     fastmem_check = !fm_default() && !strcmp(getenv("CELERITAS_FASTMEM"), "check");
@@ -950,7 +1219,10 @@ void fastmem_cpu_init(CPUState *cpu)
         a->base = fm_reserve(FM_SIZE + FM_GUARD);
         a->prot = fm_zeroed(FM_PAGES);
         a->host = fm_zeroed(FM_PAGES * sizeof(uintptr_t));
-        if (!a->base || !a->prot || !a->host || !fm_os_arena(a)) {
+        a->listed = fm_zeroed(FM_PAGES / 8);
+        a->stale = fm_zeroed(FM_PAGES / 8);
+        if (!a->base || !a->prot || !a->host || !a->listed || !a->stale ||
+            !fm_os_arena(a)) {
             error_report("celeritas fastmem: no address space for the arenas "
                          "(CELERITAS_FASTMEM=0 turns it off)");
             exit(1);
@@ -972,7 +1244,7 @@ void fastmem_fill(CPUState *cpu, int mmu_idx, vaddr page,
 void fastmem_flush_idx(CPUState *cpu, int mmu_idx) { }
 void fastmem_flush_page(CPUState *cpu, int mmu_idx, vaddr page) { }
 void fastmem_flush_range(CPUState *cpu, int mmu_idx, vaddr addr, vaddr len) { }
-void fastmem_tlbie(CPUState *cpu, const vaddr *pages, int n) { }
+void fastmem_tlbie(CPUState *cpu, uint64_t classes, const vaddr *pages, int n) { }
 void fastmem_reset_dirty(CPUState *cpu, uintptr_t start, uintptr_t length) { }
 
 #endif
