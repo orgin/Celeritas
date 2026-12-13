@@ -24,12 +24,13 @@
 #include <interfaces/exec.h>
 #include <interfaces/expansion.h>
 #include <stddef.h>
+#include <stdarg.h>
 #include "celeritas_accel.h"
 
 #define LIBNAME "celaccel.library"
 #define VERSION 1
-#define REVISION 2
-#define VSTRING "celaccel.library 1.2 (1.12.2026) Celeritas"
+#define REVISION 3
+#define VSTRING "celaccel.library 1.3 (13.12.2026) Celeritas"
 static const char __attribute__((used)) verstag[] = "$VER: " VSTRING;
 
 /*
@@ -107,9 +108,23 @@ static inline int hostfill(APTR dest, uint8 value, uint32 len)
     return f[CA_FL_STATUS] == CA_DONE;
 }
 
-/* the guest's own fill, when the device refuses (exec has no memset) */
+/* the guest's own fill, when the device refuses (exec has no memset):
+   words for the aligned middle, about four times a byte loop */
 static void slowfill(uint8 *p, uint8 value, uint32 len)
 {
+    while (len && ((uint32)p & 3)) {
+        *p++ = value;
+        len--;
+    }
+    uint32 w = value * 0x01010101u, *q = (uint32 *)p;
+    for (; len >= 32; len -= 32, q += 8) {
+        q[0] = w; q[1] = w; q[2] = w; q[3] = w;
+        q[4] = w; q[5] = w; q[6] = w; q[7] = w;
+    }
+    for (; len >= 4; len -= 4) {
+        *q++ = w;
+    }
+    p = (uint8 *)q;
     while (len--) {
         *p++ = value;
     }
@@ -229,6 +244,18 @@ static APTR APICALL newAllocVecTagList(struct ExecIFace *Self, uint32 size, cons
     return p;
 }
 
+/* AllocVecTags: exec's varargs form, which need not go through the
+   interface's AllocVecTagList; its tags are an array on the stack */
+static APTR APICALL VARARGS68K newAllocVecTags(struct ExecIFace *Self, uint32 size, ...)
+{
+    va_list ap;
+    va_startlinear(ap, size);
+    const struct TagItem *tags = (const struct TagItem *)__builtin_getlinearva(ap);
+    APTR p = newAllocVecTagList(Self, size, tags);
+    va_end(ap);
+    return p;
+}
+
 static int bytesAre(const uint8 *p, const char *want, int n)
 {
     for (int i = 0; i < n; i++) {
@@ -241,7 +268,7 @@ static int bytesAre(const uint8 *p, const char *want, int n)
 
 /* the original functions behave as memcpy, memmove and bcopy: a check that
    the interface offsets fit this version of the library */
-static int libcBehaves(struct LibcPatch *lp)
+static int libcCopiesBehave(struct LibcPatch *lp)
 {
     uint8 a[16], b[16];
     for (int i = 0; i < 16; i++) {
@@ -255,10 +282,18 @@ static int libcBehaves(struct LibcPatch *lp)
         return 0;
     }
     lp->bcopy(a, b, 3); /* bcopy(src, dest) */
-    if (!bytesAre(b, "abade......", 11)) {
-        return 0;
+    return bytesAre(b, "abade......", 11);
+}
+
+/* the same for memset and bzero (checked apart: a library revision that
+   moved only these keeps its copy patches) */
+static int libcFillsBehave(struct LibcPatch *lp)
+{
+    uint8 b[16];
+    for (int i = 0; i < 16; i++) {
+        b[i] = '.';
     }
-    if (lp->memset(b, 'x', 4) != b || !bytesAre(b, "xxxxe......", 11)) {
+    if (lp->memset(b, 'x', 4) != b || !bytesAre(b, "xxxx.......", 11)) {
         return 0;
     }
     lp->bzero(b + 1, 2);
@@ -287,7 +322,7 @@ static void patchLibc(int n)
     lp->bcopy = *(BcopyFn *)((uint8 *)I + lp->off_bcopy);
     lp->memset = *(MemsetFn *)((uint8 *)I + lp->off_memset);
     lp->bzero = *(BzeroFn *)((uint8 *)I + lp->off_bzero);
-    if (!libcBehaves(lp)) {
+    if (!libcCopiesBehave(lp)) {
         IExec->DebugPrintF("[celaccel] %s %lu.%lu: copy functions not where expected, left alone\n", lp->name,
                            (uint32)lib->lib_Version, (uint32)lib->lib_Revision);
     } else {
@@ -295,15 +330,20 @@ static void patchLibc(int n)
         IExec->SetMethod(I, lp->off_memcpy, libcNew[n][0]);
         IExec->SetMethod(I, lp->off_memmove, libcNew[n][1]);
         IExec->SetMethod(I, lp->off_bcopy, libcNew[n][2]);
-        if (canFill) {
+        IExec->Permit();
+        /* the fills only probed when they would be patched */
+        int fills = canFill && libcFillsBehave(lp);
+        if (fills) {
+            IExec->Forbid();
             IExec->SetMethod(I, lp->off_memset, libcNew[n][3]);
             IExec->SetMethod(I, lp->off_bzero, libcNew[n][4]);
+            IExec->Permit();
         }
-        IExec->Permit();
         lp->patched = TRUE;
         IExec->DebugPrintF("[celaccel] %s %lu.%lu: memcpy from %lu bytes, memmove and bcopy from %lu%s go to the host\n",
                            lp->name, (uint32)lib->lib_Version, (uint32)lib->lib_Revision, lp->min_memcpy,
-                           lp->min_memmove, canFill ? ", memset and bzero from 2048" : "");
+                           lp->min_memmove,
+                           fills ? ", memset and bzero from 2048" : canFill ? " (memset and bzero not where expected)" : "");
     }
     /* the interface is shared by all openers and stays with the library */
     IExec->DropInterface(I);
@@ -396,6 +436,7 @@ static struct Library *libInit(struct Library *lib, BPTR seglist, struct ExecIFa
                                                 (APTR)newAllocVec);
         oldAllocVecTagList = (AllocTagsFn)IExec->SetMethod(
             (struct Interface *)IExec, offsetof(struct ExecIFace, AllocVecTagList), (APTR)newAllocVecTagList);
+        IExec->SetMethod((struct Interface *)IExec, offsetof(struct ExecIFace, AllocVecTags), (APTR)newAllocVecTags);
     }
     IExec->Permit();
     IExec->DebugPrintF("[celaccel] %s: CopyMem and CopyMemQuick from %lu bytes go to the host%s\n", VSTRING,
