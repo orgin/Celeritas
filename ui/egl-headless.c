@@ -42,8 +42,8 @@ static bool full_readback(void)
 /* someone reads the surface: a VNC client, or a screendump waiting */
 static bool have_readers(egl_dpy *edpy)
 {
-    if (qemu_console_dump_pending(edpy->dcl.con)) {
-        return true;
+    if (qemu_console_dump_pending(edpy->dcl.con) || qemu_console_other_2d_listener(edpy->dcl.con, &edpy->dcl)) {
+        return true; /* a screendump, or another display (Spice or D-Bus without GL) */
     }
 #ifdef CONFIG_VNC
     return vnc_has_clients();

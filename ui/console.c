@@ -153,6 +153,22 @@ bool qemu_console_dump_pending(QemuConsole *con)
     return con && !qemu_co_queue_empty(&con->dump_queue);
 }
 
+/* a listener of con's 2D surface other than self, and not VNC (which says
+   itself whether a client looks) */
+bool qemu_console_other_2d_listener(QemuConsole *con, DisplayChangeListener *self)
+{
+    DisplayChangeListener *dcl;
+    if (!con || !self->ds) {
+        return false;
+    }
+    QLIST_FOREACH(dcl, &self->ds->listeners, next) {
+        if (dcl != self && (!dcl->con || dcl->con == con) && strcmp(dcl->ops->dpy_name, "vnc") != 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static void graphic_hw_update_bh(void *opaque)
 {
     QemuConsole *con = opaque;

@@ -420,6 +420,7 @@ DisplaySurface *qemu_console_surface(QemuConsole *con);
 void coroutine_fn qemu_console_co_wait_update(QemuConsole *con);
 /* a screendump of the console waits for its next update (Celeritas) */
 bool qemu_console_dump_pending(QemuConsole *con);
+bool qemu_console_other_2d_listener(QemuConsole *con, DisplayChangeListener *self);
 int qemu_invalidate_text_consoles(void);
 
 /* console-gl.c */
