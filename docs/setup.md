@@ -64,6 +64,32 @@ make -j$(nproc)
 The result is `build/qemu-system-ppc`. Run it from the build directory with
 `-L <source>/pc-bios` (as in section 6), or `make install` it.
 
+**virglrenderer with the security fix (recommended for `virtio-gpu-gl`).**
+virglrenderer releases up to 1.3.0 check the size of a guest's 3D transfer in
+32 bits, so a guest program can make the renderer read or write gigabytes past
+a buffer (a crash, or host memory shown to the guest). Upstream has fixed it,
+but no release has the fix yet. `tools/virglrenderer/build.sh` downloads
+virglrenderer 1.3.0, checks its SHA-256, applies the fix and installs it to
+`~/.local/celeritas-virgl` (or the folder given as its argument). It also
+works in an MSYS2 MINGW64 shell on Windows. Build it first, then configure
+with it on pkg-config's path:
+
+```
+tools/virglrenderer/build.sh
+export PKG_CONFIG_PATH=$HOME/.local/celeritas-virgl/lib/pkgconfig
+./configure ... --extra-ldflags=-Wl,-rpath,$HOME/.local/celeritas-virgl/lib
+```
+
+configure's summary must then show virglrenderer 1.3.0 (`ldd
+build/qemu-system-ppc | grep virgl` shows the folder). On Windows, copy
+`~/.local/celeritas-virgl/bin/libvirglrenderer-1.dll` next to
+`qemu-system-ppc.exe` instead of the `-rpath` part. For a build folder that was
+configured before, add `-Dpkg_config_path=$HOME/.local/celeritas-virgl/lib/pkgconfig`
+to `build/pyvenv/bin/meson setup --reconfigure --clearcache build`. The test
+`iovbounds` in `meson test --suite celeritas` fails (or crashes) with a
+virglrenderer that lacks the fix. The macOS script `tools/macos/build-deps.sh`
+applies the same fix.
+
 ### macOS (Apple Silicon)
 
 Celeritas builds on macOS arm64 with Homebrew. It was tested on an Apple M1

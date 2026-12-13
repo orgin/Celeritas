@@ -14,6 +14,7 @@ set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
 patches=$here/patches
+root=$(cd "$here/../.." && pwd)
 prefix=${CELERITAS_DEPS_PREFIX:-$HOME/.local/celeritas-deps}
 src=${CELERITAS_DEPS_SRC:-$HOME/.cache/celeritas-deps}
 brew=$(brew --prefix)
@@ -27,9 +28,10 @@ python3 -c 'import yaml' 2>/dev/null || { echo "missing python3 yaml (python3 -m
 
 mkdir -p "$src"
 
-# name version url sha256 patch
+# name version url sha256 patch [more patches, paths from the source root]
 fetch_build() {
     name=$1; ver=$2; url=$3; sha=$4; patch=$5
+    shift 5
     tgz=$src/$name-$ver.tar.gz
     if [ ! -f "$tgz" ]; then
         curl -sfL -o "$tgz.part" "$url"
@@ -42,6 +44,9 @@ fetch_build() {
     rm -rf "$work"
     tar -xzf "$tgz" -C "$src"
     (cd "$work" && patch -p1 < "$patches/$patch")
+    for p in "$@"; do
+        (cd "$work" && patch -p1 -F0 < "$root/$p")
+    done
     (cd "$work" && rm -rf build)
 }
 
@@ -61,7 +66,8 @@ fetch_build libepoxy 1.5.10 \
 fetch_build virglrenderer 1.3.0 \
     https://gitlab.freedesktop.org/virgl/virglrenderer/-/archive/1.3.0/virglrenderer-1.3.0.tar.gz \
     065bc56e89e6f631f96101cd62eba0748e48eb888b434edc86e89d05395e76f3 \
-    virglrenderer-1.3.0-macos.patch
+    virglrenderer-1.3.0-macos.patch \
+    tools/virglrenderer/virglrenderer-1.x-check-iov-bounds.patch
 (cd "$src/virglrenderer-1.3.0" && \
     PKG_CONFIG_PATH="$prefix/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}" \
     meson setup build --prefix="$prefix" && \

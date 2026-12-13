@@ -23,6 +23,13 @@ if celeritas_libjpeg.found() and celeritas_libpng.found()
                 ['-DCELERITAS_HAVE_LIBJPEG', '-DCELERITAS_HAVE_LIBPNG', '-I' + meson.current_source_dir() / 'celeritas-image/shim']],
   }
 endif
+# virglrenderer's own transfer check (tools/virglrenderer); EGL surfaceless,
+# so not on Windows. It skips where no GL context can be made.
+if virgl.found() and host_os != 'windows'
+  celeritas_tests += {
+    'iovbounds': [files('celeritas-virgl/iovbounds.c'), [virgl], []],
+  }
+endif
 # x86-64 hosts: lfs through the host's single-to-double conversion
 if cpu == 'x86_64'
   celeritas_tests += {

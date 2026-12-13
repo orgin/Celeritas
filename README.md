@@ -146,7 +146,10 @@ make -j$(nproc)
 ```
 
 The result is `build/qemu-system-ppc`. `make install` installs it with its
-firmware files.
+firmware files. For `virtio-gpu-gl`, build virglrenderer with its security fix
+first and configure against it (`tools/virglrenderer/build.sh`;
+docs/setup.md section 2): released virglrenderer up to 1.3.0 lets a guest
+program reach memory past its buffers.
 
 ### Windows (MSYS2 MINGW64)
 
@@ -161,7 +164,9 @@ pacman -S --needed git base-devel mingw-w64-x86_64-toolchain mingw-w64-x86_64-ni
     mingw-w64-x86_64-openssl mingw-w64-x86_64-libjpeg-turbo mingw-w64-x86_64-libpng
 ```
 
-Then the same `./configure` and `make` as above. `make installer`
+Then the same `./configure` and `make` as above. For `virtio-gpu-gl`, build
+virglrenderer with its security fix first (`tools/virglrenderer/build.sh`,
+docs/setup.md section 2). `make installer`
 (with `makensis` from `mingw-w64-x86_64-nsis`) builds
 `celeritas-setup-VERSION.exe`.
 
