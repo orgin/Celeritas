@@ -73,8 +73,8 @@ You need:
        python3 ~/Celeritas/tools/mkkick.py Kickstart-vividus.zip Kickstart-celeritas.zip \
            archives/Celeritas/Kickstart/celfs.kmod
 
-   Details: [setup.md, section 4](setup.md#4-kickstart-with-celfs) and `Vividus.guide`
-   ("The Kickstart").
+   Details: [setup.md, section 4](setup.md#4-kickstart-with-celfs), and "The Kickstart"
+   in [Vividus.guide](https://github.com/orgin/vividus-virtualis/blob/main/release/Vividus.guide).
 
 ## In AmigaOS
 
@@ -99,7 +99,10 @@ You need:
       (`DEVS:Monitors/Vividus`);
    3. `RAM:Vividus-Mesa`: it keeps your earlier `mesa.library`, so you can go back.
 
-   Each drawer has a guide: `Celeritas.guide`, `Vividus.guide`, `Vividus-Mesa.guide`.
+   Each drawer has a guide, also readable online:
+   [Celeritas.guide](../amigaos/package/Celeritas/Celeritas.guide),
+   [Vividus.guide](https://github.com/orgin/vividus-virtualis/blob/main/release/Vividus.guide) ("Installing", "The monitor"),
+   [Vividus-Mesa.guide](https://github.com/orgin/vividus-mesa/blob/main/mesa/release/Vividus-Mesa.guide).
    Keep the OpenGL test for step 12, then shut AmigaOS down:
 
        copy RAM:Vividus-Mesa/Tests/vgltri C:
@@ -128,9 +131,12 @@ You need:
       `-drive id=hd1,media=disk,format=raw,file=work.img -device celeritas-fs,drive=hd1,unit=1`
       after the first disk's two lines.
     - Without PipeWire, use `-audio pa` (PulseAudio) or `-audio alsa`.
+    - The devices' options: [reference.md, Devices](reference.md#devices); Vividus's
+      QEMU options and `blob=true`: "QEMU's options" in [Vividus.guide](https://github.com/orgin/vividus-virtualis/blob/main/release/Vividus.guide) and the
+      [Vividus README](https://github.com/orgin/vividus-virtualis/blob/main/README.md).
 
 11. **Choose a Vividus screen mode** in Prefs/ScreenMode: RGB16PC is the fastest for
-    OpenGL, ARGB32 gives the best colours.
+    OpenGL, ARGB32 gives the best colours ("Screen modes" in [Vividus.guide](https://github.com/orgin/vividus-virtualis/blob/main/release/Vividus.guide)).
 
 ## Check it
 
@@ -143,12 +149,41 @@ You need:
     `celeritasprobe` lists every Celeritas part and whether it is active, `vividusprobe`
     what Vividus uses (and why, where something is off), and `vgltri` draws a triangle
     with OpenGL. `celeritasprobe BENCHMARK` also times Celeritas; run it on standard QEMU
-    too to compare.
+    too to compare. What they report: [setup.md, section 7](setup.md#7-check-that-it-works),
+    "Checking it" in [Vividus.guide](https://github.com/orgin/vividus-virtualis/blob/main/release/Vividus.guide) and the
+    [vividusprobe README](https://github.com/orgin/vividus-virtualis/blob/main/tools/vividusprobe/README.md).
+
+## More information
+
+**Celeritas** (this repository):
+- [setup.md](setup.md): the full setup guide, of which this page is the short form: what each part gives, what happens when one is left out, the virglrenderer fix, the Kickstart, the installer's changes to the startup files, and troubleshooting.
+- [reference.md](reference.md): every device and its options, the CPU speed-ups, the display, every `CELERITAS_*` environment switch, the AmigaOS programs and the graphics drivers.
+- [tuned-build.md](tuned-build.md): faster builds with LTO, PGO and `--march=native`.
+- [Celeritas.guide](../amigaos/package/Celeritas/Celeritas.guide): the AmigaOS-side documentation (also in Celeritas.lha).
+- [amigaos/README.md](../amigaos/README.md): the AmigaOS libraries and programs, and how to build them yourself.
+- [bench/README.md](../bench/README.md): the benchmarks, for measuring your own setup.
+- [development.md](development.md): for working on Celeritas itself.
+
+**Vividus** (graphics card driver, [vividus-virtualis](https://github.com/orgin/vividus-virtualis)):
+- [README.md](https://github.com/orgin/vividus-virtualis/blob/main/README.md): what Vividus is, what you need, building and installing by hand, and known QEMU issues.
+- [Vividus.guide](https://github.com/orgin/vividus-virtualis/blob/main/release/Vividus.guide): the user guide (also in Vividus.lha): installing, the Kickstart, QEMU's options, the monitor, screen modes, settings, known limits, troubleshooting and removing it.
+- [chip/README.md](https://github.com/orgin/vividus-virtualis/blob/main/chip/README.md): vividus.chip, the graphics card driver: what it does and its logs.
+- [library/README.md](https://github.com/orgin/vividus-virtualis/blob/main/library/README.md): vividus.library, the virtio-gpu driver underneath, and its interface.
+- [tools/vividusprobe/README.md](https://github.com/orgin/vividus-virtualis/blob/main/tools/vividusprobe/README.md): what vividusprobe reports.
+- [tests/README.md](https://github.com/orgin/vividus-virtualis/blob/main/tests/README.md): the test and measurement programs.
+
+**Vividus-Mesa** (OpenGL, [vividus-mesa](https://github.com/orgin/vividus-mesa)):
+- [README.md](https://github.com/orgin/vividus-mesa/blob/main/README.md): what is there, building the mesa.library, and what it needs to run.
+- [Vividus-Mesa.guide](https://github.com/orgin/vividus-mesa/blob/main/mesa/release/Vividus-Mesa.guide): the user guide (also in Vividus-Mesa.lha).
+- [mesa/README.md](https://github.com/orgin/vividus-mesa/blob/main/mesa/README.md): the AmigaOS winsys and each Mesa patch.
+- [mesa/rig/README.md](https://github.com/orgin/vividus-mesa/blob/main/mesa/rig/README.md): the mesa.library build, the library and the GL test programs.
+
+**clib4** (needed by Vividus-Mesa): [AmigaLabs/clib4](https://github.com/AmigaLabs/clib4).
 
 ## Help
 
-- Troubleshooting: [setup.md, section 8](setup.md#8-troubleshooting), and the
-  troubleshooting part of `Vividus.guide`.
+- Troubleshooting: [setup.md, section 8](setup.md#8-troubleshooting), "When something is
+  off" and "Known limits" in [Vividus.guide](https://github.com/orgin/vividus-virtualis/blob/main/release/Vividus.guide), and [Vividus-Mesa.guide](https://github.com/orgin/vividus-mesa/blob/main/mesa/release/Vividus-Mesa.guide).
 - Questions and bugs:
   - Celeritas: [Celeritas issues](https://github.com/orgin/Celeritas/issues)
   - Vividus: [Vividus issues](https://github.com/orgin/vividus-virtualis/issues)
