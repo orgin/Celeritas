@@ -1,0 +1,214 @@
+# Quick start on Linux arm64: Celeritas + Vividus + Vividus-Mesa
+
+A shortlist of the steps for an AmigaOS 4.1 system on Celeritas, on an arm64 (AArch64)
+computer running Linux, for example a Snapdragon X laptop, with Vividus graphics and
+OpenGL (Vividus-Mesa). The commands are for Ubuntu 24.04 or newer on arm64; each step
+links to the full instructions. (On a PC with an Intel or AMD processor, use
+[quickstart-linux.md](quickstart-linux.md) instead.)
+
+What to expect on arm64:
+- Celeritas is built and tested on Linux arm64 for every change (GitHub CI, Ubuntu
+  24.04 arm64).
+- One speed-up is not on arm64 yet: fastmem, the direct access to guest memory. Programs
+  that work a lot on memory run slower than on an x86-64 PC. All the other parts work as
+  on x86-64: the CPU speed-ups (host floating point, AltiVec with NEON), celfs, the
+  network and the accelerator device.
+- Vividus graphics and OpenGL have not been tried on an arm64 computer's graphics chip
+  yet. Please report what `vividusprobe` and `vgltri` say (step 13), working or not.
+
+You need:
+- AmigaOS 4.1 Final Edition already installed on QEMU's AmigaOne: its system disk image,
+  its `Kickstart.zip` and the `bboot` you boot it with today. The commands below expect
+  them in `~/amiga` as `system.img`, `Kickstart.zip` and `bboot`; use your own names if
+  they differ.
+- Linux 6.13 or newer, for the graphics memory shared with the host (`blob=true`):
+  `uname -r` shows your version.
+
+## On the Linux computer
+
+1. **Turn on Ubuntu's "universe" packages.** Four of the packages in step 2 (meson,
+   ninja-build, libsdl2-dev, lhasa) come from it, and some arm64 images (Qualcomm's, for
+   example) ship with it turned off:
+
+       sudo apt install software-properties-common
+       sudo add-apt-repository universe
+       sudo apt update
+
+2. **Install the build tools and libraries**
+   ([setup.md, section 2](setup.md#2-build-celeritas)):
+
+       sudo apt install build-essential git curl python3 python3-venv python3-yaml meson ninja-build \
+           pkg-config libglib2.0-dev libpixman-1-dev libslirp-dev libfdt-dev zlib1g-dev \
+           libsdl2-dev libgtk-3-dev libepoxy-dev libgbm-dev libdrm-dev \
+           libvirglrenderer-dev libssl-dev libjpeg-dev libpng-dev lhasa
+
+   `libssl-dev`, `libjpeg-dev` and `libpng-dev` give host encryption and host picture
+   decoding; `lhasa` unpacks the AmigaOS archives in step 6.
+
+3. **Get Celeritas:**
+
+       git clone https://github.com/orgin/Celeritas.git ~/Celeritas
+       cd ~/Celeritas
+
+4. **Build virglrenderer with the security fix** (recommended for Vividus 3D; it goes to
+   `~/.local/celeritas-virgl` and leaves the system's copy alone):
+
+       tools/virglrenderer/build.sh
+
+5. **Build Celeritas** against it:
+
+       export PKG_CONFIG_PATH=$HOME/.local/celeritas-virgl/lib/pkgconfig
+       ./configure --target-list=ppc-softmmu --enable-opengl --enable-virglrenderer \
+           --enable-slirp --enable-sdl --enable-gtk --enable-vnc \
+           --disable-docs --disable-rust --disable-tools --disable-guest-agent \
+           --extra-ldflags=-Wl,-rpath,$HOME/.local/celeritas-virgl/lib
+       make -j$(nproc)
+
+   The result is `~/Celeritas/build/qemu-system-ppc`. Check that it uses the fixed
+   virglrenderer: `ldd build/qemu-system-ppc | grep virgl` must show
+   `.local/celeritas-virgl`.
+
+   The CPU speed-ups (host floating point, AltiVec with NEON and the rest) are on by
+   default; [reference.md](reference.md) lists their switches. For a few percent more
+   speed, a tuned build (LTO, PGO, `--march=native`) is in [tuned-build.md](tuned-build.md).
+
+6. **Download and unpack the three AmigaOS archives:**
+
+       mkdir -p ~/amiga/archives && cd ~/amiga/archives
+       curl -LO https://github.com/orgin/Celeritas/releases/latest/download/Celeritas.lha
+       curl -LO https://github.com/orgin/vividus-virtualis/releases/latest/download/Vividus.lha
+       curl -LO https://github.com/orgin/vividus-mesa/releases/latest/download/Vividus-Mesa.lha
+       lha x Celeritas.lha && lha x Vividus.lha
+
+   The release pages: [Celeritas](https://github.com/orgin/Celeritas/releases),
+   [Vividus](https://github.com/orgin/vividus-virtualis/releases),
+   [Vividus-Mesa](https://github.com/orgin/vividus-mesa/releases).
+
+7. **Make the Kickstart**: add Vividus's two drivers, then celfs (the file system done by
+   the host), to a copy of your `Kickstart.zip`. Your `Kickstart.zip` stays as it is.
+
+       cd ~/amiga
+       python3 archives/Vividus/Host/mkkick.py Kickstart.zip Kickstart-vividus.zip \
+           vividus.library=archives/Vividus/Kickstart/vividus.library \
+           vividus.chip=archives/Vividus/Kickstart/vividus.chip
+       python3 ~/Celeritas/tools/mkkick.py Kickstart-vividus.zip Kickstart-celeritas.zip \
+           archives/Celeritas/Kickstart/celfs.kmod
+
+   Details: [setup.md, section 4](setup.md#4-kickstart-with-celfs), and "The Kickstart"
+   in [Vividus.guide](https://github.com/orgin/vividus-virtualis/blob/main/release/Vividus.guide).
+
+## In AmigaOS
+
+8. **Boot AmigaOS the way you do today** (your current QEMU, network card and Kickstart),
+   so that the network still works while you install
+   ([setup.md, section 5](setup.md#5-the-amigaos-side-celeritaslha)). Copy the three
+   `.lha` files from `~/amiga/archives` to the Amiga, for example to `RAM:`.
+
+9. **Install clib4.library 2.5 or newer** (Vividus-Mesa needs it) from the
+   [clib4 releases](https://github.com/AmigaLabs/clib4/releases).
+
+10. **Install the three archives.** In a Shell:
+
+       cd RAM:
+       lha x Celeritas.lha
+       lha x Vividus.lha
+       lha x Vividus-Mesa.lha
+
+   Then double-click `Install` in each drawer, in this order:
+   1. `RAM:Celeritas`;
+   2. `RAM:Vividus`: say yes when it offers to install the Vividus monitor
+      (`DEVS:Monitors/Vividus`);
+   3. `RAM:Vividus-Mesa`: it keeps your earlier `mesa.library`, so you can go back.
+
+   Each drawer has a guide, also readable online:
+   [Celeritas.guide](../amigaos/package/Celeritas/Celeritas.guide),
+   [Vividus.guide](https://github.com/orgin/vividus-virtualis/blob/main/release/Vividus.guide) ("Installing", "The monitor"),
+   [Vividus-Mesa.guide](https://github.com/orgin/vividus-mesa/blob/main/mesa/release/Vividus-Mesa.guide).
+   Keep the OpenGL test for step 13, then shut AmigaOS down:
+
+       copy RAM:Vividus-Mesa/Tests/vgltri C:
+
+## Start it
+
+11. **Start Celeritas with every device** (each line is explained in
+    [setup.md, section 6](setup.md#6-the-qemu-command-line)):
+
+        cd ~/amiga
+        ~/Celeritas/build/qemu-system-ppc -machine amigaone -L ~/Celeritas/pc-bios \
+          -rtc base=localtime -cpu g3 -m 2048 \
+          -display sdl,gl=on -vga none \
+          -device virtio-gpu-gl-pci,addr=0x0F,blob=true,hostmem=256M \
+          -device es1370,addr=0x0A \
+          -drive id=hd0,media=disk,format=raw,file=system.img \
+          -device celeritas-fs,drive=hd0,unit=0 \
+          -kernel bboot -initrd Kickstart-celeritas.zip \
+          -drive if=none,id=cd -device ide-cd,drive=cd,bus=ide.1 \
+          -nic none -device celeritas-net \
+          -audio pipewire \
+          -device celeritas-accel
+
+    - Keep the devices with a fixed `addr=` first.
+    - For a second disk (for example `work.img`), add
+      `-drive id=hd1,media=disk,format=raw,file=work.img -device celeritas-fs,drive=hd1,unit=1`
+      after the first disk's two lines.
+    - Without PipeWire, use `-audio pa` (PulseAudio) or `-audio alsa`.
+    - The devices' options: [reference.md, Devices](reference.md#devices); Vividus's
+      QEMU options and `blob=true`: "QEMU's options" in [Vividus.guide](https://github.com/orgin/vividus-virtualis/blob/main/release/Vividus.guide) and the
+      [Vividus README](https://github.com/orgin/vividus-virtualis/blob/main/README.md).
+
+12. **Choose a Vividus screen mode** in Prefs/ScreenMode: RGB16PC is the fastest for
+    OpenGL, ARGB32 gives the best colours ("Screen modes" in [Vividus.guide](https://github.com/orgin/vividus-virtualis/blob/main/release/Vividus.guide)).
+
+## Check it
+
+13. In a Shell:
+
+        celeritasprobe
+        vividusprobe
+        vgltri
+
+    `celeritasprobe` lists every Celeritas part and whether it is active, `vividusprobe`
+    what Vividus uses (and why, where something is off), and `vgltri` draws a triangle
+    with OpenGL. `celeritasprobe BENCHMARK` also times Celeritas; run it on standard QEMU
+    too to compare. What they report: [setup.md, section 7](setup.md#7-check-that-it-works),
+    "Checking it" in [Vividus.guide](https://github.com/orgin/vividus-virtualis/blob/main/release/Vividus.guide) and the
+    [vividusprobe README](https://github.com/orgin/vividus-virtualis/blob/main/tools/vividusprobe/README.md).
+
+## More information
+
+**Celeritas** (this repository):
+- [setup.md](setup.md): the full setup guide, of which this page is the short form: what each part gives, what happens when one is left out, the virglrenderer fix, the Kickstart, the installer's changes to the startup files, and troubleshooting.
+- [reference.md](reference.md): every device and its options, the CPU speed-ups, the display, every `CELERITAS_*` environment switch, the AmigaOS programs and the graphics drivers.
+- [tuned-build.md](tuned-build.md): faster builds with LTO, PGO and `--march=native`.
+- [Celeritas.guide](../amigaos/package/Celeritas/Celeritas.guide): the AmigaOS-side documentation (also in Celeritas.lha).
+- [amigaos/README.md](../amigaos/README.md): the AmigaOS libraries and programs, and how to build them yourself.
+- [bench/README.md](../bench/README.md): the benchmarks, for measuring your own setup.
+- [development.md](development.md): for working on Celeritas itself.
+
+**Vividus** (graphics card driver, [vividus-virtualis](https://github.com/orgin/vividus-virtualis)):
+- [README.md](https://github.com/orgin/vividus-virtualis/blob/main/README.md): what Vividus is, what you need, building and installing by hand, and known QEMU issues.
+- [Vividus.guide](https://github.com/orgin/vividus-virtualis/blob/main/release/Vividus.guide): the user guide (also in Vividus.lha): installing, the Kickstart, QEMU's options, the monitor, screen modes, settings, known limits, troubleshooting and removing it.
+- [chip/README.md](https://github.com/orgin/vividus-virtualis/blob/main/chip/README.md): vividus.chip, the graphics card driver: what it does and its logs.
+- [library/README.md](https://github.com/orgin/vividus-virtualis/blob/main/library/README.md): vividus.library, the virtio-gpu driver underneath, and its interface.
+- [tools/vividusprobe/README.md](https://github.com/orgin/vividus-virtualis/blob/main/tools/vividusprobe/README.md): what vividusprobe reports.
+- [tests/README.md](https://github.com/orgin/vividus-virtualis/blob/main/tests/README.md): the test and measurement programs.
+
+**Vividus-Mesa** (OpenGL, [vividus-mesa](https://github.com/orgin/vividus-mesa)):
+- [README.md](https://github.com/orgin/vividus-mesa/blob/main/README.md): what is there, building the mesa.library, and what it needs to run.
+- [Vividus-Mesa.guide](https://github.com/orgin/vividus-mesa/blob/main/mesa/release/Vividus-Mesa.guide): the user guide (also in Vividus-Mesa.lha).
+- [mesa/README.md](https://github.com/orgin/vividus-mesa/blob/main/mesa/README.md): the AmigaOS winsys and each Mesa patch.
+- [mesa/rig/README.md](https://github.com/orgin/vividus-mesa/blob/main/mesa/rig/README.md): the mesa.library build, the library and the GL test programs.
+
+**clib4** (needed by Vividus-Mesa): [AmigaLabs/clib4](https://github.com/AmigaLabs/clib4).
+
+## Help
+
+- Troubleshooting: [setup.md, section 8](setup.md#8-troubleshooting), "When something is
+  off" and "Known limits" in [Vividus.guide](https://github.com/orgin/vividus-virtualis/blob/main/release/Vividus.guide), and [Vividus-Mesa.guide](https://github.com/orgin/vividus-mesa/blob/main/mesa/release/Vividus-Mesa.guide).
+- On arm64, include in a report: the computer (for example "Snapdragon X Elite
+  laptop"), the Linux version (`lsb_release -d`, `uname -r`) and the graphics driver
+  (`glxinfo -B`, from the `mesa-utils` package).
+- Questions and bugs:
+  - Celeritas: [Celeritas issues](https://github.com/orgin/Celeritas/issues)
+  - Vividus: [Vividus issues](https://github.com/orgin/vividus-virtualis/issues)
+  - Vividus-Mesa: [Vividus-Mesa issues](https://github.com/orgin/vividus-mesa/issues)

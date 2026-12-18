@@ -2,7 +2,8 @@
 
 A shortlist of the steps for an AmigaOS 4.1 system on Celeritas, on a Linux x86-64 PC,
 with every speed-up, Vividus graphics and OpenGL (Vividus-Mesa). The commands are for
-Debian and Ubuntu; each step links to the full instructions.
+Debian and Ubuntu; each step links to the full instructions. (On an arm64 computer, for example a
+Snapdragon X laptop, use [quickstart-linux-arm64.md](quickstart-linux-arm64.md) instead.)
 
 You need:
 - AmigaOS 4.1 Final Edition already installed on QEMU's AmigaOne: its system disk image,
@@ -16,7 +17,7 @@ You need:
 1. **Install the build tools and libraries**
    ([setup.md, section 2](setup.md#2-build-celeritas)):
 
-       sudo apt install build-essential git curl python3 python3-yaml meson ninja-build \
+       sudo apt install build-essential git curl python3 python3-venv python3-yaml meson ninja-build \
            pkg-config libglib2.0-dev libpixman-1-dev libslirp-dev libfdt-dev zlib1g-dev \
            libsdl2-dev libgtk-3-dev libepoxy-dev libgbm-dev libdrm-dev \
            libvirglrenderer-dev libssl-dev libjpeg-dev libpng-dev lhasa
