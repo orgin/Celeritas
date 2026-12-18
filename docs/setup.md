@@ -17,7 +17,8 @@ Contents:
 7. [Check that it works](#7-check-that-it-works)
 8. [Troubleshooting](#8-troubleshooting)
 
-For the details of every device, option and switch see
+For a one-page shortlist on Linux, Vividus and OpenGL included, see
+[quickstart-linux.md](quickstart-linux.md). For the details of every device, option and switch see
 [reference.md](reference.md); for working on Celeritas itself see
 [development.md](development.md).
 
