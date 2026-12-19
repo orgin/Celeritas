@@ -105,6 +105,9 @@ typedef struct CNCtx {
     bool queued;      /* in the ready queue */
     bool timedout;    /* the WaitSelect timeout ran out */
     CNSock fd[CN_MAX_FD];
+    int fdowner;            /* CN_OP_SHARE: the context whose sockets this one
+                               uses (a task calling through another task's
+                               library base), or -1 for its own */
     int armed[CN_MAX_FD];   /* host fds with a watch */
     short armev[CN_MAX_FD]; /* their poll events */
     bool committed;         /* the watches are set in the main loop */
@@ -786,13 +789,22 @@ static void ctx_commit(CNCtx *c)
 
 /* ---- sockets --------------------------------------------------------------- */
 
+/* the context whose socket table c uses: its own, or (CN_OP_SHARE) the
+   owner's own table. Waits, watches and the ready queue stay per context. */
+static CNCtx *fdc(CNCtx *c)
+{
+    return c->fdowner >= 0 ? &c->s->ctx[c->fdowner] : c;
+}
+
 static CNSock *get_sock(CNCtx *c, uint32_t fd)
 {
+    c = fdc(c);
     return fd < CN_MAX_FD && c->fd[fd].hfd >= 0 ? &c->fd[fd] : NULL;
 }
 
 static int new_fd(CNCtx *c, int hfd, int want)
 {
+    c = fdc(c);
     int i = want >= 0 ? want : 0;
     for (; i < CN_MAX_FD; i++) {
         if (c->fd[i].hfd < 0) {
@@ -810,7 +822,7 @@ static int new_fd(CNCtx *c, int hfd, int want)
 
 /* the context stops watching host fd hfd (and forgets it: the fd may go
    to another context) */
-static void unwatch(CNCtx *c, int hfd)
+static bool unwatch(CNCtx *c, int hfd)
 {
     for (int i = 0; i < c->narmed; i++) {
         if (c->armed[i] == hfd) {
@@ -820,14 +832,27 @@ static void unwatch(CNCtx *c, int hfd)
             c->narmed--;
             c->armed[i] = c->armed[c->narmed];
             c->armev[i] = c->armev[c->narmed];
-            break;
+            return true;
+        }
+    }
+    return false;
+}
+
+/* no context watches host fd hfd any more (it is closed or leaves: with
+   shared tables any context may have a watch on it) */
+static void unwatch_all(CNState *s, int hfd)
+{
+    for (int i = 0; i < CN_MAX_CTX; i++) {
+        if (s->ctx[i].used && s->ctx[i].narmed && unwatch(&s->ctx[i], hfd)) {
+            /* another task waits on it: it calls again and sees EBADF */
+            ctx_wake(&s->ctx[i]);
         }
     }
 }
 
 static void close_sock(CNCtx *c, CNSock *k)
 {
-    unwatch(c, k->hfd);
+    unwatch_all(c->s, k->hfd);
     close(k->hfd);
     k->hfd = -1;
 }
@@ -860,10 +885,19 @@ static void ctx_close(CNCtx *c)
     dns_detach(c);
     for (int i = 0; i < CN_MAX_FD; i++) {
         if (c->fd[i].hfd >= 0) {
+            unwatch_all(c->s, c->fd[i].hfd);
             close(c->fd[i].hfd);
             c->fd[i].hfd = -1;
         }
     }
+    /* contexts that used this one's sockets now have none (a new owner of
+       the slot must not hand them its sockets) */
+    for (int i = 0; i < CN_MAX_CTX; i++) {
+        if (c->s->ctx[i].fdowner == c->id) {
+            c->s->ctx[i].fdowner = -1;
+        }
+    }
+    c->fdowner = -1;
     c->used = false;
     c->timedout = false;
     if (c->queued) {
@@ -1039,7 +1073,7 @@ static const char *const cn_op_names[] = {
     [CN_OP_SELECT] = "select", [CN_OP_CANCEL] = "cancel", [CN_OP_NONBLOCK] = "nonblock",
     [CN_OP_RESOLVE] = "resolve", [CN_OP_REVERSE] = "reverse", [CN_OP_HOSTNAME] = "hostname",
     [CN_OP_DUP] = "dup", [CN_OP_RELEASE] = "release", [CN_OP_OBTAIN] = "obtain",
-    [CN_OP_DNSSERVERS] = "dnsservers",
+    [CN_OP_DNSSERVERS] = "dnsservers", [CN_OP_SHARE] = "share",
 };
 
 static bool trace_on(void)
@@ -1303,7 +1337,7 @@ static CNCtx *cn_call1(CNState *s, CPUState *cpu, uint32_t rqva)
         switch (op) {
         case CN_OP_CLOSECTX: case CN_OP_SOCKET: case CN_OP_SELECT: case CN_OP_CANCEL:
         case CN_OP_RESOLVE: case CN_OP_REVERSE: case CN_OP_HOSTNAME: case CN_OP_OBTAIN:
-        case CN_OP_DNSSERVERS:
+        case CN_OP_DNSSERVERS: case CN_OP_SHARE:
             break;
         default:
             if ((k = get_sock(c, a[0])) == NULL) {
@@ -1319,6 +1353,7 @@ static CNCtx *cn_call1(CNState *s, CPUState *cpu, uint32_t rqva)
                 s->ctx[i].used = true;
                 s->ctx[i].queued = false;
                 s->ctx[i].timedout = false;
+                s->ctx[i].fdowner = -1;
                 result = i;
                 break;
             }
@@ -1636,10 +1671,11 @@ static CNCtx *cn_call1(CNState *s, CPUState *cpu, uint32_t rqva)
             if (!ev) {
                 continue;
             }
-            if (!get_sock(c, f)) {
+            CNSock *sk = get_sock(c, f);
+            if (!sk) {
                 FAIL(A_EBADF);
             }
-            pf[np].fd = c->fd[f].hfd;
+            pf[np].fd = sk->hfd;
             pf[np].events = ev;
             pf[np].revents = 0;
             fdof[np++] = f;
@@ -1823,8 +1859,8 @@ static CNCtx *cn_call1(CNState *s, CPUState *cpu, uint32_t rqva)
             HFAIL();
         }
         int want = (int32_t)a[1];
-        if (want >= 0 && want < CN_MAX_FD && c->fd[want].hfd >= 0) {
-            close_sock(c, &c->fd[want]);
+        if (want >= 0 && want < CN_MAX_FD && fdc(c)->fd[want].hfd >= 0) {
+            close_sock(c, &fdc(c)->fd[want]);
         }
         result = new_fd(c, h, want);
         if (result < 0) {
@@ -1874,7 +1910,7 @@ static CNCtx *cn_call1(CNState *s, CPUState *cpu, uint32_t rqva)
         s->released[slot].nonblock = k->nonblock;
         if (!a[2]) {
             /* the socket leaves this context without being closed */
-            unwatch(c, k->hfd);
+            unwatch_all(s, k->hfd);
             k->hfd = -1;
         }
         result = id;
@@ -1896,8 +1932,24 @@ static CNCtx *cn_call1(CNState *s, CPUState *cpu, uint32_t rqva)
         if (result < 0) {
             FAIL(-result);
         }
-        c->fd[result].nonblock = s->released[slot].nonblock;
+        fdc(c)->fd[result].nonblock = s->released[slot].nonblock;
         s->released[slot].hfd = -1;
+        break;
+    }
+
+    case CN_OP_SHARE: {
+        /* a[0]: the context whose sockets this one uses from now on, or
+           CN_NONE for its own again */
+        if (a[0] == CN_NONE || a[0] == (uint32_t)c->id) {
+            c->fdowner = -1;
+        } else if (a[0] < CN_MAX_CTX && s->ctx[a[0]].used) {
+            /* the owner's own table (fdc looks one level only), not the
+               one it happens to use for its current call */
+            c->fdowner = a[0];
+        } else {
+            FAIL(A_EINVAL);
+        }
+        result = 0;
         break;
     }
 
@@ -2056,6 +2108,7 @@ static void cn_realize(PCIDevice *dev, Error **errp)
         for (int f = 0; f < CN_MAX_FD; f++) {
             c->fd[f].hfd = -1;
         }
+        c->fdowner = -1;
         c->timer = timer_new_ms(QEMU_CLOCK_REALTIME, ctx_timeout, c);
 #ifdef _WIN32
         c->wtimer = timer_new_ms(QEMU_CLOCK_REALTIME, ctx_recheck, c);

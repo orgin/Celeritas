@@ -88,6 +88,8 @@ enum {
     CN_OP_RELEASE,       /* fd, id (-1: a new one), keep a copy -> id */
     CN_OP_OBTAIN,        /* id -> fd (the socket moves to this context) */
     CN_OP_DNSSERVERS,    /* out, outlen -> number of IPv4 name servers */
+    CN_OP_SHARE,         /* owner context (CN_NONE: own) -> 0; this context
+                            uses the owner's sockets (a shared library base) */
 };
 
 /* CN_OP_DNSSERVERS output: the host's DNS servers, 4 bytes each (network

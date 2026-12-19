@@ -393,6 +393,13 @@ software under the GNU General Public License, version 2 or later.
 
 @{b}History@{ub}
 
+@{b}1.6 (not released yet)@{ub}
+  bsdsocket.library 4.906: sockets belong to the library base a program
+  opened, as under Roadshow, so file systems such as smb2-handler (whose
+  functions run in the Shell's or Workbench's task) and programs that
+  share their base with threads work on celeritas-net. Needs a QEMU from
+  Celeritas main of 19.12.2026 or later.
+
 @{b}1.5 (13.12.2026)@{ub}
   celfs 0.17: a dead volume answers "not mounted", errors back off,
   notification hooks no longer run with the volume locked (a file

@@ -8,7 +8,11 @@
  * Roadshow API answers ENOSYS.
  *
  * State is kept per task: errno, the signal the device wakes the task with,
- * and the device context that holds the task's sockets.
+ * and the device context that holds the task's sockets. As under Roadshow,
+ * every OpenLibrary() gets a library base of its own, and the sockets
+ * belong to that base: another task that calls through it (a thread, or a
+ * file system whose functions DOS calls in the caller's task) uses the
+ * opener's sockets and errno (SBTC_CAN_SHARE_LIBRARY_BASES).
  *
  * Copyright (c) 2026 Celeritas contributors
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -35,8 +39,8 @@
 
 #define LIBNAME "bsdsocket.library"
 #define VERSION 4
-#define REVISION 905
-#define VSTRING "bsdsocket.library 4.905 (13.12.2026) Celeritas"
+#define REVISION 906
+#define VSTRING "bsdsocket.library 4.906 (19.12.2026) Celeritas"
 static const char __attribute__((used)) verstag[] = "$VER: " VSTRING;
 
 /* errno values (Roadshow's sys/errno.h) */
@@ -72,6 +76,10 @@ struct Ctx {
     struct Hook *errhook; /* SBTC_ERROR_HOOK: told of every errno/h_errno change */
     uint32 inh_pid;  /* the process errptr/herrptr/errhook were taken from (inherit) */
     uint32 inh_mask; /* which of them still are the parent's: INH_* */
+    uint32 share;    /* the device context whose sockets this one uses
+                        (CN_OP_SHARE), CN_NONE for its own */
+    struct Ctx *via; /* this call came through the library base that task
+                        opened: that base's errno and break mask apply */
     uint32 rq[16];
     struct hostent he;
     char *he_aliases[1];
@@ -84,6 +92,14 @@ struct Ctx {
     char *pe_aliases[1];
     char ntoa[20];
     uint8 resolve[512];
+};
+
+/* the library base an OpenLibrary() call gets: the sockets of its opener's
+   context, whichever task calls through it */
+struct OpenBase {
+    struct Library lib;
+    struct MinNode node;  /* in SockBase.opens */
+    struct Ctx *owner;    /* NULL once the opener's context is gone */
 };
 
 struct SockBase {
@@ -99,7 +115,13 @@ struct SockBase {
     uint32 reap_pass;
     struct Ctx *byId[CN_MAX_CTX];
     struct Ctx *last;
+    struct MinList opens;  /* struct OpenBase, via their node */
+    struct MinList closed; /* closed ones, used again by later opens (never
+                              freed: a program or exec may still touch one) */
+    BOOL noshare;          /* the device has no CN_OP_SHARE (an older QEMU) */
 };
+
+#define OB_OF(n) ((struct OpenBase *)((uint8 *)(n) - __builtin_offsetof(struct OpenBase, node)))
 
 static struct SockBase *base;
 
@@ -209,30 +231,62 @@ static void inherited_check(struct Ctx *c)
     }
 }
 
+/* The settings of the base a call came through: under Roadshow the errno
+   pointers, error hook and break mask belong to the library base, so a
+   call through another task's base uses (and SocketBaseTags sets) that
+   base's, whatever the calling task set on its own. (A base whose opener
+   set nothing leaves a thread with what it took from its parent.) */
+static struct Ctx *basectx(struct Ctx *c)
+{
+    return c->via ? c->via : c;
+}
+
+static struct Ctx *errctx(struct Ctx *c)
+{
+    struct Ctx *v = c->via;
+    if (v && (v->errptr || v->herrptr || v->errhook)) {
+        return v;
+    }
+    return c; /* its own, or what it took from its parent (inherit) */
+}
+
+static uint32 brkmask(struct Ctx *c)
+{
+    return basectx(c)->breakmask;
+}
+
 static void seterr(struct Ctx *c, int32 e)
 {
     inherited_check(c);
     c->err = e;
-    if (c->errptr) {
-        if (c->errsize == 1) {
-            *(int8 *)c->errptr = e;
-        } else if (c->errsize == 2) {
-            *(int16 *)c->errptr = e;
+    struct Ctx *t = errctx(c);
+    if (t != c) {
+        t->err = e;
+    }
+    if (t->errptr) {
+        if (t->errsize == 1) {
+            *(int8 *)t->errptr = e;
+        } else if (t->errsize == 2) {
+            *(int16 *)t->errptr = e;
         } else {
-            *(int32 *)c->errptr = e;
+            *(int32 *)t->errptr = e;
         }
     }
-    callerrhook(c, EHMA_Set_errno, e);
+    callerrhook(t, EHMA_Set_errno, e);
 }
 
 static void setherr(struct Ctx *c, int32 e)
 {
     inherited_check(c);
     c->herr = e;
-    if (c->herrptr) {
-        *c->herrptr = e;
+    struct Ctx *t = errctx(c);
+    if (t != c) {
+        t->herr = e;
     }
-    callerrhook(c, EHMA_Set_h_errno, e);
+    if (t->herrptr) {
+        *t->herrptr = e;
+    }
+    callerrhook(t, EHMA_Set_h_errno, e);
 }
 
 static inline void call(struct Ctx *c, uint32 op)
@@ -388,6 +442,7 @@ static struct Ctx *newctx(struct Task *me)
     }
     c->sigmask = 1UL << c->sigbit;
     c->breakmask = SIGBREAKF_CTRL_C;
+    c->share = CN_NONE;
     c->id = 0;
     call(c, CN_OP_OPEN);
     if ((int32)c->rq[CN_RQ_RESULT] < 0) {
@@ -405,12 +460,26 @@ static struct Ctx *newctx(struct Task *me)
 
 static void freectx(struct Ctx *c)
 {
-    call(c, CN_OP_CLOSECTX);
+    call(c, CN_OP_CLOSECTX); /* the device drops the other contexts' shares of it */
     IExec->Disable();
     base->byId[c->id] = NULL;
     IExec->Remove((struct Node *)&c->node);
     if (base->last == c) {
         base->last = NULL;
+    }
+    for (struct MinNode *n = base->opens.mlh_Head; n->mln_Succ; n = n->mln_Succ) {
+        if (OB_OF(n)->owner == c) {
+            OB_OF(n)->owner = NULL;
+        }
+    }
+    for (struct Ctx *o = (struct Ctx *)base->ctxs.mlh_Head; o->node.mln_Succ;
+         o = (struct Ctx *)o->node.mln_Succ) {
+        if (o->via == c) {
+            o->via = NULL;
+        }
+        if (o->share == c->id) {
+            o->share = CN_NONE;
+        }
     }
     IExec->Enable();
     /* a signal belongs to its task: freed only by that task (a dead
@@ -483,6 +552,49 @@ static struct Ctx *getctx(void)
     return c;
 }
 
+/* The calling task's state for a call through library base lb: through a
+   base another task opened, its context uses that task's sockets. */
+static struct Ctx *getctx_lib(struct Library *lb)
+{
+    struct Ctx *c = getctx();
+    if (c == NULL) {
+        return NULL;
+    }
+    struct Ctx *own = NULL;
+    uint32 want = CN_NONE;
+    if (lb != &base->lib) {
+        IExec->Forbid(); /* the owner's context may be going (reap, close) */
+        own = ((struct OpenBase *)lb)->owner;
+        if (own) {
+            want = own->id;
+        }
+        IExec->Permit();
+        if (own == NULL) {
+            /* a base whose opener's sockets are gone (closed, or the
+               opener ended): no socket is valid through it */
+            c->via = NULL;
+            seterr(c, E_BADF);
+            return NULL;
+        }
+        if (own == c) {
+            own = NULL;
+            want = CN_NONE;
+        }
+    }
+    c->via = own;
+    if (c->share != want && !base->noshare) {
+        args(c, want, 0, 0, 0, 0, 0);
+        call(c, CN_OP_SHARE);
+        if ((int32)c->rq[CN_RQ_RESULT] < 0 && c->rq[CN_RQ_ERRNO] == E_NOSYS) {
+            base->noshare = TRUE; /* an older device: every task keeps its own sockets */
+            IExec->DebugPrintF("[celeritas bsdsocket] this Celeritas cannot share sockets between tasks\n");
+        } else if ((int32)c->rq[CN_RQ_RESULT] >= 0) {
+            c->share = want;
+        }
+    }
+    return c;
+}
+
 /* A call that may have to wait: the task sleeps until the device signals
    it, then makes the same call again. Ctrl-C (the break mask) ends it. */
 static int32 blockcall(struct Ctx *c, uint32 op)
@@ -493,8 +605,9 @@ static int32 blockcall(struct Ctx *c, uint32 op)
         if (c->rq[CN_RQ_STATUS] != CN_PENDING) {
             return result(c);
         }
-        uint32 got = IExec->Wait(c->sigmask | c->breakmask);
-        uint32 brk = got & c->breakmask & ~c->sigmask;
+        uint32 bm = brkmask(c);
+        uint32 got = IExec->Wait(c->sigmask | bm);
+        uint32 brk = got & bm & ~c->sigmask;
         if (brk) {
             call(c, CN_OP_CANCEL);
             IExec->SetSignal(brk, brk); /* the program sees its break too */
@@ -515,17 +628,17 @@ static uint32 irqHandler(APTR ectx, struct ExecBase *sysBase, APTR data)
     return 0; /* the line may be shared */
 }
 
-static void notimpl(const char *name)
+static void notimpl(struct SocketIFace *Self, const char *name)
 {
     IExec->DebugPrintF("[celeritas bsdsocket] %s is not supported yet\n", name);
-    struct Ctx *c = getctx();
+    struct Ctx *c = getctx_lib(Self->Data.LibBase);
     if (c) {
         seterr(c, E_NOSYS);
     }
 }
 
-#define CTX(fail)                    \
-    struct Ctx *c = getctx();        \
+#define CTX(fail)                                        \
+    struct Ctx *c = getctx_lib(Self->Data.LibBase);      \
     if (c == NULL) {                 \
         return fail;                 \
     }
@@ -689,8 +802,9 @@ static int32 APICALL _Socket_WaitSelect(struct SocketIFace *Self, int32 nfds, AP
     IExec->SetSignal(0, c->sigmask);
     call(c, CN_OP_SELECT);
     while (c->rq[CN_RQ_STATUS] == CN_PENDING) {
-        uint32 got = IExec->Wait(c->sigmask | user | c->breakmask);
-        uint32 other = got & (user | c->breakmask) & ~c->sigmask;
+        uint32 bm = brkmask(c);
+        uint32 got = IExec->Wait(c->sigmask | user | bm);
+        uint32 other = got & (user | bm) & ~c->sigmask;
         if (other) {
             call(c, CN_OP_CANCEL);
             uint32 words = (nfds + 31) / 32;
@@ -699,8 +813,8 @@ static int32 APICALL _Socket_WaitSelect(struct SocketIFace *Self, int32 nfds, AP
                 if (wr) ((uint32 *)wr)[i] = 0;
                 if (ex) ((uint32 *)ex)[i] = 0;
             }
-            if (other & c->breakmask) {
-                uint32 brk = other & c->breakmask;
+            if (other & bm) {
+                uint32 brk = other & bm;
                 IExec->SetSignal(brk, brk);
                 if (sigs) {
                     *sigs = got & user;
@@ -726,7 +840,7 @@ static int32 APICALL _Socket_WaitSelect(struct SocketIFace *Self, int32 nfds, AP
 static void APICALL _Socket_SetSocketSignals(struct SocketIFace *Self, uint32 intr, uint32 io, uint32 urg)
 {
     CTX();
-    c->breakmask = intr;
+    basectx(c)->breakmask = intr;
 }
 
 static int32 APICALL _Socket_getdtablesize(struct SocketIFace *Self) { return CN_MAX_FD; }
@@ -734,14 +848,16 @@ static int32 APICALL _Socket_getdtablesize(struct SocketIFace *Self) { return CN
 static int32 APICALL _Socket_Errno(struct SocketIFace *Self)
 {
     CTX(0);
-    return c->err;
+    return errctx(c)->err;
 }
 
 static void APICALL _Socket_SetErrnoPtr(struct SocketIFace *Self, APTR ptr, int32 size)
 {
     CTX();
-    c->errptr = ptr;
-    c->errsize = size;
+    struct Ctx *b = basectx(c);
+    b->errptr = ptr;
+    b->errsize = size;
+    b->inh_mask &= ~INH_ERR;
 }
 
 static int32 APICALL _Socket_Dup2Socket(struct SocketIFace *Self, int32 from, int32 to)
@@ -920,7 +1036,7 @@ static STRPTR APICALL _Socket_inet_ntop(struct SocketIFace *Self, int32 af, APTR
 {
     char t[16];
     if (af != AF_INET) {
-        notimpl("inet_ntop");
+        notimpl(Self, "inet_ntop");
         return NULL;
     }
     ntoa(*(uint32 *)src, t);
@@ -1292,7 +1408,7 @@ static int32 APICALL _Socket_SocketBaseTagList(struct SocketIFace *Self, struct 
         uint32 v = *where;
         switch (code) {
         case SBTC_BREAKMASK:
-            if (set) c->breakmask = v; else *where = c->breakmask;
+            if (set) basectx(c)->breakmask = v; else *where = brkmask(c);
             break;
         case SBTC_SIGIOMASK:
         case SBTC_SIGURGMASK:
@@ -1301,10 +1417,10 @@ static int32 APICALL _Socket_SocketBaseTagList(struct SocketIFace *Self, struct 
             if (!set) *where = 0;
             break;
         case SBTC_ERRNO:
-            if (set) seterr(c, v); else *where = c->err;
+            if (set) seterr(c, v); else *where = errctx(c)->err;
             break;
         case SBTC_HERRNO:
-            if (set) setherr(c, v); else *where = c->herr;
+            if (set) setherr(c, v); else *where = errctx(c)->herr;
             break;
         case SBTC_DTABLESIZE:
             if (!set) *where = CN_MAX_FD;
@@ -1313,19 +1429,20 @@ static int32 APICALL _Socket_SocketBaseTagList(struct SocketIFace *Self, struct 
         case SBTC_ERRNOWORDPTR:
         case SBTC_ERRNOLONGPTR:
             if (set) {
-                c->errptr = (APTR)v;
-                c->errsize = code == SBTC_ERRNOBYTEPTR ? 1 : code == SBTC_ERRNOWORDPTR ? 2 : 4;
-                c->inh_mask &= ~INH_ERR; /* its own now */
+                struct Ctx *b = basectx(c);
+                b->errptr = (APTR)v;
+                b->errsize = code == SBTC_ERRNOBYTEPTR ? 1 : code == SBTC_ERRNOWORDPTR ? 2 : 4;
+                b->inh_mask &= ~INH_ERR; /* its own now */
             } else {
-                *where = (uint32)c->errptr;
+                *where = (uint32)errctx(c)->errptr;
             }
             break;
         case SBTC_HERRNOLONGPTR:
             if (set) {
-                c->herrptr = (int32 *)v;
-                c->inh_mask &= ~INH_HERR;
+                basectx(c)->herrptr = (int32 *)v;
+                basectx(c)->inh_mask &= ~INH_HERR;
             } else {
-                *where = (uint32)c->herrptr;
+                *where = (uint32)errctx(c)->herrptr;
             }
             break;
         case SBTC_LOGTAGPTR:
@@ -1336,10 +1453,10 @@ static int32 APICALL _Socket_SocketBaseTagList(struct SocketIFace *Self, struct 
             break;
         case SBTC_ERROR_HOOK:
             if (set) {
-                c->errhook = (struct Hook *)v;
-                c->inh_mask &= ~INH_HOOK;
+                basectx(c)->errhook = (struct Hook *)v;
+                basectx(c)->inh_mask &= ~INH_HOOK;
             } else {
-                *where = (uint32)c->errhook;
+                *where = (uint32)errctx(c)->errhook;
             }
             break;
         case SBTC_CAN_SHARE_LIBRARY_BASES:
@@ -1461,6 +1578,9 @@ static int32 APICALL _Socket_GetSocketEvents(struct SocketIFace *Self, uint32 *e
 static uint32 APICALL lm_Obtain(struct LibraryManagerInterface *Self) { return ++Self->Data.RefCount; }
 static uint32 APICALL lm_Release(struct LibraryManagerInterface *Self) { return --Self->Data.RefCount; }
 
+static const CONST_APTR openInterfaces[];
+
+
 static struct Library *APICALL lm_Open(struct LibraryManagerInterface *Self, uint32 version)
 {
     struct Library *lib = Self->Data.LibBase;
@@ -1469,16 +1589,63 @@ static struct Library *APICALL lm_Open(struct LibraryManagerInterface *Self, uin
     if (c == NULL && (c = newctx(me)) == NULL) {
         return NULL;
     }
+    /* a base of its own for this opener (as Roadshow's): the sockets that
+       calls through it use are the opener's, whichever task makes them */
+    /* a closed base is used again rather than freed: a program may still
+       touch its interface after CloseLibrary, or exec may, in another task */
+    struct OpenBase *ob = NULL;
+    IExec->Disable();
+    struct MinNode *n = base->closed.mlh_Head;
+    if (n->mln_Succ) {
+        IExec->Remove((struct Node *)n);
+        ob = OB_OF(n);
+    }
+    IExec->Enable();
+    if (ob == NULL) {
+        ob = (struct OpenBase *)IExec->CreateLibraryTags(CLT_DataSize, sizeof(struct OpenBase), CLT_Interfaces,
+                                                         openInterfaces, CLT_NoLegacyIFace, TRUE, TAG_DONE);
+    }
+    if (ob != NULL) {
+        ob->lib.lib_Node.ln_Type = NT_LIBRARY;
+        ob->lib.lib_Node.ln_Name = lib->lib_Node.ln_Name;
+        ob->lib.lib_Flags = lib->lib_Flags;
+        ob->lib.lib_Version = lib->lib_Version;
+        ob->lib.lib_Revision = lib->lib_Revision;
+        ob->lib.lib_IdString = lib->lib_IdString;
+        ob->lib.lib_OpenCnt = 1;
+        ob->owner = c;
+        IExec->Disable();
+        IExec->AddTail((struct List *)&base->opens, (struct Node *)&ob->node);
+        IExec->Enable();
+    }
     c->opens++;
     lib->lib_OpenCnt++;
-    return lib;
+    return ob != NULL ? &ob->lib : lib; /* without memory: the shared base, as before */
 }
 
 static BPTR APICALL lm_Close(struct LibraryManagerInterface *Self)
 {
-    struct Library *lib = Self->Data.LibBase;
-    struct Ctx *c = findctx(IExec->FindTask(NULL));
+    struct Library *lb = Self->Data.LibBase;
+    struct Library *lib = &base->lib;
+    struct Ctx *c;
+    BOOL last = FALSE;
+    IExec->Forbid(); /* the owner's context may be going in another task (reap) */
+    if (lb != lib) {
+        /* the opener's own base: its context is the one to release, even
+           when another task closes it (none when it has gone already) */
+        struct OpenBase *ob = (struct OpenBase *)lb;
+        c = ob->owner;
+        IExec->Remove((struct Node *)&ob->node);
+        ob->owner = NULL;
+        IExec->AddTail((struct List *)&base->closed, (struct Node *)&ob->node);
+    } else {
+        c = findctx(IExec->FindTask(NULL));
+    }
     if (c && --c->opens <= 0) {
+        last = TRUE;
+    }
+    IExec->Permit();
+    if (last) {
         freectx(c);
     }
     lib->lib_OpenCnt--;
@@ -1504,6 +1671,7 @@ static const struct TagItem main_Tags[] = { { MIT_Name, (Tag) "main" },
                                             { MIT_Version, 1 },
                                             { TAG_DONE, 0 } };
 static const CONST_APTR libInterfaces[] = { lib_managerTags, main_Tags, NULL };
+static const CONST_APTR openInterfaces[] = { lib_managerTags, main_Tags, NULL };
 
 static int startDevice(void)
 {
@@ -1571,6 +1739,9 @@ static struct Library *libInit(struct Library *lib, BPTR seglist, struct ExecIFa
     base->idos = NULL;
     base->reap_pass = 0;
     IExec->NewMinList(&base->ctxs);
+    IExec->NewMinList(&base->opens);
+    IExec->NewMinList(&base->closed);
+    base->noshare = FALSE;
     ExpansionBase = IExec->OpenLibrary("expansion.library", 50);
     IPCI = ExpansionBase ? (struct PCIIFace *)IExec->GetInterface(ExpansionBase, "pci", 1, NULL) : NULL;
     if (IPCI == NULL || !startDevice()) {

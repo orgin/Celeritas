@@ -20,18 +20,18 @@ for m in methods:
     if name in implemented or name in ('Obtain', 'Release', 'Expunge', 'Clone'):
         continue
     if res in ('void', 'VOID'):
-        body = f'notimpl("{name}"); '
+        body = f'notimpl(Self, "{name}"); '
         rtype = 'void'
     elif '*' in res or res == 'STRPTR':
-        body = f'notimpl("{name}"); return 0; '
+        body = f'notimpl(Self, "{name}"); return 0; '
         rtype = 'APTR'
     elif res in ('BOOL',):
-        body = f'notimpl("{name}"); return FALSE; '
+        body = f'notimpl(Self, "{name}"); return FALSE; '
         rtype = 'BOOL'
     else:
-        body = f'notimpl("{name}"); return -1; '
+        body = f'notimpl(Self, "{name}"); return -1; '
         rtype = 'int32'
-    lines.append(f'static {rtype} APICALL stub_{name}(void) {{ {body}}}')
+    lines.append(f'static {rtype} APICALL stub_{name}(struct SocketIFace *Self) {{ {body}}}')
 lines += ['', 'static const APTR main_vectors[] = {']
 for m in methods:
     name = m.get('name')

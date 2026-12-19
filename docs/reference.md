@@ -54,6 +54,13 @@ refused and decoded by the guest's datatype.
 
 `-nic none -device celeritas-net[,host-loopback=on|off]`
 
+Sockets belong to the library base an AmigaOS program opened, as under
+Roadshow: another task that calls through that base (a thread, or a file
+system such as smb2-handler, whose functions DOS runs in the calling
+Shell's or Workbench's task) uses the opener's sockets and errno
+(bsdsocket.library 4.906 with this QEMU; older versions kept sockets per
+task, and such file systems failed with EBADF).
+
 The guest's sockets are host sockets (IPv4 TCP, UDP and ICMP echo). ICMP
 echo uses the host's unprivileged datagram ICMP sockets, so it depends on
 the host: Linux allows them to the groups in `net.ipv4.ping_group_range`,
