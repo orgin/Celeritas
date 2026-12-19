@@ -1,7 +1,7 @@
 Short:        AmigaOS parts of Celeritas, QEMU made faster
 Author:       orgin
 Type:         util/sys
-Version:      1.5
+Version:      1.6
 Requires:     AmigaOS 4.1 FE, the Celeritas QEMU (github.com/orgin/Celeritas)
 Architecture: ppc-amigaos
 
@@ -41,7 +41,15 @@ https://github.com/orgin/Celeritas (docs/setup.md).
 
 History
 
-  1.5 (@DATE@)
+  1.6 (@DATE@)
+    bsdsocket.library 4.906: sockets belong to the library base a
+    program opened, as under Roadshow, so file systems such as
+    smb2-handler (their functions run in the Shell's or Workbench's
+    task) and programs that share their base with threads work on
+    celeritas-net. Needs a Celeritas QEMU from 19.12.2026 or later (with
+    an older one it works as 1.5).
+
+  1.5 (13.12.2026)
     celfs 0.17: a dead volume answers "not mounted", errors back off,
     notification hooks no longer run with the volume locked (a file
     manager's hook could hang).
