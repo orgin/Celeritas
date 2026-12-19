@@ -1104,7 +1104,20 @@ static void tcg_out_movi(TCGContext *s, TCGType type, TCGReg rd,
     switch (type) {
     case TCG_TYPE_I32:
     case TCG_TYPE_I64:
-        tcg_debug_assert(rd < 32);
+        /*
+         * Celeritas: I64 values may live in vector registers (the host-FP
+         * ops fadd64 and friends below, and the rw/rzw constraints of I64
+         * loads and stores), so the register allocator can load a constant
+         * here with rd >= 32. The MOVZ/MOVK/ORR forms below
+         * only take general registers, and the register number would spill
+         * into the opcode bits (SIGILL on arm64 hosts). Build the constant
+         * in TMP0 and move it across, as x86's tcg_out_movi_vec does.
+         */
+        if (rd >= 32) {
+            tcg_out_movi(s, type, TCG_REG_TMP0, value);
+            tcg_out_mov(s, type, rd, TCG_REG_TMP0);
+            return;
+        }
         break;
     default:
         g_assert_not_reached();
