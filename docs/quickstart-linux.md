@@ -183,6 +183,7 @@ You need:
 
 ## Help
 
+- Making a report: [probes.md](probes.md) shows which probe programs to run and what to send.
 - Troubleshooting: [setup.md, section 8](setup.md#8-troubleshooting), "When something is
   off" and "Known limits" in [Vividus.guide](https://github.com/orgin/vividus-virtualis/blob/main/release/Vividus.guide), and [Vividus-Mesa.guide](https://github.com/orgin/vividus-mesa/blob/main/mesa/release/Vividus-Mesa.guide).
 - Questions and bugs:

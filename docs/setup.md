@@ -396,6 +396,8 @@ QEMU too to compare.
 
 ## 8. Troubleshooting
 
+For a report, run the probe programs as described in [probes.md](probes.md) and send their output.
+
 **No network with `celeritas-net`; `celeritasprobe` shows Roadshow's
 `bsdsocket.library`.** Something opened `bsdsocket.library` before CelProbe
 ran, so Roadshow's library was loaded first. Run `CelInstall` again (it
