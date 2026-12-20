@@ -227,7 +227,8 @@ Celeritas needs a particular graphics driver.
 
 *Vividus* is a separate AmigaOS 4 graphics driver for QEMU's virtio-gpu
 (32-bit screens, OpenGL on the PC's graphics card). It is not part of
-Celeritas and not publicly available yet. It works on standard QEMU too.
+Celeritas; get it from [vividus-virtualis](https://github.com/orgin/vividus-virtualis) and, for OpenGL,
+[vividus-mesa](https://github.com/orgin/vividus-mesa). It works on standard QEMU too.
 When Vividus runs on Celeritas, it also uses:
 
 - host 2D drawing (`celeritas-accel`) for fills, blits, text and lines;
@@ -237,6 +238,8 @@ When Vividus runs on Celeritas, it also uses:
 
 Without Vividus, these simply go unused; everything else in this guide is
 the same.
+Vividus's own README explains how to set these up:
+[On Celeritas](https://github.com/orgin/vividus-virtualis#on-celeritas).
 
 ## 4. Kickstart with celfs
 

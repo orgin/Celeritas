@@ -120,9 +120,10 @@ guest contexts cannot both wait on duplicates of one socket).
 
 Graphics: every graphics card QEMU offers the AmigaOne machine works as on
 standard QEMU. Host 2D, the monitor refresh rate in the EDID and the faster
-virtio paths are used by Vividus, a separate AmigaOS 4 driver for virtio-gpu
-(not part of Celeritas, not publicly available yet); without it they simply
-go unused.
+virtio paths are used by [Vividus](https://github.com/orgin/vividus-virtualis), a separate AmigaOS 4 driver for
+virtio-gpu (not part of Celeritas; OpenGL comes with
+[Vividus-Mesa](https://github.com/orgin/vividus-mesa)); without it they simply go unused. See
+[Vividus on Celeritas](https://github.com/orgin/vividus-virtualis#on-celeritas).
 
 Firmware files in `pc-bios/`: the option ROMs that `e1000e`, `e1000`,
 `rtl8139` and `ati-vga` load (`efi-*.rom`, `vgabios-ati.bin`), the Sam460ex
