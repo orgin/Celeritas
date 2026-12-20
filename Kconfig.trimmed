@@ -5,6 +5,9 @@
 config AARCH64
     bool
 
+config ADC128D818
+    bool
+
 config ADM1266
     bool
 
@@ -15,6 +18,9 @@ config ALLWINNER_A10
     bool
 
 config ALLWINNER_A10_SPI
+    bool
+
+config ALLWINNER_GPIO
     bool
 
 config ALLWINNER_H3
@@ -59,10 +65,22 @@ config AVR
 config AVR_ATMEGA_MCU
     bool
 
+config AXIADO_EVK
+    bool
+
+config AXIADO_SDHCI
+    bool
+
+config AXIADO_SOC
+    bool
+
 config BCM2835_SPI
     bool
 
 config B_L475E_IOT01A
+    bool
+
+config CADENCE_GPIO
     bool
 
 config CADENCE_SDHCI
@@ -119,6 +137,12 @@ config FSL_IMX6UL
 config FSL_IMX7
     bool
 
+config FSL_IMX8MM
+    bool
+
+config FSL_IMX8MM_EVK
+    bool
+
 config FSL_IMX8MP
     bool
 
@@ -131,6 +155,9 @@ config FULOONG
 config FW_CFG_MIPS
     bool
 
+config GPIO_IMX
+    bool
+
 config GPIO_KEY
     bool
 
@@ -141,6 +168,36 @@ config GPIO_PWR
     bool
 
 config GRLIB
+    bool
+
+config HEXAGON
+    bool
+
+config HEX_BOARD
+    bool
+
+config HEX_DSP
+    bool
+
+config HEX_QCOM_DSP
+    bool
+
+config HEX_QCS6490_CDSP
+    bool
+
+config HEX_SA8775P_CDSP
+    bool
+
+config HEX_SA8797P_NSP0
+    bool
+
+config HEX_SC8480XP_NSP0
+    bool
+
+config HEX_SM8975_NSP
+    bool
+
+config HEX_VIRT
     bool
 
 config HPPA
@@ -159,6 +216,9 @@ config I3C_DEVICES
     bool
 
 config IBEX
+    bool
+
+config IMX_SPI
     bool
 
 config INTEGRATOR
@@ -191,6 +251,9 @@ config ISL_PMBUS_VR
 config JAZZ
     bool
 
+config K230
+    bool
+
 config LEON3
     bool
 
@@ -221,9 +284,6 @@ config MAC_PMU
 config MALTA
     bool
 
-config MARVELL_88W8618
-    bool
-
 config MAX31785
     bool
 
@@ -251,6 +311,9 @@ config MICROBLAZE_V
 config MICROCHIP_PFSOC
     bool
 
+config MILKV_DUO
+    bool
+
 config MIPS
     bool
 
@@ -258,6 +321,9 @@ config MIPS64
     bool
 
 config MIPS_BOSTON
+    bool
+
+config MIPS_BOSTON_AIA
     bool
 
 config MIPS_CPS
@@ -279,9 +345,6 @@ config MULTIPROCESS
     bool
 
 config MUSCA
-    bool
-
-config MUSICPAL
     bool
 
 config NETDUINO2
@@ -392,10 +455,16 @@ config RISCV32
 config RISCV64
     bool
 
+config RISCV_DEVICE_COMMON
+    bool
+
 config RISCV_IOMMU
     bool
 
 config RISCV_NUMA
+    bool
+
+config RISCV_SERVER_PLATFORM_REF
     bool
 
 config RISCV_VIRT
@@ -455,6 +524,9 @@ config SIFIVE_U
 config SLAVIO
     bool
 
+config SOPHGO_CV1800B
+    bool
+
 config SPARC
     bool
 
@@ -512,6 +584,12 @@ config SX1
 config TC27X_SOC
     bool
 
+config TEGRA241_CMDQV
+    bool
+
+config TENSTORRENT
+    bool
+
 config TMP105
     bool
 
@@ -548,7 +626,13 @@ config TRICORE
 config TRICORE_TESTBOARD
     bool
 
+config UFS
+    bool
+
 config UFS_PCI
+    bool
+
+config UFS_SYSBUS
     bool
 
 config VERSATILE

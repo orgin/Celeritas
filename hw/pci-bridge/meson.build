@@ -1,8 +1,7 @@
 # Celeritas: entries for files that are not part of Celeritas were
 # removed by tools/trim.py (2026-12-20); see TRIM.log.
 pci_ss = ss.source_set()
-pci_ss.add(when: 'CONFIG_PXB', if_true: files(),
-                               if_false: files('pci_expander_bridge_stubs.c'))
+pci_ss.add(when: 'CONFIG_CXL', if_true: files('pci_expander_bridge_cxl.c'))
 
 # Sun4u
 

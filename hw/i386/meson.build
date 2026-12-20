@@ -2,6 +2,8 @@
 # removed by tools/trim.py (2026-12-20); see TRIM.log.
 i386_ss = ss.source_set()
 
+if have_hmp
+endif
 
 
 subdir('kvm')
