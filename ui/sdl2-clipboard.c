@@ -153,3 +153,14 @@ void sdl2_clipboard_init(void)
     sdl2_cb_on = true;
     sdl2_clipboard_check();
 }
+
+/* at display cleanup: no clipboard updates to a window that is gone */
+void sdl2_clipboard_cleanup(void)
+{
+    if (!sdl2_cb_on) {
+        return;
+    }
+    qemu_clipboard_peer_unregister(&sdl2_cb_peer);
+    sdl2_cb_on = false;
+    g_clear_pointer(&sdl2_cb_last, g_free);
+}

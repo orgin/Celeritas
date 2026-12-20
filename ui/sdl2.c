@@ -875,6 +875,7 @@ static void sdl_cleanup(void)
     }
 
     qemu_remove_mouse_mode_change_notifier(&mouse_mode_notifier);
+    sdl2_clipboard_cleanup();
 
     for (i = 0; i < sdl2_num_outputs; i++) {
         qemu_console_unregister_listener(&sdl2_console[i].dcl);

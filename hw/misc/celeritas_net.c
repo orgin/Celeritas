@@ -127,6 +127,7 @@ typedef struct CNReleased {
 struct CNState {
     PCIDevice parent_obj;
     bool host_loopback; /* guest may reach the host's own services (host_own_addr) */
+    char *hostname; /* name gethostname() gives the guest; NULL = the host's, up to its first dot */
     Error *migration_blocker; /* host state that cannot be saved */
     CNReleased released[CN_MAX_RELEASED];
     uint32_t next_id;
@@ -300,6 +301,26 @@ static int gstr(CPUState *cpu, uint32_t va, char *p, size_t max)
 }
 
 #define MAX_IOV (CN_MAX_IO / 4096 + 2)
+
+/*
+ * The name the guest sees as its own: the hostname= property, else the
+ * host's name up to its first dot. A long fully qualified name breaks guest
+ * programs with short name fields (smbfs: NetBIOS names are 15 characters).
+ */
+static void cn_guest_hostname(CNState *s, char *buf, size_t size)
+{
+    if (s->hostname && *s->hostname) {
+        pstrcpy(buf, size, s->hostname);
+        return;
+    }
+    buf[0] = 0;
+    gethostname(buf, size - 1);
+    buf[size - 1] = 0;
+    char *dot = strchr(buf, '.');
+    if (dot && dot != buf) {
+        *dot = 0;
+    }
+}
 
 typedef struct GMap {
     struct iovec iov[MAX_IOV];
@@ -1766,6 +1787,14 @@ static CNCtx *cn_call1(CNState *s, CPUState *cpu, uint32_t rqva)
         if (gstr(cpu, a[0], name, sizeof name)) {
             FAIL(A_EFAULT);
         }
+        char own[256];
+        cn_guest_hostname(c->s, own, sizeof own);
+        if (own[0] && !g_ascii_strcasecmp(name, own)) {
+            /* the guest's own name is the host's: look up the host's real name */
+            name[0] = 0;
+            gethostname(name, sizeof name - 1);
+            name[sizeof name - 1] = 0;
+        }
         (void)hints;
         bool wait;
         CNDns *d = dns_lookup(c, false, name, 0, &wait);
@@ -1845,8 +1874,8 @@ static CNCtx *cn_call1(CNState *s, CPUState *cpu, uint32_t rqva)
     }
 
     case CN_OP_HOSTNAME: {
-        char host[256] = "";
-        gethostname(host, sizeof host - 1);
+        char host[256];
+        cn_guest_hostname(c->s, host, sizeof host);
         if (gwrite_name(cpu, a[0], host, a[1])) {
             FAIL(A_EFAULT);
         }
@@ -2158,6 +2187,7 @@ static void cn_reset(DeviceState *d)
 
 static const Property cn_props[] = {
     DEFINE_PROP_BOOL("host-loopback", CNState, host_loopback, true),
+    DEFINE_PROP_STRING("hostname", CNState, hostname),
 };
 
 static void cn_class_init(ObjectClass *klass, const void *data)

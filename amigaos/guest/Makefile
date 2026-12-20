@@ -5,7 +5,7 @@ SDK = /opt/ppc-amigaos/ppc-amigaos/SDK/include
 LIBFLAGS = -O2 -Wall -Wno-unused-parameter -fno-builtin -nostdlib -nostartfiles \
 	-I../../include/hw/misc -I$(SDK)/netinclude
 
-all: build/bsdsocket.library build/celaccel.library build/celdt.library build/CelProbe build/CelInstall build/timeit build/crc32 build/memtest build/memtest4 build/celfs-handler build/treecrc build/fsinfo build/nametest build/ifdump build/dostrace build/matchtrace build/notifytest build/dirnotify build/linktest build/modtest build/dtattrs build/zshare build/zcheck build/bytetest build/xadtime build/xadtrace build/xadcmp build/celxad.library build/fpconvtest build/celclip build/cliptest build/sectest build/tlbclass build/dismounttest build/reaptest build/xadevict build/notifyhook build/errinherit build/sharetest
+all: build/bsdsocket.library build/celaccel.library build/celdt.library build/CelProbe build/CelInstall build/timeit build/crc32 build/memtest build/memtest4 build/celfs-handler build/treecrc build/fsinfo build/nametest build/ifdump build/dostrace build/matchtrace build/notifytest build/dirnotify build/linktest build/modtest build/dtattrs build/zshare build/zcheck build/bytetest build/xadtime build/xadtrace build/xadcmp build/celxad.library build/fpconvtest build/celclip build/cliptest build/sectest build/tlbclass build/dismounttest build/reaptest build/xadevict build/notifyhook build/errinherit build/sharetest build/hosttest
 
 # needs the AmiSSL 5 SDK (AMISSL_SDK=.../AmiSSL/Developer); not part of 'all'
 AMISSL_SDK ?= /amissl-sdk/AmiSSL/Developer
@@ -225,4 +225,9 @@ build/celxad.library: celxad.c xadlayout.h ../../include/hw/misc/celeritas_accel
 build/sharetest: sharetest.c
 	@mkdir -p build
 	$(CC) -mcrt=newlib -O2 -Wall -Wno-unused-parameter -o $@ sharetest.c
+	ppc-amigaos-strip $@
+
+build/hosttest: hosttest.c
+	@mkdir -p build
+	$(CC) -mcrt=newlib -O2 -Wall -o $@ hosttest.c
 	ppc-amigaos-strip $@

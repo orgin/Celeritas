@@ -62,10 +62,11 @@ The Celeritas devices:
   root's "bitmap valid" flag is cleared while a volume has unwritten
   changes, and a volume found invalid at mount is validated (its bitmap
   rebuilt from the directory tree), as FFS does.
-- `celeritas-net[,host-loopback=on|off]`: the guest's sockets are host
+- `celeritas-net[,host-loopback=on|off][,hostname=NAME]`: the guest's sockets are host
   sockets (IPv4 TCP, UDP and ICMP echo only). `host-loopback=off` keeps
   guest programs away from services on the host itself (127.0.0.0/8,
-  0.0.0.0/8, the host's own addresses and broadcasts).
+  0.0.0.0/8, the host's own addresses and broadcasts). `hostname=` sets the
+  guest's host name (default: the host's, up to its first dot).
 - `celeritas-accel`: work the guest hands to the host, by version: memory
   copies (1), 2D drawing for a display driver (2), AES-CTR/GCM with the
   host's libcrypto (3), memory fills (4), host-side status for
