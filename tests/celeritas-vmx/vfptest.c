@@ -21,6 +21,12 @@
 #include "cpu.h"
 #include "exec/helper-proto.h"
 #include "internal.h"
+
+/* util/qemu-print.c (QEMU 11.2) casts the current monitor; there is none here */
+Object *object_dynamic_cast(Object *obj, const char *typename)
+{
+    return NULL;
+}
 #include "fpu/softfloat.h"
 
 extern int celeritas_vfp_mode;
@@ -129,30 +135,30 @@ typedef struct {
 } Op;
 
 static const Op ops[] = {
-    { "vaddfp", T2, helper_vaddfp },
-    { "vsubfp", T2, helper_vsubfp },
-    { "vminfp", T2, helper_vminfp },
-    { "vmaxfp", T2, helper_vmaxfp },
-    { "vmaddfp", T3, NULL, helper_vmaddfp },
-    { "vnmsubfp", T3, NULL, helper_vnmsubfp },
-    { "vrefp", T1, NULL, NULL, helper_vrefp },
-    { "vrsqrtefp", T1, NULL, NULL, helper_vrsqrtefp },
-    { "vrfin", T1, NULL, NULL, helper_vrfin },
-    { "vrfiz", T1, NULL, NULL, helper_vrfiz },
-    { "vrfip", T1, NULL, NULL, helper_vrfip },
-    { "vrfim", T1, NULL, NULL, helper_vrfim },
-    { "vctsxs", TU, NULL, NULL, NULL, helper_vctsxs },
-    { "vctuxs", TU, NULL, NULL, NULL, helper_vctuxs },
-    { "vcfsx", TU, NULL, NULL, NULL, helper_vcfsx },
-    { "vcfux", TU, NULL, NULL, NULL, helper_vcfux },
-    { "vcmpeqfp", T2, helper_vcmpeqfp },
-    { "vcmpgefp", T2, helper_vcmpgefp },
-    { "vcmpgtfp", T2, helper_vcmpgtfp },
-    { "vcmpbfp", T2, helper_vcmpbfp },
-    { "vcmpeqfp.", T2, helper_vcmpeqfp_dot },
-    { "vcmpgefp.", T2, helper_vcmpgefp_dot },
-    { "vcmpgtfp.", T2, helper_vcmpgtfp_dot },
-    { "vcmpbfp.", T2, helper_vcmpbfp_dot },
+    { "vaddfp", T2, HELPER(vaddfp) },
+    { "vsubfp", T2, HELPER(vsubfp) },
+    { "vminfp", T2, HELPER(vminfp) },
+    { "vmaxfp", T2, HELPER(vmaxfp) },
+    { "vmaddfp", T3, NULL, HELPER(vmaddfp) },
+    { "vnmsubfp", T3, NULL, HELPER(vnmsubfp) },
+    { "vrefp", T1, NULL, NULL, HELPER(vrefp) },
+    { "vrsqrtefp", T1, NULL, NULL, HELPER(vrsqrtefp) },
+    { "vrfin", T1, NULL, NULL, HELPER(vrfin) },
+    { "vrfiz", T1, NULL, NULL, HELPER(vrfiz) },
+    { "vrfip", T1, NULL, NULL, HELPER(vrfip) },
+    { "vrfim", T1, NULL, NULL, HELPER(vrfim) },
+    { "vctsxs", TU, NULL, NULL, NULL, HELPER(vctsxs) },
+    { "vctuxs", TU, NULL, NULL, NULL, HELPER(vctuxs) },
+    { "vcfsx", TU, NULL, NULL, NULL, HELPER(vcfsx) },
+    { "vcfux", TU, NULL, NULL, NULL, HELPER(vcfux) },
+    { "vcmpeqfp", T2, HELPER(vcmpeqfp) },
+    { "vcmpgefp", T2, HELPER(vcmpgefp) },
+    { "vcmpgtfp", T2, HELPER(vcmpgtfp) },
+    { "vcmpbfp", T2, HELPER(vcmpbfp) },
+    { "vcmpeqfp.", T2, HELPER(vcmpeqfp_dot) },
+    { "vcmpgefp.", T2, HELPER(vcmpgefp_dot) },
+    { "vcmpgtfp.", T2, HELPER(vcmpgtfp_dot) },
+    { "vcmpbfp.", T2, HELPER(vcmpbfp_dot) },
 };
 #define NOPS (sizeof(ops) / sizeof(ops[0]))
 

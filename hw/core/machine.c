@@ -19,9 +19,11 @@
 #include "hw/core/loader.h"
 #include "qemu/error-report.h"
 #include "qapi/error.h"
+#include "qapi/qapi-type-infos-machine.h"
 #include "qapi/qapi-visit-machine.h"
 #include "qapi/qapi-commands-machine.h"
 #include "qemu/madvise.h"
+#include "qom/compat-properties.h"
 #include "qom/object_interfaces.h"
 #include "system/cpus.h"
 #include "system/system.h"
@@ -38,6 +40,33 @@
 #include "hw/virtio/virtio-iommu.h"
 #include "hw/acpi/generic_event_device.h"
 #include "qemu/audio.h"
+#include "hw/arm/smmuv3.h"
+
+GlobalProperty hw_compat_11_1[] = {
+    { "sysbus-ehci-usb", "x-migrate-fetch-addr-64bit", "off" },
+    { "pci-ehci-usb", "x-migrate-fetch-addr-64bit", "off" },
+    { "pcie-root-port", "speed", "16" },
+    { "virtio-blk-device", "fua", "off" },
+};
+const size_t hw_compat_11_1_len = G_N_ELEMENTS(hw_compat_11_1);
+
+GlobalProperty hw_compat_11_0[] = {
+    { "virtio-mmio", VIRTIO_QUEUE_SIZE_OVERRIDE, "1024" },
+    { "chardev-vc", "encoding", "cp437" },
+    { "tpm-crb", "cap-chunk", "off" },
+    { "tpm-crb", "x-allow-chunk-migration", "off" },
+    { "tpm-tis-device", "ppi", "off" },
+    { TYPE_ARM_SMMUV3, "ats", "off" },
+    { TYPE_ARM_SMMUV3, "ril", "on" },
+    { TYPE_ARM_SMMUV3, "ssidsize", "0" },
+    { TYPE_ARM_SMMUV3, "oas", "44" },
+    { "migration", "switchover-ack-legacy", "on" },
+    { "usb-ccid", "x-accurate-message-length", "off" },
+    { "usb-ccid", "x-pin-support", "on" },
+    { "usb-ccid", "x-t1-support", "off" },
+    { "usb-ccid", "x-migrate-pending-answers", "off" },
+};
+const size_t hw_compat_11_0_len = G_N_ELEMENTS(hw_compat_11_0);
 
 GlobalProperty hw_compat_10_2[] = {
     { "scsi-block", "migrate-pr", "off" },
@@ -206,11 +235,6 @@ GlobalProperty hw_compat_4_2[] = {
     { "virtio-device", "use-disabled-flag", "false" },
 };
 const size_t hw_compat_4_2_len = G_N_ELEMENTS(hw_compat_4_2);
-
-GlobalProperty hw_compat_4_1[] = {
-    { "virtio-pci", "x-pcie-flr-init", "off" },
-};
-const size_t hw_compat_4_1_len = G_N_ELEMENTS(hw_compat_4_1);
 
 MachineState *current_machine;
 
@@ -484,6 +508,8 @@ static void machine_set_memory_encryption(Object *obj, const char *value,
 {
     Object *cgs =
         object_resolve_path_component(object_get_objects_root(), value);
+
+    warn_report("memory-encryption is deprecated, use confidential-guest-support instead");
 
     if (!cgs) {
         error_setg(errp, "No such memory encryption object '%s'", value);
@@ -1103,25 +1129,30 @@ static void machine_class_init(ObjectClass *oc, const void *data)
         "Dump current dtb to a file and quit");
 
     object_class_property_add(oc, "boot", "BootConfiguration",
-        machine_get_boot, machine_set_boot,
-        NULL, NULL);
+                              &BootConfiguration_type_info,
+                              machine_get_boot, machine_set_boot,
+                              NULL, NULL);
     object_class_property_set_description(oc, "boot",
         "Boot configuration");
 
     object_class_property_add(oc, "smp", "SMPConfiguration",
-        machine_get_smp, machine_set_smp,
-        NULL, NULL);
+                              &SMPConfiguration_type_info,
+                              machine_get_smp, machine_set_smp,
+                              NULL, NULL);
     object_class_property_set_description(oc, "smp",
         "CPU topology");
 
     object_class_property_add(oc, "smp-cache", "SmpCachePropertiesWrapper",
-        machine_get_smp_cache, machine_set_smp_cache, NULL, NULL);
+                              &SmpCachePropertiesWrapper_type_info,
+                              machine_get_smp_cache, machine_set_smp_cache,
+                              NULL, NULL);
     object_class_property_set_description(oc, "smp-cache",
         "Cache properties list for SMP machine");
 
-    object_class_property_add(oc, "phandle-start", "int",
-        machine_get_phandle_start, machine_set_phandle_start,
-        NULL, NULL);
+    object_class_property_add(oc, "phandle-start", "int", &int_type_info,
+                              machine_get_phandle_start,
+                              machine_set_phandle_start,
+                              NULL, NULL);
     object_class_property_set_description(oc, "phandle-start",
         "The first phandle ID we may generate dynamically");
 
@@ -1197,8 +1228,9 @@ static void machine_class_init(ObjectClass *oc, const void *data)
                                           "Valid value is ID of hostmem based backend");
 
     object_class_property_add(oc, "memory", "MemorySizeConfiguration",
-        machine_get_mem, machine_set_mem,
-        NULL, NULL);
+                              &MemorySizeConfiguration_type_info,
+                              machine_get_mem, machine_set_mem,
+                              NULL, NULL);
     object_class_property_set_description(oc, "memory",
         "Memory size configuration");
 }
@@ -1290,6 +1322,7 @@ static void machine_finalize(Object *obj)
     MachineState *ms = MACHINE(obj);
 
     machine_free_boot_config(ms);
+    g_free(ms->shim_filename);
     g_free(ms->kernel_filename);
     g_free(ms->initrd_filename);
     g_free(ms->kernel_cmdline);
@@ -1301,6 +1334,7 @@ static void machine_finalize(Object *obj)
     g_free(ms->nvdimms_state);
     g_free(ms->numa_state);
     g_free(ms->audiodev);
+    g_free(ms->fdt);
 }
 
 bool machine_usb(MachineState *machine)
@@ -1323,7 +1357,7 @@ bool machine_mem_merge(MachineState *machine)
     return machine->mem_merge;
 }
 
-bool machine_require_guest_memfd(MachineState *machine)
+bool machine_require_guest_memfd_private(MachineState *machine)
 {
     return machine->cgs && machine->cgs->require_guest_memfd;
 }
@@ -1611,14 +1645,6 @@ void machine_run_board_init(MachineState *machine, const char *mem_path, Error *
        reading from the other reads, because timer polling functions query
        clock values from the log. */
     replay_checkpoint(CHECKPOINT_INIT);
-
-    if (!xen_enabled()) {
-        /* On 32-bit hosts, QEMU is limited by virtual address space */
-        if (machine->ram_size > (2047 << 20) && HOST_LONG_BITS == 32) {
-            error_setg(errp, "at most 2047 MB RAM can be simulated");
-            return;
-        }
-    }
 
     if (machine->memdev) {
         ram_addr_t backend_size = object_property_get_uint(OBJECT(machine->memdev),

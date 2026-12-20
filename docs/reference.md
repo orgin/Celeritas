@@ -1,6 +1,6 @@
 # Celeritas reference
 
-Everything Celeritas adds to QEMU 11.0.1, with its options and switches.
+Everything Celeritas adds to QEMU 11.2.0, with its options and switches.
 For setting a system up see [setup.md](setup.md); for working on Celeritas
 see [development.md](development.md).
 

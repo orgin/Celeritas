@@ -101,7 +101,7 @@ void spr_read_MMCR0_ureg(DisasContext *ctx, int gprn, int sprn)
 static void write_MMCR0_common(DisasContext *ctx, TCGv val)
 {
     /*
-     * helper_store_mmcr0 will make clock based operations that
+     * HELPER(store_mmcr0) will make clock based operations that
      * will cause 'bad icount read' errors if we do not execute
      * translator_io_start() beforehand.
      */

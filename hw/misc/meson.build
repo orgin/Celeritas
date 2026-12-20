@@ -1,10 +1,12 @@
 # Celeritas: entries for files that are not part of Celeritas were
 # removed by tools/trim.py (2026-11-28); see TRIM.log.
 
+
 # ARM devices
 
 
 # Mac devices
+stub_ss.add(files('mos6522-stub.c'))
 
 # virt devices
 
@@ -18,6 +20,7 @@ if host_os == 'windows'
   celeritas_net_deps += cc.find_library('iphlpapi', required: true)
 endif
 system_ss.add(when: 'CONFIG_CELERITAS_NET', if_true: [files('celeritas_net.c'), celeritas_net_deps])
+system_ss.add(when: 'CONFIG_CELERITAS_FS', if_true: files('celeritas_fs.c', 'celeritas_ffs.c'))
 system_ss.add(when: 'CONFIG_CELERITAS_ACCEL', if_true: [files('celeritas_accel.c', 'celeritas_2d.c', 'celeritas_clip.c', 'celeritas_crypto.c', 'celeritas_image.c', 'celeritas_xad.c'), zlib])
 # host crypto (celeritas-accel version 3) needs the host's libcrypto; without
 # it the device works as before and reports no crypto
@@ -57,7 +60,11 @@ system_ss.add(when: 'CONFIG_IVSHMEM_FLAT_DEVICE', if_true: files('ivshmem-flat.c
 
 
 
+if igvm.found()
+endif
 
 
 # HPPA devices
-system_ss.add(when: 'CONFIG_CELERITAS_FS', if_true: files('celeritas_fs.c', 'celeritas_ffs.c'))
+
+
+# Qualcomm Hexagon DSP subsystems

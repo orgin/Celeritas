@@ -1,4 +1,4 @@
-# tools/trim.py, 2026-11-28: edits made to upstream files
+# tools/trim.py, 2026-12-20: edits made to upstream files
 hw/i386/kvm/meson.build: dropped 'clock.c'
 hw/i386/kvm/meson.build: dropped empty statement
 hw/i386/kvm/meson.build: dropped 'apic.c'
@@ -31,6 +31,8 @@ hw/i2c/meson.build: dropped empty statement
 hw/i2c/meson.build: dropped 'microbit_i2c.c'
 hw/i2c/meson.build: dropped empty statement
 hw/i2c/meson.build: dropped 'npcm7xx_smbus.c'
+hw/i2c/meson.build: dropped empty statement
+hw/i2c/meson.build: dropped 'designware_i2c.c'
 hw/i2c/meson.build: dropped empty statement
 hw/i2c/meson.build: dropped 'arm_sbcon_i2c.c'
 hw/i2c/meson.build: dropped empty statement
@@ -86,6 +88,8 @@ hw/ppc/meson.build: dropped 'pnv_homer.c'
 hw/ppc/meson.build: dropped 'pnv_pnor.c'
 hw/ppc/meson.build: dropped 'pnv_nest_pervasive.c'
 hw/ppc/meson.build: dropped 'pnv_n1_chiplet.c'
+hw/ppc/meson.build: dropped 'pnv_mpipl.c'
+hw/ppc/meson.build: dropped 'pnv_nmmu.c'
 hw/ppc/meson.build: dropped empty statement
 hw/ppc/meson.build: dropped 'ppe42_machine.c'
 hw/ppc/meson.build: dropped empty statement
@@ -136,6 +140,8 @@ hw/mem/meson.build: dropped 'nvdimm.c'
 hw/mem/meson.build: dropped empty statement
 hw/mem/meson.build: dropped 'cxl_type3.c'
 hw/mem/meson.build: dropped empty statement
+hw/mem/meson.build: dropped 'sp-mem.c'
+hw/mem/meson.build: dropped empty statement
 hw/mem/meson.build: dropped 'sparse-mem.c'
 hw/mem/meson.build: dropped empty statement
 hw/vfio/meson.build: dropped 'listener.c'
@@ -144,6 +150,8 @@ hw/vfio/meson.build: dropped 'container-legacy.c'
 hw/vfio/meson.build: dropped 'helpers.c'
 hw/vfio/meson.build: dropped empty statement
 hw/vfio/meson.build: dropped 'spapr.c'
+hw/vfio/meson.build: dropped empty statement
+hw/vfio/meson.build: dropped 'kvm-spapr.c'
 hw/vfio/meson.build: dropped empty statement
 hw/vfio/meson.build: dropped 'pci-quirks.c'
 hw/vfio/meson.build: dropped 'pci.c'
@@ -180,6 +188,8 @@ hw/watchdog/meson.build: dropped 'wdt_aspeed.c'
 hw/watchdog/meson.build: dropped empty statement
 hw/watchdog/meson.build: dropped 'wdt_imx2.c'
 hw/watchdog/meson.build: dropped empty statement
+hw/watchdog/meson.build: dropped 'k230_wdt.c'
+hw/watchdog/meson.build: dropped empty statement
 hw/watchdog/meson.build: dropped 'sbsa_gwdt.c'
 hw/watchdog/meson.build: dropped empty statement
 hw/watchdog/meson.build: dropped 'spapr_watchdog.c'
@@ -205,8 +215,6 @@ hw/block/meson.build: dropped empty statement
 hw/block/meson.build: dropped 'virtio-blk-common.c'
 hw/block/meson.build: dropped empty statement
 hw/block/meson.build: dropped subdir(dataplane)
-hw/9pfs/meson.build: dropped '9p-util-darwin.c'
-hw/9pfs/meson.build: dropped empty statement
 hw/9pfs/meson.build: dropped '9p-util-freebsd.c'
 hw/9pfs/meson.build: dropped empty statement
 hw/9pfs/meson.build: dropped 'xen-9p-backend.c'
@@ -242,10 +250,17 @@ hw/acpi/meson.build: dropped empty statement
 hw/acpi/meson.build: dropped 'ich9.c'
 hw/acpi/meson.build: dropped 'ich9_tco.c'
 hw/acpi/meson.build: dropped 'ich9_timer.c'
+hw/acpi/meson.build: dropped 'wdat-ich9.c'
+hw/acpi/meson.build: dropped empty statement
+hw/acpi/meson.build: dropped 'wdat-ich9-stub.c'
 hw/acpi/meson.build: dropped empty statement
 hw/acpi/meson.build: dropped 'erst.c'
 hw/acpi/meson.build: dropped empty statement
 hw/acpi/meson.build: dropped 'ipmi.c'
+hw/acpi/meson.build: dropped empty statement
+hw/acpi/meson.build: dropped 'wdat-gwdt.c'
+hw/acpi/meson.build: dropped empty statement
+hw/acpi/meson.build: dropped 'wdat-gwdt-stub.c'
 hw/acpi/meson.build: dropped empty statement
 hw/acpi/meson.build: dropped 'ghes_cper.c'
 hw/acpi/meson.build: dropped empty statement
@@ -276,11 +291,14 @@ hw/dma/meson.build: dropped 'sifive_pdma.c'
 hw/dma/meson.build: dropped empty statement
 hw/dma/meson.build: dropped 'xlnx_csu_dma.c'
 hw/dma/meson.build: dropped empty statement
+hw/dma/meson.build: dropped 'k230_gsdma.c'
+hw/dma/meson.build: dropped empty statement
 hw/i386/meson.build: dropped 'fw_cfg.c'
 hw/i386/meson.build: dropped 'e820_memory_layout.c'
 hw/i386/meson.build: dropped 'monitor.c'
 hw/i386/meson.build: dropped 'multiboot.c'
 hw/i386/meson.build: dropped 'x86.c'
+hw/i386/meson.build: dropped 'x86-bios.c'
 hw/i386/meson.build: dropped 'x86-cpu.c'
 hw/i386/meson.build: dropped empty statement
 hw/i386/meson.build: dropped 'vapic.c'
@@ -330,10 +348,9 @@ hw/i386/meson.build: dropped empty statement
 hw/i386/meson.build: dropped 'tdvf.c'
 hw/i386/meson.build: dropped 'tdvf-hob.c'
 hw/i386/meson.build: dropped empty statement
+hw/i386/meson.build: dropped subdir(mshv)
 hw/i386/meson.build: dropped subdir(xen)
 hw/core/meson.build: dropped 'loader-fit.c'
-hw/core/meson.build: dropped empty statement
-hw/core/meson.build: dropped 'or-irq.c'
 hw/core/meson.build: dropped empty statement
 hw/core/meson.build: dropped 'platform-bus.c'
 hw/core/meson.build: dropped empty statement
@@ -420,6 +437,8 @@ hw/timer/meson.build: dropped 'sifive_pwm.c'
 hw/timer/meson.build: dropped empty statement
 hw/timer/meson.build: dropped 'avr_timer16.c'
 hw/timer/meson.build: dropped empty statement
+hw/timer/meson.build: dropped 'qct-qtimer.c'
+hw/timer/meson.build: dropped empty statement
 hw/ide/meson.build: dropped 'ahci.c'
 hw/ide/meson.build: dropped empty statement
 hw/ide/meson.build: dropped 'ich.c'
@@ -439,6 +458,8 @@ hw/ide/meson.build: dropped 'mmio.c'
 hw/ide/meson.build: dropped empty statement
 hw/ide/meson.build: dropped 'piix.c'
 hw/ide/meson.build: dropped 'ioport.c'
+hw/ide/meson.build: dropped empty statement
+hw/ide/meson.build: dropped 'pc87560-ide.c'
 hw/ide/meson.build: dropped empty statement
 hw/scsi/meson.build: dropped 'esp.c'
 hw/scsi/meson.build: dropped empty statement
@@ -483,6 +504,8 @@ hw/display/meson.build: dropped 'jazz_led.c'
 hw/display/meson.build: dropped empty statement
 hw/display/meson.build: dropped 'pl110.c'
 hw/display/meson.build: dropped empty statement
+hw/display/meson.build: dropped 'imx6ul_lcdif.c'
+hw/display/meson.build: dropped empty statement
 hw/display/meson.build: dropped 'sii9022.c'
 hw/display/meson.build: dropped empty statement
 hw/display/meson.build: dropped 'ssd0303.c'
@@ -517,6 +540,10 @@ hw/display/meson.build: dropped 'next-fb.c'
 hw/display/meson.build: dropped empty statement
 hw/display/meson.build: dropped 'dm163.c'
 hw/display/meson.build: dropped empty statement
+hw/display/meson.build: dropped 'vhost-user-media.c'
+hw/display/meson.build: dropped empty statement
+hw/display/meson.build: dropped 'vhost-user-media-pci.c'
+hw/display/meson.build: dropped empty statement
 hw/display/meson.build: dropped 'qxl.c'
 hw/display/meson.build: dropped 'qxl-logger.c'
 hw/display/meson.build: dropped 'qxl-render.c'
@@ -532,8 +559,6 @@ hw/display/meson.build: dropped 'apple-gfx-pci.m'
 hw/display/meson.build: dropped empty statement
 hw/display/meson.build: dropped 'apple-gfx.m'
 hw/display/meson.build: dropped 'apple-gfx-mmio.m'
-hw/display/meson.build: dropped empty statement
-hw/display/meson.build: dropped 'virtio-gpu-udmabuf-stubs.c'
 hw/display/meson.build: dropped empty statement
 hw/display/meson.build: dropped 'vhost-user-gpu.c'
 hw/display/meson.build: dropped empty statement
@@ -583,6 +608,8 @@ hw/virtio/meson.build: dropped 'vhost-user-input.c'
 hw/virtio/meson.build: dropped empty statement
 hw/virtio/meson.build: dropped 'vhost-user-spi.c'
 hw/virtio/meson.build: dropped empty statement
+hw/virtio/meson.build: dropped 'vhost-user-rtc.c'
+hw/virtio/meson.build: dropped empty statement
 hw/virtio/meson.build: dropped 'vhost-user-test-device-pci.c'
 hw/virtio/meson.build: dropped empty statement
 hw/virtio/meson.build: dropped 'vhost-user-gpio-pci.c'
@@ -597,9 +624,13 @@ hw/virtio/meson.build: dropped 'vhost-user-input-pci.c'
 hw/virtio/meson.build: dropped empty statement
 hw/virtio/meson.build: dropped 'vhost-user-spi-pci.c'
 hw/virtio/meson.build: dropped empty statement
+hw/virtio/meson.build: dropped 'vhost-user-rtc-pci.c'
+hw/virtio/meson.build: dropped empty statement
 hw/virtio/meson.build: dropped 'vhost-user-vsock.c'
 hw/virtio/meson.build: dropped empty statement
 hw/virtio/meson.build: dropped 'virtio-rng.c'
+hw/virtio/meson.build: dropped empty statement
+hw/virtio/meson.build: dropped 'virtio-rtc.c'
 hw/virtio/meson.build: dropped empty statement
 hw/virtio/meson.build: dropped 'virtio-balloon.c'
 hw/virtio/meson.build: dropped empty statement
@@ -632,6 +663,8 @@ hw/virtio/meson.build: dropped empty statement
 hw/virtio/meson.build: dropped 'virtio-input-pci.c'
 hw/virtio/meson.build: dropped empty statement
 hw/virtio/meson.build: dropped 'virtio-rng-pci.c'
+hw/virtio/meson.build: dropped empty statement
+hw/virtio/meson.build: dropped 'virtio-rtc-pci.c'
 hw/virtio/meson.build: dropped empty statement
 hw/virtio/meson.build: dropped 'virtio-nsm-pci.c'
 hw/virtio/meson.build: dropped 'cbor-helpers.c'
@@ -695,6 +728,7 @@ hw/s390x/meson.build: dropped 'sclpcpi.c'
 hw/s390x/meson.build: dropped 'sclpcpu.c'
 hw/s390x/meson.build: dropped 'sclpquiesce.c'
 hw/s390x/meson.build: dropped 'tod.c'
+hw/s390x/meson.build: dropped 'cert-store.c'
 hw/s390x/meson.build: dropped empty statement
 hw/s390x/meson.build: dropped 'tod-kvm.c'
 hw/s390x/meson.build: dropped 's390-skeys-kvm.c'
@@ -803,6 +837,9 @@ hw/intc/meson.build: dropped 'arm_gicv3_dist.c'
 hw/intc/meson.build: dropped 'arm_gicv3_its.c'
 hw/intc/meson.build: dropped 'arm_gicv3_redist.c'
 hw/intc/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 'arm_gicv5_common.c'
+hw/intc/meson.build: dropped 'arm_gicv5.c'
+hw/intc/meson.build: dropped empty statement
 hw/intc/meson.build: dropped 'allwinner-a10-pic.c'
 hw/intc/meson.build: dropped empty statement
 hw/intc/meson.build: dropped 'aspeed_vic.c'
@@ -817,6 +854,7 @@ hw/intc/meson.build: dropped empty statement
 hw/intc/meson.build: dropped 'heathrow_pic.c'
 hw/intc/meson.build: dropped empty statement
 hw/intc/meson.build: dropped 'imx_avic.c'
+hw/intc/meson.build: dropped empty statement
 hw/intc/meson.build: dropped 'imx_gpcv2.c'
 hw/intc/meson.build: dropped empty statement
 hw/intc/meson.build: dropped 'ioapic_common.c'
@@ -849,6 +887,10 @@ hw/intc/meson.build: dropped empty statement
 hw/intc/meson.build: dropped 'arm_gic_kvm.c'
 hw/intc/meson.build: dropped empty statement
 hw/intc/meson.build: dropped 'arm_gicv3_whpx.c'
+hw/intc/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 'arm_gicv3_hvf.c'
+hw/intc/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 'arm_gicv3_hvf_stub.c'
 hw/intc/meson.build: dropped empty statement
 hw/intc/meson.build: dropped 'arm_gicv3_kvm.c'
 hw/intc/meson.build: dropped 'arm_gicv3_its_kvm.c'
@@ -899,6 +941,8 @@ hw/intc/meson.build: dropped 'xive.c'
 hw/intc/meson.build: dropped empty statement
 hw/intc/meson.build: dropped 'spapr_xive_kvm.c'
 hw/intc/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 'hex-l2vic.c'
+hw/intc/meson.build: dropped empty statement
 hw/intc/meson.build: dropped 'm68k_irqc.c'
 hw/intc/meson.build: dropped empty statement
 hw/intc/meson.build: dropped 'loongson_ipi_common.c'
@@ -922,6 +966,8 @@ hw/intc/meson.build: dropped empty statement
 hw/intc/meson.build: dropped 'loongarch_extioi_kvm.c'
 hw/intc/meson.build: dropped empty statement
 hw/intc/meson.build: dropped 'loongarch_dintc.c'
+hw/intc/meson.build: dropped empty statement
+hw/intc/meson.build: dropped 'loongarch_dintc_kvm.c'
 hw/intc/meson.build: dropped empty statement
 hw/hyperv/meson.build: dropped 'hyperv.c'
 hw/hyperv/meson.build: dropped empty statement
@@ -1000,6 +1046,8 @@ hw/pci-host/meson.build: dropped 'pnv_phb3_msi.c'
 hw/pci-host/meson.build: dropped 'pnv_phb3_pbcq.c'
 hw/pci-host/meson.build: dropped 'pnv_phb4.c'
 hw/pci-host/meson.build: dropped 'pnv_phb4_pec.c'
+hw/pci-host/meson.build: dropped 'pnv_phb5.c'
+hw/pci-host/meson.build: dropped 'pnv_phb5_pec.c'
 hw/pci-host/meson.build: dropped 'pnv_phb.c'
 hw/pci-host/meson.build: dropped empty statement
 hw/misc/Kconfig: dropped source macio/Kconfig
@@ -1043,6 +1091,8 @@ hw/misc/meson.build: dropped 'iosb.c'
 hw/misc/meson.build: dropped empty statement
 hw/misc/meson.build: dropped 'virt_ctrl.c'
 hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'k230_ddr.c'
+hw/misc/meson.build: dropped empty statement
 hw/misc/meson.build: dropped 'mchp_pfsoc_dmc.c'
 hw/misc/meson.build: dropped empty statement
 hw/misc/meson.build: dropped 'mchp_pfsoc_ioscb.c'
@@ -1058,6 +1108,12 @@ hw/misc/meson.build: dropped empty statement
 hw/misc/meson.build: dropped 'sifive_u_otp.c'
 hw/misc/meson.build: dropped empty statement
 hw/misc/meson.build: dropped 'sifive_u_prci.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'k230_decomp_gzip.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'cv1800b_clk.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'tt_atlantis_prcm.c'
 hw/misc/meson.build: dropped empty statement
 hw/misc/meson.build: dropped subdir(macio)
 hw/misc/meson.build: dropped 'ivshmem-pci.c'
@@ -1092,20 +1148,30 @@ hw/misc/meson.build: dropped 'exynos4210_pmu.c'
 hw/misc/meson.build: dropped 'exynos4210_clk.c'
 hw/misc/meson.build: dropped 'exynos4210_rng.c'
 hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'imx25_ccm.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'imx31_ccm.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'imx6_ccm.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'imx6_src.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'imx6ul_ccm.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'imx7_ccm.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'imx7_gpr.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'imx7_snvs.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'imx7_src.c'
+hw/misc/meson.build: dropped empty statement
 hw/misc/meson.build: dropped 'imx8mp_analog.c'
 hw/misc/meson.build: dropped empty statement
 hw/misc/meson.build: dropped 'imx8mp_ccm.c'
 hw/misc/meson.build: dropped empty statement
-hw/misc/meson.build: dropped 'imx25_ccm.c'
-hw/misc/meson.build: dropped 'imx31_ccm.c'
-hw/misc/meson.build: dropped 'imx6_ccm.c'
-hw/misc/meson.build: dropped 'imx6_src.c'
-hw/misc/meson.build: dropped 'imx6ul_ccm.c'
-hw/misc/meson.build: dropped 'imx7_ccm.c'
-hw/misc/meson.build: dropped 'imx7_src.c'
-hw/misc/meson.build: dropped 'imx7_gpr.c'
-hw/misc/meson.build: dropped 'imx7_snvs.c'
 hw/misc/meson.build: dropped 'imx_ccm.c'
+hw/misc/meson.build: dropped empty statement
 hw/misc/meson.build: dropped 'imx_rngc.c'
 hw/misc/meson.build: dropped empty statement
 hw/misc/meson.build: dropped 'max78000_aes.c'
@@ -1131,10 +1197,14 @@ hw/misc/meson.build: dropped 'bcm2835_rng.c'
 hw/misc/meson.build: dropped 'bcm2835_thermal.c'
 hw/misc/meson.build: dropped 'bcm2835_cprman.c'
 hw/misc/meson.build: dropped 'bcm2835_powermgt.c'
+hw/misc/meson.build: dropped 'bcm2838_rng200.c'
+hw/misc/meson.build: dropped 'bcm2838_thermal.c'
 hw/misc/meson.build: dropped empty statement
 hw/misc/meson.build: dropped 'slavio_misc.c'
 hw/misc/meson.build: dropped empty statement
 hw/misc/meson.build: dropped 'zynq_slcr.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'xlnx-zynq-ddrc.c'
 hw/misc/meson.build: dropped empty statement
 hw/misc/meson.build: dropped 'xlnx-zynqmp-crf.c'
 hw/misc/meson.build: dropped empty statement
@@ -1193,6 +1263,7 @@ hw/misc/meson.build: dropped 'pvpanic-mmio.c'
 hw/misc/meson.build: dropped empty statement
 hw/misc/meson.build: dropped 'auxbus.c'
 hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'aspeed_acry.c'
 hw/misc/meson.build: dropped 'aspeed_hace.c'
 hw/misc/meson.build: dropped 'aspeed_lpc.c'
 hw/misc/meson.build: dropped 'aspeed_ltpi.c'
@@ -1225,9 +1296,15 @@ hw/misc/meson.build: dropped 'riscv_cmgcr.c'
 hw/misc/meson.build: dropped empty statement
 hw/misc/meson.build: dropped 'riscv_cpc.c'
 hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'vmlaunchupdate.c'
+hw/misc/meson.build: dropped empty statement
 hw/misc/meson.build: dropped 'sbsa_ec.c'
 hw/misc/meson.build: dropped empty statement
 hw/misc/meson.build: dropped 'lasi.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'axiado_clk.c'
+hw/misc/meson.build: dropped empty statement
+hw/misc/meson.build: dropped 'qcom-qdsp6ss-clk.c'
 hw/misc/meson.build: dropped empty statement
 hw/char/meson.build: dropped 'cadence_uart.c'
 hw/char/meson.build: dropped empty statement
@@ -1296,6 +1373,8 @@ hw/char/meson.build: dropped 'riscv_htif.c'
 hw/char/meson.build: dropped empty statement
 hw/char/meson.build: dropped 'goldfish_tty.c'
 hw/char/meson.build: dropped empty statement
+hw/char/meson.build: dropped 'dw8250.c'
+hw/char/meson.build: dropped empty statement
 hw/char/meson.build: dropped 'terminal3270.c'
 hw/char/meson.build: dropped empty statement
 hw/char/meson.build: dropped 'spapr_vty.c'
@@ -1329,10 +1408,13 @@ hw/pci-bridge/meson.build: dropped 'ioh3420.c'
 hw/pci-bridge/meson.build: dropped empty statement
 hw/pci-bridge/meson.build: dropped 'pcie_root_port.c'
 hw/pci-bridge/meson.build: dropped 'gen_pcie_root_port.c'
+hw/pci-bridge/meson.build: dropped 'gen_pcie_upstream_port.c'
+hw/pci-bridge/meson.build: dropped 'gen_pcie_downstream_port.c'
 hw/pci-bridge/meson.build: dropped empty statement
 hw/pci-bridge/meson.build: dropped 'pcie_pci_bridge.c'
 hw/pci-bridge/meson.build: dropped empty statement
 hw/pci-bridge/meson.build: dropped 'pci_expander_bridge.c'
+hw/pci-bridge/meson.build: dropped empty statement
 hw/pci-bridge/meson.build: dropped 'xio3130_upstream.c'
 hw/pci-bridge/meson.build: dropped 'xio3130_downstream.c'
 hw/pci-bridge/meson.build: dropped empty statement
@@ -1360,14 +1442,10 @@ hw/audio/meson.build: dropped empty statement
 hw/audio/meson.build: dropped 'intel-hda.c'
 hw/audio/meson.build: dropped 'hda-codec.c'
 hw/audio/meson.build: dropped empty statement
-hw/audio/meson.build: dropped 'marvell_88w8618.c'
-hw/audio/meson.build: dropped empty statement
 hw/audio/meson.build: dropped 'pl041.c'
 hw/audio/meson.build: dropped 'lm4549.c'
 hw/audio/meson.build: dropped empty statement
 hw/audio/meson.build: dropped 'sb16.c'
-hw/audio/meson.build: dropped empty statement
-hw/audio/meson.build: dropped 'wm8750.c'
 hw/audio/meson.build: dropped empty statement
 hw/audio/meson.build: dropped 'virtio-snd.c'
 hw/audio/meson.build: dropped empty statement
@@ -1415,8 +1493,6 @@ hw/net/meson.build: dropped 'imx_fec.c'
 hw/net/meson.build: dropped empty statement
 hw/net/meson.build: dropped 'msf2-emac.c'
 hw/net/meson.build: dropped empty statement
-hw/net/meson.build: dropped 'mv88w8618_eth.c'
-hw/net/meson.build: dropped empty statement
 hw/net/meson.build: dropped 'cadence_gem.c'
 hw/net/meson.build: dropped empty statement
 hw/net/meson.build: dropped 'stellaris_enet.c'
@@ -1447,6 +1523,7 @@ hw/net/meson.build: dropped empty statement
 hw/net/meson.build: dropped 'virtio-net.c'
 hw/net/meson.build: dropped empty statement
 hw/net/meson.build: dropped 'vhost_net.c'
+hw/net/meson.build: dropped empty statement
 hw/net/meson.build: dropped 'fsl_etsec/etsec.c'
 hw/net/meson.build: dropped 'fsl_etsec/miim.c'
 hw/net/meson.build: dropped 'fsl_etsec/registers.c'
@@ -1457,6 +1534,8 @@ hw/net/meson.build: dropped 'rocker/rocker_desc.c'
 hw/net/meson.build: dropped 'rocker/rocker_fp.c'
 hw/net/meson.build: dropped 'rocker/rocker_of_dpa.c'
 hw/net/meson.build: dropped 'rocker/rocker_world.c'
+hw/net/meson.build: dropped empty statement
+hw/net/meson.build: dropped 'bcm2838_genet.c'
 hw/net/meson.build: dropped empty statement
 hw/net/meson.build: dropped subdir(can)
 hw/usb/meson.build: dropped 'hcd-ohci-pci.c'
@@ -1477,6 +1556,8 @@ hw/usb/meson.build: dropped 'hcd-dwc3.c'
 hw/usb/meson.build: dropped empty statement
 hw/usb/meson.build: dropped 'chipidea.c'
 hw/usb/meson.build: dropped empty statement
+hw/usb/meson.build: dropped 'aspeed-udc.c'
+hw/usb/meson.build: dropped empty statement
 hw/usb/meson.build: dropped 'imx-usb-phy.c'
 hw/usb/meson.build: dropped empty statement
 hw/usb/meson.build: dropped 'xlnx-versal-usb2-ctrl-regs.c'
@@ -1492,6 +1573,8 @@ hw/usb/meson.build: dropped empty statement
 hw/usb/meson.build: dropped 'dev-serial.c'
 hw/usb/meson.build: dropped empty statement
 hw/usb/meson.build: dropped 'dev-network.c'
+hw/usb/meson.build: dropped empty statement
+hw/usb/meson.build: dropped 'pc87560-ohci.c'
 hw/usb/meson.build: dropped empty statement
 hw/usb/meson.build: dropped 'dev-mtp.c'
 hw/usb/meson.build: dropped empty statement
@@ -1525,6 +1608,8 @@ hw/isa/meson.build: dropped 'piix.c'
 hw/isa/meson.build: dropped empty statement
 hw/isa/meson.build: dropped 'smc37c669-superio.c'
 hw/isa/meson.build: dropped empty statement
+hw/isa/meson.build: dropped 'pc87560.c'
+hw/isa/meson.build: dropped empty statement
 hw/isa/meson.build: dropped 'lpc_ich9.c'
 hw/isa/meson.build: dropped empty statement
 backends/tpm/meson.build: dropped 'tpm_passthrough.c'
@@ -1551,11 +1636,12 @@ target/loongarch/meson.build: dropped 'gdbstub.c'
 target/loongarch/meson.build: dropped empty statement
 target/loongarch/meson.build: dropped 'gdbstub.c'
 target/loongarch/meson.build: dropped empty statement
+target/loongarch/meson.build: dropped 'machine.c'
+target/loongarch/meson.build: dropped empty statement
 target/loongarch/meson.build: dropped 'arch_dump.c'
 target/loongarch/meson.build: dropped 'cpu_helper.c'
 target/loongarch/meson.build: dropped 'csr.c'
 target/loongarch/meson.build: dropped 'loongarch-qmp-cmds.c'
-target/loongarch/meson.build: dropped 'machine.c'
 target/loongarch/meson.build: dropped empty statement
 target/loongarch/meson.build: dropped 'disas.c'
 target/loongarch/meson.build: dropped empty statement
@@ -1564,9 +1650,6 @@ target/loongarch/meson.build: dropped subdir(kvm)
 accel/tcg/meson.build: dropped 'user-exec.c'
 accel/tcg/meson.build: dropped 'user-exec-stub.c'
 accel/tcg/meson.build: dropped empty statement
-block/meson.build: dropped 'file-win32.c'
-block/meson.build: dropped 'win32-aio.c'
-block/meson.build: dropped empty statement
 block/meson.build: dropped 'iscsi-opts.c'
 block/meson.build: dropped empty statement
 block/meson.build: dropped 'linux-aio.c'
@@ -1574,7 +1657,6 @@ block/meson.build: dropped empty statement
 block/meson.build: dropped 'io_uring.c'
 block/meson.build: dropped empty statement
 block/meson.build: dropped 'blkio.c'
-block/meson.build: dropped 'gluster.c'
 block/meson.build: dropped 'iscsi.c'
 block/meson.build: dropped 'nfs.c'
 block/meson.build: dropped 'ssh.c'
@@ -1599,40 +1681,7 @@ migration/meson.build: dropped empty statement
 migration/meson.build: dropped 'multifd-qatzip.c'
 migration/meson.build: dropped empty statement
 migration/meson.build: dropped 'vfio.c'
-crypto/meson.build: dropped 'hash-nettle.c'
-crypto/meson.build: dropped 'hmac-nettle.c'
-crypto/meson.build: dropped 'pbkdf-nettle.c'
-crypto/meson.build: dropped empty statement
-crypto/meson.build: dropped 'hash-gcrypt.c'
-crypto/meson.build: dropped 'hmac-gcrypt.c'
-crypto/meson.build: dropped 'pbkdf-gcrypt.c'
-crypto/meson.build: dropped empty statement
-crypto/meson.build: dropped 'hash-glib.c'
-crypto/meson.build: dropped 'hmac-glib.c'
-crypto/meson.build: dropped 'pbkdf-stub.c'
-crypto/meson.build: dropped empty statement
-crypto/meson.build: dropped 'afalg.c'
-crypto/meson.build: dropped 'cipher-afalg.c'
-crypto/meson.build: dropped 'hash-afalg.c'
-crypto/meson.build: dropped empty statement
-crypto/meson.build: dropped 'random-gcrypt.c'
-crypto/meson.build: dropped empty statement
-crypto/meson.build: dropped 'random-none.c'
-crypto/meson.build: dropped empty statement
-crypto/meson.build: dropped 'random-platform.c'
-crypto/meson.build: dropped empty statement
-scsi/meson.build: dropped 'pr-manager-stub.c'
-scsi/meson.build: dropped empty statement
-stubs/meson.build: dropped 'linux-aio.c'
-stubs/meson.build: dropped empty statement
-stubs/meson.build: dropped 'cpu-synchronize-state.c'
-stubs/meson.build: dropped empty statement
-stubs/meson.build: dropped 'cpu-destroy-address-spaces.c'
-stubs/meson.build: dropped empty statement
-stubs/meson.build: dropped 'qdev.c'
-stubs/meson.build: dropped empty statement
-stubs/meson.build: dropped 'igvm.c'
-stubs/meson.build: dropped empty statement
+migration/meson.build: dropped empty statement
 hw/Kconfig: dropped source adc/Kconfig
 hw/Kconfig: dropped source fsi/Kconfig
 hw/Kconfig: dropped source gpio/Kconfig
@@ -1653,6 +1702,7 @@ hw/Kconfig: dropped source vmapple/Kconfig
 hw/Kconfig: dropped source arm/Kconfig
 hw/Kconfig: dropped source alpha/Kconfig
 hw/Kconfig: dropped source avr/Kconfig
+hw/Kconfig: dropped source hexagon/Kconfig
 hw/Kconfig: dropped source hppa/Kconfig
 hw/Kconfig: dropped source loongarch/Kconfig
 hw/Kconfig: dropped source m68k/Kconfig
@@ -1670,6 +1720,7 @@ hw/meson.build: dropped subdir(alpha)
 hw/meson.build: dropped subdir(arm)
 hw/meson.build: dropped subdir(avr)
 hw/meson.build: dropped subdir(hppa)
+hw/meson.build: dropped subdir(hexagon)
 hw/meson.build: dropped subdir(xenpv)
 hw/meson.build: dropped subdir(loongarch)
 hw/meson.build: dropped subdir(m68k)
@@ -1700,27 +1751,14 @@ hw/meson.build: dropped subdir(ufs)
 hw/meson.build: dropped subdir(vfio-user)
 hw/meson.build: dropped subdir(vmapple)
 hw/meson.build: dropped subdir(fsi)
-util/meson.build: dropped 'aio-win32.c'
-util/meson.build: dropped empty statement
-util/meson.build: dropped 'event_notifier-win32.c'
-util/meson.build: dropped empty statement
-util/meson.build: dropped 'oslib-win32.c'
-util/meson.build: dropped empty statement
-util/meson.build: dropped 'qemu-thread-win32.c'
-util/meson.build: dropped empty statement
 util/meson.build: dropped 'fdmon-io_uring.c'
 util/meson.build: dropped empty statement
 util/meson.build: dropped 'qtree.c'
 util/meson.build: dropped empty statement
 util/meson.build: dropped 'sys_membarrier.c'
 util/meson.build: dropped empty statement
-util/meson.build: dropped 'selfmap.c'
-util/meson.build: dropped empty statement
-util/meson.build: dropped 'filemonitor-stub.c'
-util/meson.build: dropped empty statement
 util/meson.build: dropped 's390x_pci_mmio.c'
 util/meson.build: dropped empty statement
-plugins/meson.build: dropped 'win32_linker.c'
 plugins/meson.build: dropped 'user.c'
 plugins/meson.build: dropped 'api-user.c'
 plugins/meson.build: dropped empty statement
@@ -1743,16 +1781,9 @@ replay/meson.build: dropped 'stubs-system.c'
 ui/meson.build: dropped 'console-vc-stubs.c'
 ui/meson.build: dropped 'vdagent.c'
 ui/meson.build: dropped empty statement
-ui/meson.build: dropped 'cocoa.m'
-ui/meson.build: dropped empty statement
 ui/meson.build: dropped 'vnc-auth-sasl.c'
 ui/meson.build: dropped empty statement
 ui/meson.build: dropped 'vnc-stubs.c'
-ui/meson.build: dropped empty statement
-ui/meson.build: dropped 'win32-kbd-hook.c'
-ui/meson.build: dropped empty statement
-ui/meson.build: dropped 'gtk-clipboard.c'
-ui/meson.build: dropped empty statement
 ui/meson.build: dropped 'spice-core.c'
 ui/meson.build: dropped 'spice-input.c'
 ui/meson.build: dropped 'spice-display.c'
@@ -1770,7 +1801,6 @@ backends/meson.build: dropped empty statement
 backends/meson.build: dropped 'hostmem-epc.c'
 backends/meson.build: dropped empty statement
 backends/meson.build: dropped 'igvm-cfg.c'
-backends/meson.build: dropped empty statement
 backends/meson.build: dropped 'igvm.c'
 backends/meson.build: dropped empty statement
 backends/meson.build: dropped 'spdm-socket.c'
@@ -1804,7 +1834,6 @@ pc-bios/meson.build: dropped 'efi-ne2k_pci.rom'
 pc-bios/meson.build: dropped 'efi-pcnet.rom'
 pc-bios/meson.build: dropped 'efi-virtio.rom'
 pc-bios/meson.build: dropped 'efi-vmxnet3.rom'
-pc-bios/meson.build: dropped 'qemu-nsis.bmp'
 pc-bios/meson.build: dropped 'multiboot_dma.bin'
 pc-bios/meson.build: dropped 'linuxboot_dma.bin'
 pc-bios/meson.build: dropped 'kvmvapic.bin'
@@ -1819,6 +1848,17 @@ pc-bios/meson.build: dropped 'qemu_vga.ndrv'
 pc-bios/meson.build: dropped 'edk2-licenses.txt'
 pc-bios/meson.build: dropped 'hppa-firmware.img'
 pc-bios/meson.build: dropped 'hppa-firmware64.img'
+pc-bios/meson.build: dropped 'hexagon_booter_qcs6490_cdsp'
+pc-bios/meson.build: dropped 'hexagon_loadlinux_qcs6490_cdsp'
+pc-bios/meson.build: dropped 'hexagon_booter_sm8975_nsp'
+pc-bios/meson.build: dropped 'hexagon_loadlinux_sm8975_nsp'
+pc-bios/meson.build: dropped 'hexagon_booter_sa8775p_cdsp'
+pc-bios/meson.build: dropped 'hexagon_loadlinux_sa8775p_cdsp'
+pc-bios/meson.build: dropped 'hexagon_booter_sc8480xp_nsp0'
+pc-bios/meson.build: dropped 'hexagon_loadlinux_sc8480xp_nsp0'
+pc-bios/meson.build: dropped 'hexagon_booter_sa8797p_nsp0'
+pc-bios/meson.build: dropped 'hexagon_loadlinux_sa8797p_nsp0'
+pc-bios/meson.build: dropped 'hexagon-hypervisor-license.txt'
 pc-bios/meson.build: dropped 'opensbi-riscv32-generic-fw_dynamic.bin'
 pc-bios/meson.build: dropped 'opensbi-riscv64-generic-fw_dynamic.bin'
 pc-bios/meson.build: dropped 'npcm7xx_bootrom.bin'
@@ -1840,6 +1880,8 @@ disas/meson.build: dropped empty statement
 disas/meson.build: dropped 'riscv.c'
 disas/meson.build: dropped 'riscv-xthead.c'
 disas/meson.build: dropped 'riscv-xventana.c'
+disas/meson.build: dropped 'riscv-xlrbr.c'
+disas/meson.build: dropped 'riscv-xsf.c'
 disas/meson.build: dropped empty statement
 disas/meson.build: dropped 'sh4.c'
 disas/meson.build: dropped empty statement
@@ -1847,23 +1889,13 @@ disas/meson.build: dropped 'sparc.c'
 disas/meson.build: dropped empty statement
 disas/meson.build: dropped 'xtensa.c'
 disas/meson.build: dropped empty statement
-disas/meson.build: dropped 'capstone.c'
-disas/meson.build: dropped empty statement
-chardev/meson.build: dropped 'char-console.c'
-chardev/meson.build: dropped 'char-win-stdio.c'
-chardev/meson.build: dropped 'char-win.c'
-chardev/meson.build: dropped empty statement
 chardev/meson.build: dropped 'baum.c'
 chardev/meson.build: dropped empty statement
 chardev/meson.build: dropped 'spice.c'
 chardev/meson.build: dropped empty statement
 ebpf/meson.build: dropped 'ebpf.c'
 ebpf/meson.build: dropped 'ebpf_rss.c'
-audio/meson.build: dropped 'coreaudio.m'
-audio/meson.build: dropped 'dsoundaudio.c'
-audio/meson.build: dropped 'audio_win_int.c'
 audio/meson.build: dropped 'jackaudio.c'
-audio/meson.build: dropped 'pwaudio.c'
 audio/meson.build: dropped 'spiceaudio.c'
 target/Kconfig: dropped source alpha/Kconfig
 target/Kconfig: dropped source arm/Kconfig
@@ -1881,6 +1913,7 @@ target/Kconfig: dropped source sh4/Kconfig
 target/Kconfig: dropped source sparc/Kconfig
 target/Kconfig: dropped source tricore/Kconfig
 target/Kconfig: dropped source xtensa/Kconfig
+target/Kconfig: dropped source hexagon/Kconfig
 target/meson.build: dropped subdir(alpha)
 target/meson.build: dropped subdir(arm)
 target/meson.build: dropped subdir(avr)
@@ -1907,12 +1940,11 @@ net/meson.build: dropped empty statement
 net/meson.build: dropped 'af-xdp.c'
 net/meson.build: dropped empty statement
 net/meson.build: dropped 'vhost-user.c'
-net/meson.build: dropped 'tap-win32.c'
 net/meson.build: dropped empty statement
-net/meson.build: dropped 'tap-bsd.c'
 net/meson.build: dropped 'tap-solaris.c'
 net/meson.build: dropped 'tap-stub.c'
 net/meson.build: dropped 'vhost-vdpa.c'
+net/meson.build: dropped empty statement
 net/meson.build: dropped 'vmnet-common.m'
 net/meson.build: dropped 'vmnet-bridged.m'
 net/meson.build: dropped 'vmnet-host.c'
@@ -1923,6 +1955,7 @@ trace/meson.build: dropped empty statement
 trace/meson.build: dropped 'ftrace.c'
 trace/meson.build: dropped empty statement
 system/meson.build: dropped 'device_tree-stub.c'
+system/meson.build: dropped empty statement
 accel/meson.build: dropped 'accel-user.c'
 accel/meson.build: dropped empty statement
 accel/meson.build: dropped subdir(hvf)
@@ -1932,8 +1965,7 @@ accel/meson.build: dropped subdir(xen)
 accel/meson.build: dropped subdir(mshv)
 accel/meson.build: dropped subdir(nitro)
 Kconfig: dropped source rust/Kconfig
-meson.build: dropped 'rust'
-meson.build: dropped 'pc-bios/qemu-nsis.ico'
+meson.build: dropped 'tools/qemu-vnc'
 meson.build: dropped 'linux-user'
 meson.build: dropped 'bsd-user'
 meson.build: dropped 'accel/hvf'
@@ -1944,6 +1976,7 @@ meson.build: dropped 'hw/adc'
 meson.build: dropped 'hw/alpha'
 meson.build: dropped 'hw/arm'
 meson.build: dropped 'hw/fsi'
+meson.build: dropped 'hw/hexagon'
 meson.build: dropped 'hw/i3c'
 meson.build: dropped 'hw/i386/xen'
 meson.build: dropped 'hw/mips'
@@ -1967,6 +2000,8 @@ meson.build: dropped 'hw/gpio'
 meson.build: dropped 'hw/remote'
 meson.build: dropped 'target/arm'
 meson.build: dropped 'target/arm/hvf'
+meson.build: dropped 'target/arm/tcg'
+meson.build: dropped 'target/hexagon'
 meson.build: dropped 'target/hppa'
 meson.build: dropped 'target/i386'
 meson.build: dropped 'target/i386/kvm'
@@ -1977,8 +2012,6 @@ meson.build: dropped 'target/s390x'
 meson.build: dropped 'target/s390x/kvm'
 meson.build: dropped 'target/sparc'
 meson.build: dropped 'module-common.c'
-meson.build: dropped 'os-win32.c'
-meson.build: dropped empty statement
 meson.build: dropped 'os-wasm.c'
 meson.build: dropped empty statement
 meson.build: dropped subdir(contrib/plugins)
@@ -2005,11 +2038,11 @@ meson.build: dropped 'scsi/qemu-pr-helper.c'
 meson.build: dropped 'tools/i386/qemu-vmsr-helper.c'
 meson.build: dropped subdir(contrib/ivshmem-client)
 meson.build: dropped subdir(contrib/ivshmem-server)
+meson.build: dropped subdir(tools/qemu-vnc)
 meson.build: dropped subdir(tools)
 meson.build: dropped subdir(docs)
 meson.build: dropped subdir(tests)
 meson.build: dropped subdir(po)
-meson.build: dropped 'qemu.nsi'
 hw/i386/meson.build: fixup 'i386_ss.add_all(xenpv_ss)' -> ''
 meson.build: fixup "summary_info += {'sphinx-build':      sphinx_build}" -> ''
 meson.build: fixup "subdir('pc-bios')" -> "subdir('pc-bios')\nbuild_docs = false  # Celeritas: docs/ is not part of Celeritas"
@@ -2017,73 +2050,5 @@ Makefile: fixup 'include $(SRC_PATH)/tests/Makefile.include' -> '-include $(SRC_
 Makefile: fixup 'include $(SRC_PATH)/tests/lcitool/Makefile.include' -> '-include $(SRC_PATH)/tests/lcitool/Makefile.include'
 Makefile: fixup 'include $(SRC_PATH)/tests/docker/Makefile.include' -> '-include $(SRC_PATH)/tests/docker/Makefile.include'
 Makefile: fixup 'include $(SRC_PATH)/tests/vm/Makefile.include' -> '-include $(SRC_PATH)/tests/vm/Makefile.include'
-configs/targets/meson.build: fixup "'arm-softmmu', 'aarch64-softmmu'," -> ''
-Kconfig.trimmed: 207 symbols declared
-
-# Restored later, unchanged from QEMU 11.0.1 (listed in tools/keep.txt, their meson.build entries as in 11.0.1):
-# 2026-12-02, so that builds with capstone installed work:
-restored disas/capstone.c
-# 2026-12-03, the Windows host (MSYS2 MINGW64):
-restored audio/audio_win_int.c
-restored audio/audio_win_int.h
-restored audio/dsound_template.h
-restored audio/dsoundaudio.c
-restored block/file-win32.c
-restored block/win32-aio.c
-restored chardev/char-console.c
-restored chardev/char-win-stdio.c
-restored chardev/char-win.c
-restored hw/display/virtio-gpu-udmabuf-stubs.c
-restored include/chardev/char-win-stdio.h
-restored include/chardev/char-win.h
-restored include/qemu/thread-win32.h
-restored include/system/os-win32.h
-restored net/tap-win32.c
-restored os-win32.c
-restored pc-bios/keymaps/ar
-restored pc-bios/keymaps/bepo
-restored pc-bios/keymaps/cz
-restored pc-bios/keymaps/da
-restored pc-bios/keymaps/de
-restored pc-bios/keymaps/de-ch
-restored pc-bios/keymaps/en-gb
-restored pc-bios/keymaps/en-us
-restored pc-bios/keymaps/es
-restored pc-bios/keymaps/et
-restored pc-bios/keymaps/fi
-restored pc-bios/keymaps/fo
-restored pc-bios/keymaps/fr
-restored pc-bios/keymaps/fr-be
-restored pc-bios/keymaps/fr-ca
-restored pc-bios/keymaps/fr-ch
-restored pc-bios/keymaps/hr
-restored pc-bios/keymaps/hu
-restored pc-bios/keymaps/is
-restored pc-bios/keymaps/it
-restored pc-bios/keymaps/ja
-restored pc-bios/keymaps/lt
-restored pc-bios/keymaps/lv
-restored pc-bios/keymaps/mk
-restored pc-bios/keymaps/nl
-restored pc-bios/keymaps/no
-restored pc-bios/keymaps/pl
-restored pc-bios/keymaps/pt
-restored pc-bios/keymaps/pt-br
-restored pc-bios/keymaps/ru
-restored pc-bios/keymaps/th
-restored pc-bios/keymaps/tr
-restored pc-bios/qemu-nsis.bmp
-restored pc-bios/qemu-nsis.ico
-restored plugins/win32_linker.c
-restored qemu.nsi
-restored scsi/pr-manager-stub.c
-restored ui/win32-kbd-hook.c
-restored util/aio-win32.c
-restored util/coroutine-windows.c
-restored util/event_notifier-win32.c
-restored util/filemonitor-stub.c
-restored util/oslib-win32.c
-restored util/qemu-thread-win32.c
-restored version.rc
-# 2026-12-09, the macOS host audio backend (host audio, celeritas-accel version 10):
-restored audio/coreaudio.m
+configs/targets/meson.build: fixup skipped, file not in this release
+Kconfig.trimmed: 235 symbols declared

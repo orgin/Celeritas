@@ -6,7 +6,7 @@
  * (amissl_v362) and 6 (amissl_v41x), apart from relocated addresses. When
  * a translation block starts at one of them and the code matches (masked
  * hash), the translator calls
- * helper_cel_func, which does the routine's work on the host and returns 1;
+ * HELPER(cel_func), which does the routine's work on the host and returns 1;
  * the block then returns to LR like the routine's blr. On 0 (memory that is
  * not plain RAM, a host error) the guest's own code runs.
  * CELERITAS_FUNCS=0 turns it off; CELERITAS_FUNCS_STATS=1 prints counts
@@ -260,7 +260,7 @@ static uint32_t gcm128(CPUPPCState *env, int enc)
     return 1;
 }
 
-uint32_t helper_cel_func(CPUPPCState *env, uint32_t f)
+uint32_t HELPER(cel_func)(CPUPPCState *env, uint32_t f)
 {
     static const uint8_t zero[16];
     uint8_t a[16], b[16], key[32], H[16], *data;

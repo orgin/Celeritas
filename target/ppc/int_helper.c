@@ -44,7 +44,7 @@ static inline void helper_update_ov_legacy(CPUPPCState *env, int ov)
     }
 }
 
-target_ulong helper_DIVWEU(CPUPPCState *env, target_ulong ra, target_ulong rb,
+target_ulong HELPER(DIVWEU)(CPUPPCState *env, target_ulong ra, target_ulong rb,
                            uint32_t oe)
 {
     uint64_t rt = 0;
@@ -71,7 +71,7 @@ target_ulong helper_DIVWEU(CPUPPCState *env, target_ulong ra, target_ulong rb,
     return (target_ulong)rt;
 }
 
-target_ulong helper_DIVWE(CPUPPCState *env, target_ulong ra, target_ulong rb,
+target_ulong HELPER(DIVWE)(CPUPPCState *env, target_ulong ra, target_ulong rb,
                           uint32_t oe)
 {
     int64_t rt = 0;
@@ -101,7 +101,7 @@ target_ulong helper_DIVWE(CPUPPCState *env, target_ulong ra, target_ulong rb,
 
 #if defined(TARGET_PPC64)
 
-uint64_t helper_DIVDEU(CPUPPCState *env, uint64_t ra, uint64_t rb, uint32_t oe)
+uint64_t HELPER(DIVDEU)(CPUPPCState *env, uint64_t ra, uint64_t rb, uint32_t oe)
 {
     uint64_t rt = 0;
     int overflow = 0;
@@ -120,7 +120,8 @@ uint64_t helper_DIVDEU(CPUPPCState *env, uint64_t ra, uint64_t rb, uint32_t oe)
     return rt;
 }
 
-uint64_t helper_DIVDE(CPUPPCState *env, uint64_t rau, uint64_t rbu, uint32_t oe)
+uint64_t HELPER(DIVDE)(CPUPPCState *env, uint64_t rau, uint64_t rbu,
+                       uint32_t oe)
 {
     uint64_t rt = 0;
     int64_t ra = (int64_t)rau;
@@ -159,7 +160,7 @@ uint64_t helper_DIVDE(CPUPPCState *env, uint64_t rau, uint64_t rbu, uint32_t oe)
 /* When you XOR the pattern and there is a match, that byte will be zero */
 #define hasvalue(x, n)  (haszero((x) ^ pattern(n)))
 
-uint32_t helper_CMPEQB(target_ulong ra, target_ulong rb)
+uint32_t HELPER(CMPEQB)(target_ulong ra, target_ulong rb)
 {
     return hasvalue(rb, ra) ? CRF_GT : 0;
 }
@@ -171,7 +172,7 @@ uint32_t helper_CMPEQB(target_ulong ra, target_ulong rb)
 /*
  * Return a random number.
  */
-uint64_t helper_DARN32(void)
+uint64_t HELPER(DARN32)(void)
 {
     Error *err = NULL;
     uint32_t ret;
@@ -186,7 +187,7 @@ uint64_t helper_DARN32(void)
     return ret;
 }
 
-uint64_t helper_DARN64(void)
+uint64_t HELPER(DARN64)(void)
 {
     Error *err = NULL;
     uint64_t ret;
@@ -201,7 +202,7 @@ uint64_t helper_DARN64(void)
     return ret;
 }
 
-uint64_t helper_BPERMD(uint64_t rs, uint64_t rb)
+uint64_t HELPER(BPERMD)(uint64_t rs, uint64_t rb)
 {
     int i;
     uint64_t ra = 0;
@@ -219,7 +220,7 @@ uint64_t helper_BPERMD(uint64_t rs, uint64_t rb)
 
 #endif
 
-target_ulong helper_CMPB(target_ulong rs, target_ulong rb)
+target_ulong HELPER(CMPB)(target_ulong rs, target_ulong rb)
 {
     target_ulong mask = 0xff;
     target_ulong ra = 0;
@@ -235,7 +236,7 @@ target_ulong helper_CMPB(target_ulong rs, target_ulong rb)
 }
 
 /* shift right arithmetic helper */
-target_ulong helper_sraw(CPUPPCState *env, target_ulong value,
+target_ulong HELPER(SRAW)(CPUPPCState *env, target_ulong value,
                          target_ulong shift)
 {
     int32_t ret;
@@ -261,7 +262,7 @@ target_ulong helper_sraw(CPUPPCState *env, target_ulong value,
 }
 
 #if defined(TARGET_PPC64)
-target_ulong helper_srad(CPUPPCState *env, target_ulong value,
+target_ulong HELPER(SRAD)(CPUPPCState *env, target_ulong value,
                          target_ulong shift)
 {
     int64_t ret;
@@ -288,7 +289,7 @@ target_ulong helper_srad(CPUPPCState *env, target_ulong value,
 #endif
 
 #if defined(TARGET_PPC64)
-target_ulong helper_POPCNTB(target_ulong val)
+target_ulong HELPER(POPCNTB)(target_ulong val)
 {
     /* Note that we don't fold past bytes */
     val = (val & 0x5555555555555555ULL) + ((val >>  1) &
@@ -300,7 +301,7 @@ target_ulong helper_POPCNTB(target_ulong val)
     return val;
 }
 
-target_ulong helper_POPCNTW(target_ulong val)
+target_ulong HELPER(POPCNTW)(target_ulong val)
 {
     /* Note that we don't fold past words.  */
     val = (val & 0x5555555555555555ULL) + ((val >>  1) &
@@ -316,7 +317,7 @@ target_ulong helper_POPCNTW(target_ulong val)
     return val;
 }
 #else
-target_ulong helper_POPCNTB(target_ulong val)
+target_ulong HELPER(POPCNTB)(target_ulong val)
 {
     /* Note that we don't fold past bytes */
     val = (val & 0x55555555) + ((val >>  1) & 0x55555555);
@@ -326,7 +327,7 @@ target_ulong helper_POPCNTB(target_ulong val)
 }
 #endif
 
-uint64_t helper_CFUGED(uint64_t src, uint64_t mask)
+uint64_t HELPER(CFUGED)(uint64_t src, uint64_t mask)
 {
     /*
      * Instead of processing the mask bit-by-bit from the most significant to
@@ -388,7 +389,7 @@ uint64_t helper_CFUGED(uint64_t src, uint64_t mask)
     return left | (right >> n);
 }
 
-uint64_t helper_PDEPD(uint64_t src, uint64_t mask)
+uint64_t HELPER(PDEPD)(uint64_t src, uint64_t mask)
 {
     int i, o;
     uint64_t result = 0;
@@ -406,7 +407,7 @@ uint64_t helper_PDEPD(uint64_t src, uint64_t mask)
     return result;
 }
 
-uint64_t helper_PEXTD(uint64_t src, uint64_t mask)
+uint64_t HELPER(PEXTD)(uint64_t src, uint64_t mask)
 {
     int i, o;
     uint64_t result = 0;
@@ -477,12 +478,12 @@ SATCVT(sd, uw, int64_t, uint32_t, 0, UINT32_MAX)
 #undef SATCVT
 #undef SATCVTU
 
-void helper_mtvscr(CPUPPCState *env, uint32_t vscr)
+void HELPER(mtvscr)(CPUPPCState *env, uint32_t vscr)
 {
     ppc_store_vscr(env, vscr);
 }
 
-uint32_t helper_mfvscr(CPUPPCState *env)
+uint32_t HELPER(mfvscr)(CPUPPCState *env)
 {
     return ppc_get_vscr(env);
 }
@@ -494,7 +495,7 @@ static inline void set_vscr_sat(CPUPPCState *env)
 }
 
 /* vprtybq */
-void helper_VPRTYBQ(ppc_avr_t *r, ppc_avr_t *b, uint32_t v)
+void HELPER(VPRTYBQ)(ppc_avr_t *r, ppc_avr_t *b, uint32_t v)
 {
     uint64_t res = b->u64[0] ^ b->u64[1];
     res ^= res >> 32;
@@ -543,7 +544,7 @@ VARITHFPFMA(nmsubfp, float_muladd_negate_result | float_muladd_negate_c);
     }
 
 #define VARITHSAT_DO(name, op, optype, cvt, element)                    \
-    void helper_V##name(ppc_avr_t *r, ppc_avr_t *vscr_sat,              \
+    void HELPER(V##name)(ppc_avr_t *r, ppc_avr_t *vscr_sat,             \
                         ppc_avr_t *a, ppc_avr_t *b, uint32_t desc)      \
     {                                                                   \
         int sat = 0;                                                    \
@@ -596,7 +597,7 @@ VAVG(VAVGUW, u32, uint64_t)
 #undef VAVG
 
 #define VABSDU(name, element)                                           \
-void helper_##name(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, uint32_t v)\
+void HELPER(name)(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, uint32_t v) \
 {                                                                       \
     int i;                                                              \
                                                                         \
@@ -633,7 +634,7 @@ VCF(sx, int32_to_float32, s32)
 #undef VCF
 
 #define VCMPNEZ(NAME, ELEM) \
-void helper_##NAME(ppc_vsr_t *t, ppc_vsr_t *a, ppc_vsr_t *b, uint32_t desc) \
+void HELPER(NAME)(ppc_vsr_t *t, ppc_vsr_t *a, ppc_vsr_t *b, uint32_t desc)  \
 {                                                                           \
     for (int i = 0; i < ARRAY_SIZE(t->ELEM); i++) {                         \
         t->ELEM[i] = ((a->ELEM[i] == 0) || (b->ELEM[i] == 0) ||             \
@@ -821,69 +822,69 @@ static void xviger(CPUPPCState *env, ppc_vsr_t *a, ppc_vsr_t *b, ppc_acc_t  *at,
 }
 
 QEMU_FLATTEN
-void helper_XVI4GER8(CPUPPCState *env, ppc_vsr_t *a, ppc_vsr_t *b,
+void HELPER(XVI4GER8)(CPUPPCState *env, ppc_vsr_t *a, ppc_vsr_t *b,
                      ppc_acc_t *at, uint32_t mask)
 {
     xviger(env, a, b, at, mask, false, false, ger_rank8);
 }
 
 QEMU_FLATTEN
-void helper_XVI4GER8PP(CPUPPCState *env, ppc_vsr_t *a, ppc_vsr_t *b,
+void HELPER(XVI4GER8PP)(CPUPPCState *env, ppc_vsr_t *a, ppc_vsr_t *b,
                        ppc_acc_t *at, uint32_t mask)
 {
     xviger(env, a, b, at, mask, false, true, ger_rank8);
 }
 
 QEMU_FLATTEN
-void helper_XVI8GER4(CPUPPCState *env, ppc_vsr_t *a, ppc_vsr_t *b,
+void HELPER(XVI8GER4)(CPUPPCState *env, ppc_vsr_t *a, ppc_vsr_t *b,
                      ppc_acc_t *at, uint32_t mask)
 {
     xviger(env, a, b, at, mask, false, false, ger_rank4);
 }
 
 QEMU_FLATTEN
-void helper_XVI8GER4PP(CPUPPCState *env, ppc_vsr_t *a, ppc_vsr_t *b,
+void HELPER(XVI8GER4PP)(CPUPPCState *env, ppc_vsr_t *a, ppc_vsr_t *b,
                        ppc_acc_t *at, uint32_t mask)
 {
     xviger(env, a, b, at, mask, false, true, ger_rank4);
 }
 
 QEMU_FLATTEN
-void helper_XVI8GER4SPP(CPUPPCState *env, ppc_vsr_t *a, ppc_vsr_t *b,
+void HELPER(XVI8GER4SPP)(CPUPPCState *env, ppc_vsr_t *a, ppc_vsr_t *b,
                         ppc_acc_t *at, uint32_t mask)
 {
     xviger(env, a, b, at, mask, true, true, ger_rank4);
 }
 
 QEMU_FLATTEN
-void helper_XVI16GER2(CPUPPCState *env, ppc_vsr_t *a, ppc_vsr_t *b,
+void HELPER(XVI16GER2)(CPUPPCState *env, ppc_vsr_t *a, ppc_vsr_t *b,
                       ppc_acc_t *at, uint32_t mask)
 {
     xviger(env, a, b, at, mask, false, false, ger_rank2);
 }
 
 QEMU_FLATTEN
-void helper_XVI16GER2S(CPUPPCState *env, ppc_vsr_t *a, ppc_vsr_t *b,
+void HELPER(XVI16GER2S)(CPUPPCState *env, ppc_vsr_t *a, ppc_vsr_t *b,
                        ppc_acc_t *at, uint32_t mask)
 {
     xviger(env, a, b, at, mask, true, false, ger_rank2);
 }
 
 QEMU_FLATTEN
-void helper_XVI16GER2PP(CPUPPCState *env, ppc_vsr_t *a, ppc_vsr_t *b,
+void HELPER(XVI16GER2PP)(CPUPPCState *env, ppc_vsr_t *a, ppc_vsr_t *b,
                         ppc_acc_t *at, uint32_t mask)
 {
     xviger(env, a, b, at, mask, false, true, ger_rank2);
 }
 
 QEMU_FLATTEN
-void helper_XVI16GER2SPP(CPUPPCState *env, ppc_vsr_t *a, ppc_vsr_t *b,
+void HELPER(XVI16GER2SPP)(CPUPPCState *env, ppc_vsr_t *a, ppc_vsr_t *b,
                          ppc_acc_t *at, uint32_t mask)
 {
     xviger(env, a, b, at, mask, true, true, ger_rank2);
 }
 
-target_ulong helper_vclzlsbb(ppc_avr_t *r)
+target_ulong HELPER(vclzlsbb)(ppc_avr_t *r)
 {
     target_ulong count = 0;
     int i;
@@ -896,7 +897,7 @@ target_ulong helper_vclzlsbb(ppc_avr_t *r)
     return count;
 }
 
-target_ulong helper_vctzlsbb(ppc_avr_t *r)
+target_ulong HELPER(vctzlsbb)(ppc_avr_t *r)
 {
     target_ulong count = 0;
     int i;
@@ -969,15 +970,15 @@ static void vsoft_VMLADDUHM(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b,
     }
 
 #define VMRG(suffix, element, access)          \
-    VMRG_DO(mrgl##suffix, element, access, half)   \
-    VMRG_DO(mrgh##suffix, element, access, 0)
-VMRG(b, u8, VsrB)
-VMRG(h, u16, VsrH)
-VMRG(w, u32, VsrW)
+    VMRG_DO(MRGL##suffix, element, access, half)   \
+    VMRG_DO(MRGH##suffix, element, access, 0)
+VMRG(B, u8, VsrB)
+VMRG(H, u16, VsrH)
+VMRG(W, u32, VsrW)
 #undef VMRG_DO
 #undef VMRG
 
-void helper_VMSUMMBM(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, ppc_avr_t *c)
+void HELPER(VMSUMMBM)(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, ppc_avr_t *c)
 {
     int32_t prod[16];
     int i;
@@ -1007,7 +1008,7 @@ static void vsoft_VMSUMSHM(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b,
     }
 }
 
-void helper_VMSUMSHS(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a,
+void HELPER(VMSUMSHS)(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a,
                      ppc_avr_t *b, ppc_avr_t *c)
 {
     int32_t prod[8];
@@ -1029,7 +1030,7 @@ void helper_VMSUMSHS(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a,
     }
 }
 
-void helper_VMSUMUBM(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, ppc_avr_t *c)
+void HELPER(VMSUMUBM)(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, ppc_avr_t *c)
 {
     uint16_t prod[16];
     int i;
@@ -1044,7 +1045,7 @@ void helper_VMSUMUBM(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, ppc_avr_t *c)
     }
 }
 
-void helper_VMSUMUHM(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, ppc_avr_t *c)
+void HELPER(VMSUMUHM)(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, ppc_avr_t *c)
 {
     uint32_t prod[8];
     int i;
@@ -1058,7 +1059,7 @@ void helper_VMSUMUHM(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, ppc_avr_t *c)
     }
 }
 
-void helper_VMSUMUHS(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a,
+void HELPER(VMSUMUHS)(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a,
                      ppc_avr_t *b, ppc_avr_t *c)
 {
     uint32_t prod[8];
@@ -1115,7 +1116,7 @@ VMUL(UW, u32, VsrW, VsrD, uint64_t)
 #undef VMUL_DO_ODD
 #undef VMUL
 
-void helper_XXPERMX(ppc_vsr_t *t, ppc_vsr_t *s0, ppc_vsr_t *s1, ppc_vsr_t *pcv,
+void HELPER(XXPERMX)(ppc_vsr_t *t, ppc_vsr_t *s0, ppc_vsr_t *s1, ppc_vsr_t *pcv,
                     target_ulong uim)
 {
     int i, idx;
@@ -1135,7 +1136,7 @@ void helper_XXPERMX(ppc_vsr_t *t, ppc_vsr_t *s0, ppc_vsr_t *s1, ppc_vsr_t *pcv,
     *t = tmp;
 }
 
-void helper_VDIVSQ(ppc_avr_t *t, ppc_avr_t *a, ppc_avr_t *b)
+void HELPER(VDIVSQ)(ppc_avr_t *t, ppc_avr_t *a, ppc_avr_t *b)
 {
     Int128 neg1 = int128_makes64(-1);
     Int128 int128_min = int128_make128(0, INT64_MIN);
@@ -1147,7 +1148,7 @@ void helper_VDIVSQ(ppc_avr_t *t, ppc_avr_t *a, ppc_avr_t *b)
     }
 }
 
-void helper_VDIVUQ(ppc_avr_t *t, ppc_avr_t *a, ppc_avr_t *b)
+void HELPER(VDIVUQ)(ppc_avr_t *t, ppc_avr_t *a, ppc_avr_t *b)
 {
     if (int128_nz(b->s128)) {
         t->s128 = int128_divu(a->s128, b->s128);
@@ -1156,7 +1157,7 @@ void helper_VDIVUQ(ppc_avr_t *t, ppc_avr_t *a, ppc_avr_t *b)
     }
 }
 
-void helper_VDIVESD(ppc_avr_t *t, ppc_avr_t *a, ppc_avr_t *b)
+void HELPER(VDIVESD)(ppc_avr_t *t, ppc_avr_t *a, ppc_avr_t *b)
 {
     int i;
     int64_t high;
@@ -1173,7 +1174,7 @@ void helper_VDIVESD(ppc_avr_t *t, ppc_avr_t *a, ppc_avr_t *b)
     }
 }
 
-void helper_VDIVEUD(ppc_avr_t *t, ppc_avr_t *a, ppc_avr_t *b)
+void HELPER(VDIVEUD)(ppc_avr_t *t, ppc_avr_t *a, ppc_avr_t *b)
 {
     int i;
     uint64_t high, low;
@@ -1189,7 +1190,7 @@ void helper_VDIVEUD(ppc_avr_t *t, ppc_avr_t *a, ppc_avr_t *b)
     }
 }
 
-void helper_VDIVESQ(ppc_avr_t *t, ppc_avr_t *a, ppc_avr_t *b)
+void HELPER(VDIVESQ)(ppc_avr_t *t, ppc_avr_t *a, ppc_avr_t *b)
 {
     Int128 high, low;
     Int128 int128_min = int128_make128(0, INT64_MIN);
@@ -1206,7 +1207,7 @@ void helper_VDIVESQ(ppc_avr_t *t, ppc_avr_t *a, ppc_avr_t *b)
     }
 }
 
-void helper_VDIVEUQ(ppc_avr_t *t, ppc_avr_t *a, ppc_avr_t *b)
+void HELPER(VDIVEUQ)(ppc_avr_t *t, ppc_avr_t *a, ppc_avr_t *b)
 {
     Int128 high, low;
 
@@ -1220,7 +1221,7 @@ void helper_VDIVEUQ(ppc_avr_t *t, ppc_avr_t *a, ppc_avr_t *b)
     }
 }
 
-void helper_VMODSQ(ppc_avr_t *t, ppc_avr_t *a, ppc_avr_t *b)
+void HELPER(VMODSQ)(ppc_avr_t *t, ppc_avr_t *a, ppc_avr_t *b)
 {
     Int128 neg1 = int128_makes64(-1);
     Int128 int128_min = int128_make128(0, INT64_MIN);
@@ -1232,7 +1233,7 @@ void helper_VMODSQ(ppc_avr_t *t, ppc_avr_t *a, ppc_avr_t *b)
     }
 }
 
-void helper_VMODUQ(ppc_avr_t *t, ppc_avr_t *a, ppc_avr_t *b)
+void HELPER(VMODUQ)(ppc_avr_t *t, ppc_avr_t *a, ppc_avr_t *b)
 {
     if (likely(int128_nz(b->s128))) {
         t->s128 = int128_remu(a->s128, b->s128);
@@ -1291,10 +1292,10 @@ static VpermFn *vperm_resolve(void)
     __builtin_cpu_init();
     return __builtin_cpu_supports("ssse3") ? (VpermFn *)vperm_ssse3 : (VpermFn *)vperm_generic;
 }
-void helper_VPERM(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, ppc_avr_t *c)
+void HELPER(VPERM)(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, ppc_avr_t *c)
     __attribute__((ifunc("vperm_resolve")));
 #else
-void helper_VPERM(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, ppc_avr_t *c)
+void HELPER(VPERM)(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, ppc_avr_t *c)
 {
     static int ssse3 = -1;
 
@@ -1310,13 +1311,13 @@ void helper_VPERM(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, ppc_avr_t *c)
 }
 #endif
 #else
-void helper_VPERM(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, ppc_avr_t *c)
+void HELPER(VPERM)(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, ppc_avr_t *c)
 {
     vperm_generic(r, a, b, c);
 }
 #endif
 
-void helper_VPERMR(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, ppc_avr_t *c)
+void HELPER(VPERMR)(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, ppc_avr_t *c)
 {
     ppc_avr_t result;
     int i;
@@ -1335,7 +1336,7 @@ void helper_VPERMR(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, ppc_avr_t *c)
 }
 
 #define XXGENPCV_BE_EXP(NAME, SZ) \
-void glue(helper_, glue(NAME, _be_exp))(ppc_vsr_t *t, ppc_vsr_t *b) \
+void HELPER(glue(NAME, _be_exp))(ppc_vsr_t *t, ppc_vsr_t *b)        \
 {                                                                   \
     ppc_vsr_t tmp;                                                  \
                                                                     \
@@ -1358,7 +1359,7 @@ void glue(helper_, glue(NAME, _be_exp))(ppc_vsr_t *t, ppc_vsr_t *b) \
 }
 
 #define XXGENPCV_BE_COMP(NAME, SZ) \
-void glue(helper_, glue(NAME, _be_comp))(ppc_vsr_t *t, ppc_vsr_t *b)\
+void HELPER(glue(NAME, _be_comp))(ppc_vsr_t *t, ppc_vsr_t *b)       \
 {                                                                   \
     ppc_vsr_t tmp = { .u64 = { 0, 0 } };                            \
                                                                     \
@@ -1377,7 +1378,7 @@ void glue(helper_, glue(NAME, _be_comp))(ppc_vsr_t *t, ppc_vsr_t *b)\
 }
 
 #define XXGENPCV_LE_EXP(NAME, SZ) \
-void glue(helper_, glue(NAME, _le_exp))(ppc_vsr_t *t, ppc_vsr_t *b) \
+void HELPER(glue(NAME, _le_exp))(ppc_vsr_t *t, ppc_vsr_t *b)        \
 {                                                                   \
     ppc_vsr_t tmp;                                                  \
                                                                     \
@@ -1402,7 +1403,7 @@ void glue(helper_, glue(NAME, _le_exp))(ppc_vsr_t *t, ppc_vsr_t *b) \
 }
 
 #define XXGENPCV_LE_COMP(NAME, SZ) \
-void glue(helper_, glue(NAME, _le_comp))(ppc_vsr_t *t, ppc_vsr_t *b)\
+void HELPER(glue(NAME, _le_comp))(ppc_vsr_t *t, ppc_vsr_t *b)       \
 {                                                                   \
     ppc_vsr_t tmp = { .u64 = { 0, 0 } };                            \
                                                                     \
@@ -1451,7 +1452,7 @@ XXGENPCV(XXGENPCVDM, 8)
 #define EXTRACT_BIT(avr, i, index) \
         (extract64((avr)->VsrD(i), 63 - index, 1))
 
-void helper_vbpermd(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
+void HELPER(vbpermd)(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
 {
     int i, j;
     ppc_avr_t result = { .u64 = { 0, 0 } };
@@ -1466,7 +1467,7 @@ void helper_vbpermd(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
     *r = result;
 }
 
-void helper_vbpermq(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
+void HELPER(vbpermq)(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
 {
     int i;
     uint64_t perm = 0;
@@ -1493,7 +1494,7 @@ void helper_vbpermq(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
  * There is no carry across the two doublewords, so their order does
  * not matter.  Nor is there partial overlap between registers.
  */
-void helper_vpmsumb(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
+void HELPER(vpmsumb)(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
 {
     for (int i = 0; i < 2; ++i) {
         uint64_t aa = a->u64[i], bb = b->u64[i];
@@ -1501,7 +1502,7 @@ void helper_vpmsumb(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
     }
 }
 
-void helper_vpmsumh(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
+void HELPER(vpmsumh)(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
 {
     for (int i = 0; i < 2; ++i) {
         uint64_t aa = a->u64[i], bb = b->u64[i];
@@ -1509,7 +1510,7 @@ void helper_vpmsumh(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
     }
 }
 
-void helper_vpmsumw(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
+void HELPER(vpmsumw)(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
 {
     for (int i = 0; i < 2; ++i) {
         uint64_t aa = a->u64[i], bb = b->u64[i];
@@ -1517,7 +1518,7 @@ void helper_vpmsumw(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
     }
 }
 
-void helper_VPMSUMD(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
+void HELPER(VPMSUMD)(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
 {
     Int128 e = clmul_64(a->u64[0], b->u64[0]);
     Int128 o = clmul_64(a->u64[1], b->u64[1]);
@@ -1552,7 +1553,7 @@ static void vsoft_vpkpx(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
 }
 
 #define VPK(suffix, from, to, cvt, dosat)                               \
-    static void vsoft_vpk##suffix(CPUPPCState *env, ppc_avr_t *r,       \
+    static void vsoft_VPK##suffix(CPUPPCState *env, ppc_avr_t *r,       \
                             ppc_avr_t *a, ppc_avr_t *b)                 \
     {                                                                   \
         int i;                                                          \
@@ -1571,18 +1572,18 @@ static void vsoft_vpkpx(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
         }                                                               \
     }
 #define I(x, y) (x)
-VPK(shss, s16, s8, cvtshsb, 1)
-VPK(shus, s16, u8, cvtshub, 1)
-VPK(swss, s32, s16, cvtswsh, 1)
-VPK(swus, s32, u16, cvtswuh, 1)
-VPK(sdss, s64, s32, cvtsdsw, 1)
-VPK(sdus, s64, u32, cvtsduw, 1)
-VPK(uhus, u16, u8, cvtuhub, 1)
-VPK(uwus, u32, u16, cvtuwuh, 1)
-VPK(udus, u64, u32, cvtuduw, 1)
-VPK(uhum, u16, u8, I, 0)
-VPK(uwum, u32, u16, I, 0)
-VPK(udum, u64, u32, I, 0)
+VPK(SHSS, s16, s8, cvtshsb, 1)
+VPK(SHUS, s16, u8, cvtshub, 1)
+VPK(SWSS, s32, s16, cvtswsh, 1)
+VPK(SWUS, s32, u16, cvtswuh, 1)
+VPK(SDSS, s64, s32, cvtsdsw, 1)
+VPK(SDUS, s64, u32, cvtsduw, 1)
+VPK(UHUS, u16, u8, cvtuhub, 1)
+VPK(UWUS, u32, u16, cvtuwuh, 1)
+VPK(UDUS, u64, u32, cvtuduw, 1)
+VPK(UHUM, u16, u8, I, 0)
+VPK(UWUM, u32, u16, I, 0)
+VPK(UDUM, u64, u32, I, 0)
 #undef I
 #undef VPK
 #undef PKBIG
@@ -1626,7 +1627,7 @@ static void vsoft_vrsqrtefp(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *b)
 }
 
 #define VRLMI(name, size, element, insert)                                  \
-void helper_##name(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, uint32_t desc) \
+void HELPER(name)(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, uint32_t desc)  \
 {                                                                           \
     int i;                                                                  \
     for (i = 0; i < ARRAY_SIZE(r->element); i++) {                          \
@@ -1653,7 +1654,7 @@ VRLMI(VRLWMI, 32, u32, 1);
 VRLMI(VRLDNM, 64, u64, 0);
 VRLMI(VRLWNM, 32, u32, 0);
 
-void helper_vexptefp(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *b)
+void HELPER(vexptefp)(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *b)
 {
     int i;
 
@@ -1662,7 +1663,7 @@ void helper_vexptefp(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *b)
     }
 }
 
-void helper_vlogefp(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *b)
+void HELPER(vlogefp)(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *b)
 {
     int i;
 
@@ -1672,7 +1673,7 @@ void helper_vlogefp(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *b)
 }
 
 #define VEXTU_X_DO(name, size, left)                            \
-target_ulong glue(helper_, name)(target_ulong a, ppc_avr_t *b)  \
+target_ulong HELPER(name)(target_ulong a, ppc_avr_t *b)         \
 {                                                               \
     int index = (a & 0xf) * 8;                                  \
     if (left) {                                                 \
@@ -1689,7 +1690,7 @@ VEXTU_X_DO(vextuhrx, 16, 0)
 VEXTU_X_DO(vextuwrx, 32, 0)
 #undef VEXTU_X_DO
 
-void helper_vslv(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
+void HELPER(vslv)(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
 {
     int i;
     unsigned int shift, bytes, size;
@@ -1703,7 +1704,7 @@ void helper_vslv(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
     }
 }
 
-void helper_vsrv(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
+void HELPER(vsrv)(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
 {
     int i;
     unsigned int shift, bytes;
@@ -1721,7 +1722,7 @@ void helper_vsrv(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
     }
 }
 
-void helper_vsldoi(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, uint32_t shift)
+void HELPER(vsldoi)(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, uint32_t shift)
 {
     int sh = shift & 0xf;
     int i;
@@ -1738,7 +1739,7 @@ void helper_vsldoi(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, uint32_t shift)
     *r = result;
 }
 
-void helper_vslo(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
+void HELPER(vslo)(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
 {
     int sh = (b->VsrB(0xf) >> 3) & 0xf;
 
@@ -1758,7 +1759,7 @@ void helper_vslo(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
 #endif
 
 #define VINSX(SUFFIX, TYPE) \
-void glue(glue(helper_VINS, SUFFIX), LX)(CPUPPCState *env, ppc_avr_t *t,       \
+void glue(glue(HELPER(VINS), SUFFIX), LX)(CPUPPCState *env, ppc_avr_t *t,      \
                                          uint64_t val, target_ulong index)     \
 {                                                                              \
     const int maxidx = ARRAY_SIZE(t->u8) - sizeof(TYPE);                       \
@@ -1782,7 +1783,7 @@ VINSX(D, uint64_t)
 #undef VINSX
 #if HOST_BIG_ENDIAN
 #define VEXTDVLX(NAME, SIZE) \
-void helper_##NAME(CPUPPCState *env, ppc_avr_t *t, ppc_avr_t *a, ppc_avr_t *b, \
+void HELPER(NAME)(CPUPPCState *env, ppc_avr_t *t, ppc_avr_t *a, ppc_avr_t *b,  \
                    target_ulong index)                                         \
 {                                                                              \
     const target_long idx = index;                                             \
@@ -1798,7 +1799,7 @@ void helper_##NAME(CPUPPCState *env, ppc_avr_t *t, ppc_avr_t *a, ppc_avr_t *b, \
 }
 #else
 #define VEXTDVLX(NAME, SIZE) \
-void helper_##NAME(CPUPPCState *env, ppc_avr_t *t, ppc_avr_t *a, ppc_avr_t *b, \
+void HELPER(NAME)(CPUPPCState *env, ppc_avr_t *t, ppc_avr_t *a, ppc_avr_t *b,  \
                    target_ulong index)                                         \
 {                                                                              \
     const target_long idx = index;                                             \
@@ -1821,7 +1822,7 @@ VEXTDVLX(VEXTDDVLX, 8)
 #undef VEXTDVLX
 #if HOST_BIG_ENDIAN
 #define VEXTRACT(suffix, element)                                            \
-    void helper_vextract##suffix(ppc_avr_t *r, ppc_avr_t *b, uint32_t index) \
+    void HELPER(vextract##suffix)(ppc_avr_t *r, ppc_avr_t *b, uint32_t index) \
     {                                                                        \
         uint32_t es = sizeof(r->element[0]);                                 \
         memmove(&r->u8[8 - es], &b->u8[index], es);                          \
@@ -1830,7 +1831,7 @@ VEXTDVLX(VEXTDDVLX, 8)
     }
 #else
 #define VEXTRACT(suffix, element)                                            \
-    void helper_vextract##suffix(ppc_avr_t *r, ppc_avr_t *b, uint32_t index) \
+    void HELPER(vextract##suffix)(ppc_avr_t *r, ppc_avr_t *b, uint32_t index) \
     {                                                                        \
         uint32_t es = sizeof(r->element[0]);                                 \
         uint32_t s = (16 - index) - es;                                      \
@@ -1846,7 +1847,7 @@ VEXTRACT(d, u64)
 #undef VEXTRACT
 
 #define VSTRI(NAME, ELEM, NUM_ELEMS, LEFT) \
-uint32_t helper_##NAME(ppc_avr_t *t, ppc_avr_t *b) \
+uint32_t HELPER(NAME)(ppc_avr_t *t, ppc_avr_t *b)  \
 {                                                   \
     int i, idx, crf = 0;                            \
                                                     \
@@ -1873,7 +1874,7 @@ VSTRI(VSTRIHL, H, 8, true)
 VSTRI(VSTRIHR, H, 8, false)
 #undef VSTRI
 
-void helper_XXEXTRACTUW(ppc_vsr_t *xt, ppc_vsr_t *xb, uint32_t index)
+void HELPER(XXEXTRACTUW)(ppc_vsr_t *xt, ppc_vsr_t *xb, uint32_t index)
 {
     ppc_vsr_t t = { };
     size_t es = sizeof(uint32_t);
@@ -1888,7 +1889,7 @@ void helper_XXEXTRACTUW(ppc_vsr_t *xt, ppc_vsr_t *xb, uint32_t index)
     *xt = t;
 }
 
-void helper_XXINSERTW(ppc_vsr_t *xt, ppc_vsr_t *xb, uint32_t index)
+void HELPER(XXINSERTW)(ppc_vsr_t *xt, ppc_vsr_t *xb, uint32_t index)
 {
     ppc_vsr_t t = *xt;
     size_t es = sizeof(uint32_t);
@@ -1902,7 +1903,7 @@ void helper_XXINSERTW(ppc_vsr_t *xt, ppc_vsr_t *xb, uint32_t index)
     *xt = t;
 }
 
-void helper_XXEVAL(ppc_avr_t *t, ppc_avr_t *a, ppc_avr_t *b, ppc_avr_t *c,
+void HELPER(XXEVAL)(ppc_avr_t *t, ppc_avr_t *a, ppc_avr_t *b, ppc_avr_t *c,
                    uint32_t desc)
 {
     /*
@@ -1944,7 +1945,7 @@ void helper_XXEVAL(ppc_avr_t *t, ppc_avr_t *a, ppc_avr_t *b, ppc_avr_t *c,
 }
 
 #define XXBLEND(name, sz) \
-void glue(helper_XXBLENDV, name)(ppc_avr_t *t, ppc_avr_t *a, ppc_avr_t *b,  \
+void glue(HELPER(XXBLENDV), name)(ppc_avr_t *t, ppc_avr_t *a, ppc_avr_t *b, \
                                  ppc_avr_t *c, uint32_t desc)               \
 {                                                                           \
     for (int i = 0; i < ARRAY_SIZE(t->glue(u, sz)); i++) {                  \
@@ -1958,7 +1959,7 @@ XXBLEND(W, 32)
 XXBLEND(D, 64)
 #undef XXBLEND
 
-void helper_vsro(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
+void HELPER(vsro)(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
 {
     int sh = (b->VsrB(0xf) >> 3) & 0xf;
 
@@ -1971,7 +1972,7 @@ void helper_vsro(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
 #endif
 }
 
-void helper_vsumsws(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
+void HELPER(vsumsws)(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
 {
     int64_t t;
     int i, upper;
@@ -1992,7 +1993,8 @@ void helper_vsumsws(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
     }
 }
 
-void helper_vsum2sws(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
+void HELPER(vsum2sws)(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a,
+                      ppc_avr_t *b)
 {
     int i, j, upper;
     ppc_avr_t result;
@@ -2015,7 +2017,8 @@ void helper_vsum2sws(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
     }
 }
 
-void helper_vsum4sbs(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
+void HELPER(vsum4sbs)(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a,
+                      ppc_avr_t *b)
 {
     int i, j;
     int sat = 0;
@@ -2034,7 +2037,8 @@ void helper_vsum4sbs(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
     }
 }
 
-void helper_vsum4shs(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
+void HELPER(vsum4shs)(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a,
+                      ppc_avr_t *b)
 {
     int sat = 0;
     int i;
@@ -2051,7 +2055,8 @@ void helper_vsum4shs(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
     }
 }
 
-void helper_vsum4ubs(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
+void HELPER(vsum4ubs)(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a,
+                      ppc_avr_t *b)
 {
     int i, j;
     int sat = 0;
@@ -2078,7 +2083,7 @@ void helper_vsum4ubs(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
 #define UPKLO 1
 #endif
 #define VUPKPX(suffix, hi)                                              \
-    void helper_vupk##suffix(ppc_avr_t *r, ppc_avr_t *b)                \
+    void HELPER(vupk##suffix)(ppc_avr_t *r, ppc_avr_t *b)               \
     {                                                                   \
         int i;                                                          \
         ppc_avr_t result;                                               \
@@ -2099,7 +2104,7 @@ VUPKPX(hpx, UPKHI)
 #undef VUPKPX
 
 #define VUPK(suffix, unpacked, packee, hi)                              \
-    void helper_vupk##suffix(ppc_avr_t *r, ppc_avr_t *b)                \
+    void HELPER(vupk##suffix)(ppc_avr_t *r, ppc_avr_t *b)               \
     {                                                                   \
         int i;                                                          \
         ppc_avr_t result;                                               \
@@ -2127,7 +2132,7 @@ VUPK(lsw, s64, s32, UPKLO)
 #undef UPKLO
 
 #define VGENERIC_DO(name, element)                                      \
-    void helper_v##name(ppc_avr_t *r, ppc_avr_t *b)                     \
+    void HELPER(v##name)(ppc_avr_t *r, ppc_avr_t *b)                    \
     {                                                                   \
         int i;                                                          \
                                                                         \
@@ -2177,24 +2182,24 @@ VGENERIC_DO(popcntd, u64)
 
 #undef VGENERIC_DO
 
-void helper_VADDUQM(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
+void HELPER(VADDUQM)(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
 {
     r->s128 = int128_add(a->s128, b->s128);
 }
 
-void helper_VADDEUQM(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, ppc_avr_t *c)
+void HELPER(VADDEUQM)(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, ppc_avr_t *c)
 {
     r->s128 = int128_add(int128_add(a->s128, b->s128),
                          int128_make64(int128_getlo(c->s128) & 1));
 }
 
-void helper_VADDCUQ(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
+void HELPER(VADDCUQ)(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
 {
     r->VsrD(1) = int128_ult(int128_not(a->s128), b->s128);
     r->VsrD(0) = 0;
 }
 
-void helper_VADDECUQ(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, ppc_avr_t *c)
+void HELPER(VADDECUQ)(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, ppc_avr_t *c)
 {
     bool carry_out = int128_ult(int128_not(a->s128), b->s128),
          carry_in = int128_getlo(c->s128) & 1;
@@ -2208,18 +2213,18 @@ void helper_VADDECUQ(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, ppc_avr_t *c)
     r->VsrD(1) = carry_out;
 }
 
-void helper_VSUBUQM(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
+void HELPER(VSUBUQM)(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
 {
     r->s128 = int128_sub(a->s128, b->s128);
 }
 
-void helper_VSUBEUQM(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, ppc_avr_t *c)
+void HELPER(VSUBEUQM)(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, ppc_avr_t *c)
 {
     r->s128 = int128_add(int128_add(a->s128, int128_not(b->s128)),
                          int128_make64(int128_getlo(c->s128) & 1));
 }
 
-void helper_VSUBCUQ(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
+void HELPER(VSUBCUQ)(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
 {
     Int128 tmp = int128_not(b->s128);
 
@@ -2228,7 +2233,7 @@ void helper_VSUBCUQ(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
     r->VsrD(0) = 0;
 }
 
-void helper_VSUBECUQ(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, ppc_avr_t *c)
+void HELPER(VSUBECUQ)(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, ppc_avr_t *c)
 {
     Int128 tmp = int128_not(b->s128);
     bool carry_out = int128_ult(int128_not(a->s128), tmp),
@@ -2412,7 +2417,7 @@ static void bcd_sub_mag(ppc_avr_t *t, ppc_avr_t *a, ppc_avr_t *b, int *invalid,
     *overflow = carry;
 }
 
-uint32_t helper_bcdadd(ppc_avr_t *r,  ppc_avr_t *a, ppc_avr_t *b, uint32_t ps)
+uint32_t HELPER(BCDADD)(ppc_avr_t *r,  ppc_avr_t *a, ppc_avr_t *b, uint32_t ps)
 {
 
     int sgna = bcd_get_sgn(a);
@@ -2459,7 +2464,7 @@ uint32_t helper_bcdadd(ppc_avr_t *r,  ppc_avr_t *a, ppc_avr_t *b, uint32_t ps)
     return cr;
 }
 
-uint32_t helper_bcdsub(ppc_avr_t *r,  ppc_avr_t *a, ppc_avr_t *b, uint32_t ps)
+uint32_t HELPER(BCDSUB)(ppc_avr_t *r,  ppc_avr_t *a, ppc_avr_t *b, uint32_t ps)
 {
     ppc_avr_t bcopy = *b;
     int sgnb = bcd_get_sgn(b);
@@ -2470,10 +2475,10 @@ uint32_t helper_bcdsub(ppc_avr_t *r,  ppc_avr_t *a, ppc_avr_t *b, uint32_t ps)
     }
     /* else invalid ... defer to bcdadd code for proper handling */
 
-    return helper_bcdadd(r, a, &bcopy, ps);
+    return HELPER(BCDADD)(r, a, &bcopy, ps);
 }
 
-uint32_t helper_bcdcfn(ppc_avr_t *r, ppc_avr_t *b, uint32_t ps)
+uint32_t HELPER(BCDCFN)(ppc_avr_t *r, ppc_avr_t *b, uint32_t ps)
 {
     int i;
     int cr = 0;
@@ -2509,7 +2514,7 @@ uint32_t helper_bcdcfn(ppc_avr_t *r, ppc_avr_t *b, uint32_t ps)
     return cr;
 }
 
-uint32_t helper_bcdctn(ppc_avr_t *r, ppc_avr_t *b, uint32_t ps)
+uint32_t HELPER(BCDCTN)(ppc_avr_t *r, ppc_avr_t *b, uint32_t ps)
 {
     int i;
     int cr = 0;
@@ -2543,7 +2548,7 @@ uint32_t helper_bcdctn(ppc_avr_t *r, ppc_avr_t *b, uint32_t ps)
     return cr;
 }
 
-uint32_t helper_bcdcfz(ppc_avr_t *r, ppc_avr_t *b, uint32_t ps)
+uint32_t HELPER(BCDCFZ)(ppc_avr_t *r, ppc_avr_t *b, uint32_t ps)
 {
     int i;
     int cr = 0;
@@ -2587,7 +2592,7 @@ uint32_t helper_bcdcfz(ppc_avr_t *r, ppc_avr_t *b, uint32_t ps)
     return cr;
 }
 
-uint32_t helper_bcdctz(ppc_avr_t *r, ppc_avr_t *b, uint32_t ps)
+uint32_t HELPER(BCDCTZ)(ppc_avr_t *r, ppc_avr_t *b, uint32_t ps)
 {
     int i;
     int cr = 0;
@@ -2646,7 +2651,7 @@ static inline int ucmp128(uint64_t alo, uint64_t ahi,
         (ahi > bhi ? 1 : -1);
 }
 
-uint32_t helper_bcdcfsq(ppc_avr_t *r, ppc_avr_t *b, uint32_t ps)
+uint32_t HELPER(BCDCFSQ)(ppc_avr_t *r, ppc_avr_t *b, uint32_t ps)
 {
     int i;
     int cr;
@@ -2704,7 +2709,7 @@ uint32_t helper_bcdcfsq(ppc_avr_t *r, ppc_avr_t *b, uint32_t ps)
     return cr;
 }
 
-uint32_t helper_bcdctsq(ppc_avr_t *r, ppc_avr_t *b, uint32_t ps)
+uint32_t HELPER(BCDCTSQ)(ppc_avr_t *r, ppc_avr_t *b, uint32_t ps)
 {
     uint8_t i;
     int cr;
@@ -2744,7 +2749,7 @@ uint32_t helper_bcdctsq(ppc_avr_t *r, ppc_avr_t *b, uint32_t ps)
     return cr;
 }
 
-uint32_t helper_bcdcpsgn(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, uint32_t ps)
+uint32_t HELPER(BCDCPSGN)(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, uint32_t ps)
 {
     int i;
     int invalid = 0;
@@ -2767,7 +2772,7 @@ uint32_t helper_bcdcpsgn(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, uint32_t ps)
     return bcd_cmp_zero(r);
 }
 
-uint32_t helper_bcdsetsgn(ppc_avr_t *r, ppc_avr_t *b, uint32_t ps)
+uint32_t HELPER(BCDSETSGN)(ppc_avr_t *r, ppc_avr_t *b, uint32_t ps)
 {
     int sgnb = bcd_get_sgn(b);
 
@@ -2781,7 +2786,7 @@ uint32_t helper_bcdsetsgn(ppc_avr_t *r, ppc_avr_t *b, uint32_t ps)
     return bcd_cmp_zero(r);
 }
 
-uint32_t helper_bcds(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, uint32_t ps)
+uint32_t HELPER(BCDS)(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, uint32_t ps)
 {
     int cr;
     int i = a->VsrSB(7);
@@ -2817,7 +2822,7 @@ uint32_t helper_bcds(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, uint32_t ps)
     return cr;
 }
 
-uint32_t helper_bcdus(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, uint32_t ps)
+uint32_t HELPER(BCDUS)(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, uint32_t ps)
 {
     int cr;
     int i;
@@ -2854,7 +2859,7 @@ uint32_t helper_bcdus(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, uint32_t ps)
     return cr;
 }
 
-uint32_t helper_bcdsr(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, uint32_t ps)
+uint32_t HELPER(BCDSR)(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, uint32_t ps)
 {
     int cr;
     int unused = 0;
@@ -2900,7 +2905,7 @@ uint32_t helper_bcdsr(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, uint32_t ps)
     return cr;
 }
 
-uint32_t helper_bcdtrunc(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, uint32_t ps)
+uint32_t HELPER(BCDTRUNC)(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, uint32_t ps)
 {
     uint64_t mask;
     uint32_t ox_flag = 0;
@@ -2933,7 +2938,8 @@ uint32_t helper_bcdtrunc(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, uint32_t ps)
     return bcd_cmp_zero(&ret) | ox_flag;
 }
 
-uint32_t helper_bcdutrunc(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, uint32_t ps)
+uint32_t HELPER(BCDUTRUNC)(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b,
+                           uint32_t ps)
 {
     int i;
     uint64_t mask;
@@ -2980,7 +2986,7 @@ uint32_t helper_bcdutrunc(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, uint32_t ps)
     return ox_flag | CRF_GT;
 }
 
-void helper_vsbox(ppc_avr_t *r, ppc_avr_t *a)
+void HELPER(vsbox)(ppc_avr_t *r, ppc_avr_t *a)
 {
     int i;
     VECTOR_FOR_INORDER_I(i, u8) {
@@ -2988,7 +2994,7 @@ void helper_vsbox(ppc_avr_t *r, ppc_avr_t *a)
     }
 }
 
-void helper_vcipher(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
+void HELPER(vcipher)(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
 {
     AESState *ad = (AESState *)r;
     AESState *st = (AESState *)a;
@@ -2997,12 +3003,12 @@ void helper_vcipher(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
     aesenc_SB_SR_MC_AK(ad, st, rk, true);
 }
 
-void helper_vcipherlast(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
+void HELPER(vcipherlast)(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
 {
     aesenc_SB_SR_AK((AESState *)r, (AESState *)a, (AESState *)b, true);
 }
 
-void helper_vncipher(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
+void HELPER(vncipher)(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
 {
     AESState *ad = (AESState *)r;
     AESState *st = (AESState *)a;
@@ -3011,12 +3017,12 @@ void helper_vncipher(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
     aesdec_ISB_ISR_AK_IMC(ad, st, rk, true);
 }
 
-void helper_vncipherlast(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
+void HELPER(vncipherlast)(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)
 {
     aesdec_ISB_ISR_AK((AESState *)r, (AESState *)a, (AESState *)b, true);
 }
 
-void helper_vshasigmaw(ppc_avr_t *r,  ppc_avr_t *a, uint32_t st_six)
+void HELPER(vshasigmaw)(ppc_avr_t *r,  ppc_avr_t *a, uint32_t st_six)
 {
     int st = (st_six & 0x10) != 0;
     int six = st_six & 0xF;
@@ -3047,7 +3053,7 @@ void helper_vshasigmaw(ppc_avr_t *r,  ppc_avr_t *a, uint32_t st_six)
     }
 }
 
-void helper_vshasigmad(ppc_avr_t *r,  ppc_avr_t *a, uint32_t st_six)
+void HELPER(vshasigmad)(ppc_avr_t *r,  ppc_avr_t *a, uint32_t st_six)
 {
     int st = (st_six & 0x10) != 0;
     int six = st_six & 0xF;
@@ -3078,7 +3084,7 @@ void helper_vshasigmad(ppc_avr_t *r,  ppc_avr_t *a, uint32_t st_six)
     }
 }
 
-void helper_vpermxor(ppc_avr_t *r,  ppc_avr_t *a, ppc_avr_t *b, ppc_avr_t *c)
+void HELPER(vpermxor)(ppc_avr_t *r,  ppc_avr_t *a, ppc_avr_t *b, ppc_avr_t *c)
 {
     ppc_avr_t result;
     int i;
@@ -3114,7 +3120,7 @@ static inline uint32_t word_reverse(uint32_t val)
 }
 
 #define MASKBITS 16 /* Random value - to be fixed (implementation dependent) */
-target_ulong helper_brinc(target_ulong arg1, target_ulong arg2)
+target_ulong HELPER(brinc)(target_ulong arg1, target_ulong arg2)
 {
     uint32_t a, b, d, mask;
 
@@ -3125,7 +3131,7 @@ target_ulong helper_brinc(target_ulong arg1, target_ulong arg2)
     return (arg1 & ~mask) | (d & b);
 }
 
-uint32_t helper_cntlsw32(uint32_t val)
+uint32_t HELPER(cntlsw32)(uint32_t val)
 {
     if (val & 0x80000000) {
         return clz32(~val);
@@ -3134,13 +3140,13 @@ uint32_t helper_cntlsw32(uint32_t val)
     }
 }
 
-uint32_t helper_cntlzw32(uint32_t val)
+uint32_t HELPER(cntlzw32)(uint32_t val)
 {
     return clz32(val);
 }
 
 /* 440 specific */
-target_ulong helper_dlmzb(CPUPPCState *env, target_ulong high,
+target_ulong HELPER(dlmzb)(CPUPPCState *env, target_ulong high,
                           target_ulong low, uint32_t update_Rc)
 {
     target_ulong mask;

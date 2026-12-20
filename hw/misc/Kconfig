@@ -91,17 +91,50 @@ config IVSHMEM_FLAT_DEVICE
 config ECCMEMCTL
     bool
 
-config IMX
+config IMX_CCM
     bool
-    select PTIMER
-    select SSI
-    select USB_EHCI_SYSBUS
+
+config IMX_RNG
+    bool
+
+config FSL_IMX25_CCM
+    bool
+    select IMX_CCM
+
+config FSL_IMX31_CCM
+    bool
+    select IMX_CCM
+
+config FSL_IMX6_CCM
+    bool
+    select IMX_CCM
+
+config FSL_IMX6_SRC
+    bool
+
+config FSL_IMX6UL_CCM
+    bool
+    select IMX_CCM
+
+config FSL_IMX7_CCM
+    bool
+    select IMX_CCM
+
+config FSL_IMX7_GPR
+    bool
+
+config FSL_IMX7_SNVS
+    bool
+
+config FSL_IMX7_SRC
+    bool
 
 config FSL_IMX8MP_ANALOG
     bool
 
 config FSL_IMX8MP_CCM
     bool
+    select IMX_CCM
 
 config STM32_RCC
     bool
@@ -136,14 +169,6 @@ config RISCV_MIPS_CPC
 
 config RISCV_MIPS_CPS
     bool
-
-config MIPS_BOSTON_AIA
-    bool
-    default y
-    depends on RISCV64
-    select RISCV_MIPS_CMGCR
-    select RISCV_MIPS_CPC
-    select RISCV_MIPS_CPS
 
 config MPS2_FPGAIO
     bool
@@ -264,6 +289,21 @@ config IOSB
 config XLNX_VERSAL_TRNG
     bool
 
+config XLNX_ZYNQ_DDRC
+    bool
+
+config AXIADO_CLK
+    bool
+
+config K230_DECOMP_GZIP
+    bool
+
+config SOPHGO_CV1800B_CLK
+    bool
+
+
+config QCOM_QDSP6SS_CLK
+    bool
 
 config CELERITAS_NET
     bool

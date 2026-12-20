@@ -254,6 +254,9 @@ for d, _, fs in sorted(os.walk(out), key=lambda x: -x[0].count('/')):
 
 for rel, old, new in FIXUPS:
     p = os.path.join(out, rel)
+    if not os.path.exists(p):
+        log.append(f'{rel}: fixup skipped, file not in this release')
+        continue
     text = open(p).read()
     if old not in text:
         sys.exit(f'fixup does not apply: {rel}: {old!r}')

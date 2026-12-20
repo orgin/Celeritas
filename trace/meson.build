@@ -1,6 +1,9 @@
 # Celeritas: entries for files that are not part of Celeritas were
-# removed by tools/trim.py (2026-11-28); see TRIM.log.
-system_ss.add(files('control-target.c', 'trace-hmp-cmds.c'))
+# removed by tools/trim.py (2026-12-20); see TRIM.log.
+system_ss.add(files('control-target.c'))
+if have_hmp
+  system_ss.add(files('trace-hmp-cmds.c'))
+endif
 trace_rs_targets = []
 trace_events_files = []
 foreach item : [ '.' ] + trace_events_subdirs + qapi_trace_events

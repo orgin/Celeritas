@@ -322,10 +322,11 @@ static int gmap(CPUState *cpu, uint32_t va, size_t len, bool is_write, GMap *m)
         if (!celeritas_guest_can_access(cpu, va, l, is_write)) {
             goto fail;
         }
-        hwaddr pa = cpu_get_phys_page_debug(cpu, va - off);
-        if (pa == -1) {
+        TranslateForDebugResult tr;
+        if (!cpu_translate_for_debug(cpu, va - off, &tr)) {
             goto fail;
         }
+        hwaddr pa = tr.physaddr;
         hwaddr ml = l;
         void *p = address_space_map(cpu->as, pa + off, &ml, is_write, MEMTXATTRS_UNSPECIFIED);
         if (p == NULL || ml < l) {

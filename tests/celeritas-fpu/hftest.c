@@ -207,65 +207,65 @@ static void reference(CPUPPCState *env, int op, uint64_t a, uint64_t b,
     uint64_t r;
     bool fprf = true;
 
-    helper_reset_fpstatus(env);
+    HELPER(reset_fpstatus)(env);
     switch (op) {
-    case O_ADD: r = helper_FADD(env, a, b); break;
-    case O_ADDS: r = helper_FADDS(env, a, b); break;
-    case O_SUB: r = helper_FSUB(env, a, b); break;
-    case O_SUBS: r = helper_FSUBS(env, a, b); break;
-    case O_MUL: r = helper_FMUL(env, a, b); break;
-    case O_MULS: r = helper_FMULS(env, a, b); break;
-    case O_DIV: r = helper_FDIV(env, a, b); break;
-    case O_DIVS: r = helper_FDIVS(env, a, b); break;
-    case O_MADD: r = helper_FMADD(env, a, b, c); break;
-    case O_MADDS: r = helper_FMADDS(env, a, b, c); break;
-    case O_MSUB: r = helper_FMSUB(env, a, b, c); break;
-    case O_MSUBS: r = helper_FMSUBS(env, a, b, c); break;
-    case O_NMADD: r = helper_FNMADD(env, a, b, c); break;
-    case O_NMADDS: r = helper_FNMADDS(env, a, b, c); break;
-    case O_NMSUB: r = helper_FNMSUB(env, a, b, c); break;
-    case O_NMSUBS: r = helper_FNMSUBS(env, a, b, c); break;
-    case O_FRSP: r = helper_FRSP(env, a); break;
-    case O_FCTIW: r = helper_FCTIW(env, a); fprf = false; break;
-    case O_FCTIWZ: r = helper_FCTIWZ(env, a); fprf = false; break;
+    case O_ADD: r = HELPER(FADD)(env, a, b); break;
+    case O_ADDS: r = HELPER(FADDS)(env, a, b); break;
+    case O_SUB: r = HELPER(FSUB)(env, a, b); break;
+    case O_SUBS: r = HELPER(FSUBS)(env, a, b); break;
+    case O_MUL: r = HELPER(FMUL)(env, a, b); break;
+    case O_MULS: r = HELPER(FMULS)(env, a, b); break;
+    case O_DIV: r = HELPER(FDIV)(env, a, b); break;
+    case O_DIVS: r = HELPER(FDIVS)(env, a, b); break;
+    case O_MADD: r = HELPER(FMADD)(env, a, b, c); break;
+    case O_MADDS: r = HELPER(FMADDS)(env, a, b, c); break;
+    case O_MSUB: r = HELPER(FMSUB)(env, a, b, c); break;
+    case O_MSUBS: r = HELPER(FMSUBS)(env, a, b, c); break;
+    case O_NMADD: r = HELPER(FNMADD)(env, a, b, c); break;
+    case O_NMADDS: r = HELPER(FNMADDS)(env, a, b, c); break;
+    case O_NMSUB: r = HELPER(FNMSUB)(env, a, b, c); break;
+    case O_NMSUBS: r = HELPER(FNMSUBS)(env, a, b, c); break;
+    case O_FRSP: r = HELPER(FRSP)(env, a); break;
+    case O_FCTIW: r = HELPER(FCTIW)(env, a); fprf = false; break;
+    case O_FCTIWZ: r = HELPER(FCTIWZ)(env, a); fprf = false; break;
     case O_FCMPU:
-        helper_FCMPU(env, a, b, BF);
-        helper_float_check_status(env);
+        HELPER(FCMPU)(env, a, b, BF);
+        HELPER(float_check_status)(env);
         return;
     default:
         abort();
     }
     *cpu_fpr_ptr(env, FRT) = r;
     if (fprf) {
-        helper_compute_fprf_float64(env, r);
+        HELPER(compute_fprf_float64)(env, r);
     }
-    helper_float_check_status(env);
+    HELPER(float_check_status)(env);
 }
 
 static void hardfloat(CPUPPCState *env, int op, uint64_t a, uint64_t b,
                       uint64_t c)
 {
     switch (op) {
-    case O_ADD: helper_HF_FADD(env, a, b, FRT); break;
-    case O_ADDS: helper_HF_FADDS(env, a, b, FRT); break;
-    case O_SUB: helper_HF_FSUB(env, a, b, FRT); break;
-    case O_SUBS: helper_HF_FSUBS(env, a, b, FRT); break;
-    case O_MUL: helper_HF_FMUL(env, a, b, FRT); break;
-    case O_MULS: helper_HF_FMULS(env, a, b, FRT); break;
-    case O_DIV: helper_HF_FDIV(env, a, b, FRT); break;
-    case O_DIVS: helper_HF_FDIVS(env, a, b, FRT); break;
-    case O_MADD: helper_HF_FMADD(env, a, b, c, FRT); break;
-    case O_MADDS: helper_HF_FMADDS(env, a, b, c, FRT); break;
-    case O_MSUB: helper_HF_FMSUB(env, a, b, c, FRT); break;
-    case O_MSUBS: helper_HF_FMSUBS(env, a, b, c, FRT); break;
-    case O_NMADD: helper_HF_FNMADD(env, a, b, c, FRT); break;
-    case O_NMADDS: helper_HF_FNMADDS(env, a, b, c, FRT); break;
-    case O_NMSUB: helper_HF_FNMSUB(env, a, b, c, FRT); break;
-    case O_NMSUBS: helper_HF_FNMSUBS(env, a, b, c, FRT); break;
-    case O_FRSP: helper_HF_FRSP(env, a, FRT); break;
-    case O_FCTIW: helper_HF_FCTIW(env, a, FRT); break;
-    case O_FCTIWZ: helper_HF_FCTIWZ(env, a, FRT); break;
-    case O_FCMPU: helper_HF_FCMPU(env, a, b, BF); break;
+    case O_ADD: HELPER(HF_FADD)(env, a, b, FRT); break;
+    case O_ADDS: HELPER(HF_FADDS)(env, a, b, FRT); break;
+    case O_SUB: HELPER(HF_FSUB)(env, a, b, FRT); break;
+    case O_SUBS: HELPER(HF_FSUBS)(env, a, b, FRT); break;
+    case O_MUL: HELPER(HF_FMUL)(env, a, b, FRT); break;
+    case O_MULS: HELPER(HF_FMULS)(env, a, b, FRT); break;
+    case O_DIV: HELPER(HF_FDIV)(env, a, b, FRT); break;
+    case O_DIVS: HELPER(HF_FDIVS)(env, a, b, FRT); break;
+    case O_MADD: HELPER(HF_FMADD)(env, a, b, c, FRT); break;
+    case O_MADDS: HELPER(HF_FMADDS)(env, a, b, c, FRT); break;
+    case O_MSUB: HELPER(HF_FMSUB)(env, a, b, c, FRT); break;
+    case O_MSUBS: HELPER(HF_FMSUBS)(env, a, b, c, FRT); break;
+    case O_NMADD: HELPER(HF_FNMADD)(env, a, b, c, FRT); break;
+    case O_NMADDS: HELPER(HF_FNMADDS)(env, a, b, c, FRT); break;
+    case O_NMSUB: HELPER(HF_FNMSUB)(env, a, b, c, FRT); break;
+    case O_NMSUBS: HELPER(HF_FNMSUBS)(env, a, b, c, FRT); break;
+    case O_FRSP: HELPER(HF_FRSP)(env, a, FRT); break;
+    case O_FCTIW: HELPER(HF_FCTIW)(env, a, FRT); break;
+    case O_FCTIWZ: HELPER(HF_FCTIWZ)(env, a, FRT); break;
+    case O_FCMPU: HELPER(HF_FCMPU)(env, a, b, BF); break;
     default:
         abort();
     }
