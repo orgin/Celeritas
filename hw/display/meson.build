@@ -1,5 +1,5 @@
 # Celeritas: entries for files that are not part of Celeritas were
-# removed by tools/trim.py (2026-11-28); see TRIM.log.
+# removed by tools/trim.py (2026-12-20); see TRIM.log.
 hw_display_modules = {}
 
 system_ss.add(when: 'CONFIG_DDC', if_true: files('i2c-ddc.c'))
@@ -42,6 +42,7 @@ if config_all_devices.has_key('CONFIG_VIRTIO_GPU')
   if host_os == 'linux'
     virtio_gpu_ss.add(files('virtio-gpu-udmabuf.c'))
   else
+    virtio_gpu_ss.add(files('virtio-gpu-udmabuf-stubs.c'))
   endif
   hw_display_modules += {'virtio-gpu': virtio_gpu_ss}
 

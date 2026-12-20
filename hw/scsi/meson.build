@@ -1,5 +1,5 @@
 # Celeritas: entries for files that are not part of Celeritas were
-# removed by tools/trim.py (2026-11-28); see TRIM.log.
+# removed by tools/trim.py (2026-12-20); see TRIM.log.
 scsi_ss = ss.source_set()
 specific_scsi_ss = ss.source_set()
 virtio_scsi_ss = ss.source_set()

@@ -1,5 +1,5 @@
 # Celeritas: entries for files that are not part of Celeritas were
-# removed by tools/trim.py (2026-11-28); see TRIM.log.
+# removed by tools/trim.py (2026-12-20); see TRIM.log.
 fs_ss = ss.source_set()
 fs_ss.add(files(
   '9p-local.c',
@@ -16,6 +16,7 @@ fs_ss.add(files(
   'coxattr.c',
 ))
 if host_os == 'darwin'
+  fs_ss.add(files('9p-util-darwin.c'))
 elif host_os == 'freebsd'
 elif host_os == 'linux'
   fs_ss.add(files('9p-util-linux.c'))

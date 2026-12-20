@@ -1,5 +1,5 @@
 # Celeritas: entries for files that are not part of Celeritas were
-# removed by tools/trim.py (2026-11-28); see TRIM.log.
+# removed by tools/trim.py (2026-12-20); see TRIM.log.
 util_ss.add(files('osdep.c', 'cutils.c', 'unicode.c', 'qemu-timer-common.c'))
 util_ss.add(files('thread-context.c'), numa)
 if host_os != 'windows'
@@ -22,6 +22,10 @@ if host_os != 'windows'
   util_ss.add(files('memfd.c'))
   util_ss.add(files('drm.c'))
 else
+  util_ss.add(files('aio-win32.c'))
+  util_ss.add(files('event_notifier-win32.c'))
+  util_ss.add(files('oslib-win32.c'))
+  util_ss.add(files('qemu-thread-win32.c'))
   util_ss.add(winmm, pathcch, synchronization)
 endif
 if glib_has_gslice
@@ -98,6 +102,7 @@ if have_block
   if config_host_data.get('CONFIG_INOTIFY1')
     util_ss.add(files('filemonitor-inotify.c'), inotify)
   else
+    util_ss.add(files('filemonitor-stub.c'))
   endif
   if host_os == 'linux'
     util_ss.add(files('vhost-user-server.c'), vhost_user)

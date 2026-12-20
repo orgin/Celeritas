@@ -1,4 +1,4 @@
-# tools/trim.py, 2026-11-28: edits made to upstream files
+# tools/trim.py, 2026-12-20: edits made to upstream files
 hw/i386/kvm/meson.build: dropped 'clock.c'
 hw/i386/kvm/meson.build: dropped empty statement
 hw/i386/kvm/meson.build: dropped 'apic.c'
@@ -205,8 +205,6 @@ hw/block/meson.build: dropped empty statement
 hw/block/meson.build: dropped 'virtio-blk-common.c'
 hw/block/meson.build: dropped empty statement
 hw/block/meson.build: dropped subdir(dataplane)
-hw/9pfs/meson.build: dropped '9p-util-darwin.c'
-hw/9pfs/meson.build: dropped empty statement
 hw/9pfs/meson.build: dropped '9p-util-freebsd.c'
 hw/9pfs/meson.build: dropped empty statement
 hw/9pfs/meson.build: dropped 'xen-9p-backend.c'
@@ -332,8 +330,6 @@ hw/i386/meson.build: dropped 'tdvf-hob.c'
 hw/i386/meson.build: dropped empty statement
 hw/i386/meson.build: dropped subdir(xen)
 hw/core/meson.build: dropped 'loader-fit.c'
-hw/core/meson.build: dropped empty statement
-hw/core/meson.build: dropped 'or-irq.c'
 hw/core/meson.build: dropped empty statement
 hw/core/meson.build: dropped 'platform-bus.c'
 hw/core/meson.build: dropped empty statement
@@ -532,8 +528,6 @@ hw/display/meson.build: dropped 'apple-gfx-pci.m'
 hw/display/meson.build: dropped empty statement
 hw/display/meson.build: dropped 'apple-gfx.m'
 hw/display/meson.build: dropped 'apple-gfx-mmio.m'
-hw/display/meson.build: dropped empty statement
-hw/display/meson.build: dropped 'virtio-gpu-udmabuf-stubs.c'
 hw/display/meson.build: dropped empty statement
 hw/display/meson.build: dropped 'vhost-user-gpu.c'
 hw/display/meson.build: dropped empty statement
@@ -1564,9 +1558,6 @@ target/loongarch/meson.build: dropped subdir(kvm)
 accel/tcg/meson.build: dropped 'user-exec.c'
 accel/tcg/meson.build: dropped 'user-exec-stub.c'
 accel/tcg/meson.build: dropped empty statement
-block/meson.build: dropped 'file-win32.c'
-block/meson.build: dropped 'win32-aio.c'
-block/meson.build: dropped empty statement
 block/meson.build: dropped 'iscsi-opts.c'
 block/meson.build: dropped empty statement
 block/meson.build: dropped 'linux-aio.c'
@@ -1599,30 +1590,6 @@ migration/meson.build: dropped empty statement
 migration/meson.build: dropped 'multifd-qatzip.c'
 migration/meson.build: dropped empty statement
 migration/meson.build: dropped 'vfio.c'
-crypto/meson.build: dropped 'hash-nettle.c'
-crypto/meson.build: dropped 'hmac-nettle.c'
-crypto/meson.build: dropped 'pbkdf-nettle.c'
-crypto/meson.build: dropped empty statement
-crypto/meson.build: dropped 'hash-gcrypt.c'
-crypto/meson.build: dropped 'hmac-gcrypt.c'
-crypto/meson.build: dropped 'pbkdf-gcrypt.c'
-crypto/meson.build: dropped empty statement
-crypto/meson.build: dropped 'hash-glib.c'
-crypto/meson.build: dropped 'hmac-glib.c'
-crypto/meson.build: dropped 'pbkdf-stub.c'
-crypto/meson.build: dropped empty statement
-crypto/meson.build: dropped 'afalg.c'
-crypto/meson.build: dropped 'cipher-afalg.c'
-crypto/meson.build: dropped 'hash-afalg.c'
-crypto/meson.build: dropped empty statement
-crypto/meson.build: dropped 'random-gcrypt.c'
-crypto/meson.build: dropped empty statement
-crypto/meson.build: dropped 'random-none.c'
-crypto/meson.build: dropped empty statement
-crypto/meson.build: dropped 'random-platform.c'
-crypto/meson.build: dropped empty statement
-scsi/meson.build: dropped 'pr-manager-stub.c'
-scsi/meson.build: dropped empty statement
 stubs/meson.build: dropped 'linux-aio.c'
 stubs/meson.build: dropped empty statement
 stubs/meson.build: dropped 'cpu-synchronize-state.c'
@@ -1700,14 +1667,6 @@ hw/meson.build: dropped subdir(ufs)
 hw/meson.build: dropped subdir(vfio-user)
 hw/meson.build: dropped subdir(vmapple)
 hw/meson.build: dropped subdir(fsi)
-util/meson.build: dropped 'aio-win32.c'
-util/meson.build: dropped empty statement
-util/meson.build: dropped 'event_notifier-win32.c'
-util/meson.build: dropped empty statement
-util/meson.build: dropped 'oslib-win32.c'
-util/meson.build: dropped empty statement
-util/meson.build: dropped 'qemu-thread-win32.c'
-util/meson.build: dropped empty statement
 util/meson.build: dropped 'fdmon-io_uring.c'
 util/meson.build: dropped empty statement
 util/meson.build: dropped 'qtree.c'
@@ -1716,11 +1675,8 @@ util/meson.build: dropped 'sys_membarrier.c'
 util/meson.build: dropped empty statement
 util/meson.build: dropped 'selfmap.c'
 util/meson.build: dropped empty statement
-util/meson.build: dropped 'filemonitor-stub.c'
-util/meson.build: dropped empty statement
 util/meson.build: dropped 's390x_pci_mmio.c'
 util/meson.build: dropped empty statement
-plugins/meson.build: dropped 'win32_linker.c'
 plugins/meson.build: dropped 'user.c'
 plugins/meson.build: dropped 'api-user.c'
 plugins/meson.build: dropped empty statement
@@ -1743,13 +1699,9 @@ replay/meson.build: dropped 'stubs-system.c'
 ui/meson.build: dropped 'console-vc-stubs.c'
 ui/meson.build: dropped 'vdagent.c'
 ui/meson.build: dropped empty statement
-ui/meson.build: dropped 'cocoa.m'
-ui/meson.build: dropped empty statement
 ui/meson.build: dropped 'vnc-auth-sasl.c'
 ui/meson.build: dropped empty statement
 ui/meson.build: dropped 'vnc-stubs.c'
-ui/meson.build: dropped empty statement
-ui/meson.build: dropped 'win32-kbd-hook.c'
 ui/meson.build: dropped empty statement
 ui/meson.build: dropped 'gtk-clipboard.c'
 ui/meson.build: dropped empty statement
@@ -1804,7 +1756,6 @@ pc-bios/meson.build: dropped 'efi-ne2k_pci.rom'
 pc-bios/meson.build: dropped 'efi-pcnet.rom'
 pc-bios/meson.build: dropped 'efi-virtio.rom'
 pc-bios/meson.build: dropped 'efi-vmxnet3.rom'
-pc-bios/meson.build: dropped 'qemu-nsis.bmp'
 pc-bios/meson.build: dropped 'multiboot_dma.bin'
 pc-bios/meson.build: dropped 'linuxboot_dma.bin'
 pc-bios/meson.build: dropped 'kvmvapic.bin'
@@ -1847,23 +1798,13 @@ disas/meson.build: dropped 'sparc.c'
 disas/meson.build: dropped empty statement
 disas/meson.build: dropped 'xtensa.c'
 disas/meson.build: dropped empty statement
-disas/meson.build: dropped 'capstone.c'
-disas/meson.build: dropped empty statement
-chardev/meson.build: dropped 'char-console.c'
-chardev/meson.build: dropped 'char-win-stdio.c'
-chardev/meson.build: dropped 'char-win.c'
-chardev/meson.build: dropped empty statement
 chardev/meson.build: dropped 'baum.c'
 chardev/meson.build: dropped empty statement
 chardev/meson.build: dropped 'spice.c'
 chardev/meson.build: dropped empty statement
 ebpf/meson.build: dropped 'ebpf.c'
 ebpf/meson.build: dropped 'ebpf_rss.c'
-audio/meson.build: dropped 'coreaudio.m'
-audio/meson.build: dropped 'dsoundaudio.c'
-audio/meson.build: dropped 'audio_win_int.c'
 audio/meson.build: dropped 'jackaudio.c'
-audio/meson.build: dropped 'pwaudio.c'
 audio/meson.build: dropped 'spiceaudio.c'
 target/Kconfig: dropped source alpha/Kconfig
 target/Kconfig: dropped source arm/Kconfig
@@ -1907,9 +1848,6 @@ net/meson.build: dropped empty statement
 net/meson.build: dropped 'af-xdp.c'
 net/meson.build: dropped empty statement
 net/meson.build: dropped 'vhost-user.c'
-net/meson.build: dropped 'tap-win32.c'
-net/meson.build: dropped empty statement
-net/meson.build: dropped 'tap-bsd.c'
 net/meson.build: dropped 'tap-solaris.c'
 net/meson.build: dropped 'tap-stub.c'
 net/meson.build: dropped 'vhost-vdpa.c'
@@ -1933,7 +1871,6 @@ accel/meson.build: dropped subdir(mshv)
 accel/meson.build: dropped subdir(nitro)
 Kconfig: dropped source rust/Kconfig
 meson.build: dropped 'rust'
-meson.build: dropped 'pc-bios/qemu-nsis.ico'
 meson.build: dropped 'linux-user'
 meson.build: dropped 'bsd-user'
 meson.build: dropped 'accel/hvf'
@@ -1977,8 +1914,6 @@ meson.build: dropped 'target/s390x'
 meson.build: dropped 'target/s390x/kvm'
 meson.build: dropped 'target/sparc'
 meson.build: dropped 'module-common.c'
-meson.build: dropped 'os-win32.c'
-meson.build: dropped empty statement
 meson.build: dropped 'os-wasm.c'
 meson.build: dropped empty statement
 meson.build: dropped subdir(contrib/plugins)
@@ -2009,7 +1944,6 @@ meson.build: dropped subdir(tools)
 meson.build: dropped subdir(docs)
 meson.build: dropped subdir(tests)
 meson.build: dropped subdir(po)
-meson.build: dropped 'qemu.nsi'
 hw/i386/meson.build: fixup 'i386_ss.add_all(xenpv_ss)' -> ''
 meson.build: fixup "summary_info += {'sphinx-build':      sphinx_build}" -> ''
 meson.build: fixup "subdir('pc-bios')" -> "subdir('pc-bios')\nbuild_docs = false  # Celeritas: docs/ is not part of Celeritas"

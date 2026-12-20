@@ -1,5 +1,5 @@
 # Celeritas: entries for files that are not part of Celeritas were
-# removed by tools/trim.py (2026-11-28); see TRIM.log.
+# removed by tools/trim.py (2026-12-20); see TRIM.log.
 acpi_ss = ss.source_set()
 acpi_ss.add(files(
   'aml-build.c',

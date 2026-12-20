@@ -1,5 +1,5 @@
 # Celeritas: entries for files that are not part of Celeritas were
-# removed by tools/trim.py (2026-11-28); see TRIM.log.
+# removed by tools/trim.py (2026-12-20); see TRIM.log.
 roms = []
 if unpack_edk2_blobs
   fds = [
@@ -34,6 +34,7 @@ blobs = [
   'efi-e1000.rom',
   'efi-rtl8139.rom',
   'efi-e1000e.rom',
+  'qemu-nsis.bmp',
   'u-boot-sam460.bin',
   'vof.bin',
   'vof-nvram.bin',

@@ -1,5 +1,5 @@
 # Celeritas: entries for files that are not part of Celeritas were
-# removed by tools/trim.py (2026-11-28); see TRIM.log.
+# removed by tools/trim.py (2026-12-20); see TRIM.log.
 chardev_ss.add(files(
   'char-fe.c',
   'char-file.c',
@@ -16,6 +16,11 @@ chardev_ss.add(files(
   'char.c',
 ))
 if host_os == 'windows'
+  chardev_ss.add(files(
+    'char-console.c',
+    'char-win-stdio.c',
+    'char-win.c',
+  ))
 else
   chardev_ss.add(files(
       'char-fd.c',

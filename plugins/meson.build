@@ -1,5 +1,5 @@
 # Celeritas: entries for files that are not part of Celeritas were
-# removed by tools/trim.py (2026-11-28); see TRIM.log.
+# removed by tools/trim.py (2026-12-20); see TRIM.log.
 if not get_option('plugins')
   subdir_done()
 endif
@@ -70,7 +70,7 @@ if host_os == 'windows'
 endif
 
 if host_os == 'windows'
-  plugins_deps = declare_dependency(sources: [files()],
+  plugins_deps = declare_dependency(sources: [files('win32_linker.c')],
                                     include_directories: '../include/plugins',
                                     link_with: win32_qemu_plugin_api_lib,
                                     link_args: win32_qemu_plugin_api_link_flags,

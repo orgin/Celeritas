@@ -1,5 +1,5 @@
 # Celeritas: entries for files that are not part of Celeritas were
-# removed by tools/trim.py (2026-11-28); see TRIM.log.
+# removed by tools/trim.py (2026-12-20); see TRIM.log.
 system_ss.add(pixman)
 system_ss.add(png)
 system_ss.add(files(
@@ -27,6 +27,7 @@ system_ss.add([spice_headers, files('spice-module.c')])
 if host_os == 'linux'
   system_ss.add(files('input-linux.c', 'udmabuf.c'))
 endif
+system_ss.add(when: cocoa, if_true: files('cocoa.m'))
 
 vnc_ss = ss.source_set()
 vnc_ss.add(files(
@@ -103,6 +104,7 @@ endif
 
 if gtk.found()
   if host_os == 'windows'
+    system_ss.add(files('win32-kbd-hook.c'))
   endif
 
   gtk_ss = ss.source_set()

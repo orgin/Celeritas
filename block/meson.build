@@ -1,5 +1,5 @@
 # Celeritas: entries for files that are not part of Celeritas were
-# removed by tools/trim.py (2026-11-28); see TRIM.log.
+# removed by tools/trim.py (2026-12-20); see TRIM.log.
 block_ss.add(genh)
 block_ss.add(files(
   'accounting.c',
@@ -91,6 +91,7 @@ if get_option('parallels').allowed()
 endif
 
 if host_os == 'windows'
+  block_ss.add(files('file-win32.c', 'win32-aio.c'))
 else
   block_ss.add(files('file-posix.c'), coref, iokit)
 endif

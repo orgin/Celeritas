@@ -1,5 +1,5 @@
 # Celeritas: symbols of Kconfig files that are not part of Celeritas
-# (written by tools/trim.py, 2026-11-28). Declared here without defaults
+# (written by tools/trim.py, 2026-12-20). Declared here without defaults
 # so that the remaining Kconfig files still resolve; all are "n".
 
 config AARCH64

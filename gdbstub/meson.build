@@ -1,5 +1,5 @@
 # Celeritas: entries for files that are not part of Celeritas were
-# removed by tools/trim.py (2026-11-28); see TRIM.log.
+# removed by tools/trim.py (2026-12-20); see TRIM.log.
 #
 # The main gdbstub still relies on per-build definitions of various
 # types. The bits pushed to system/user.c try to use guest agnostic

@@ -1,5 +1,5 @@
 # Celeritas: entries for files that are not part of Celeritas were
-# removed by tools/trim.py (2026-11-28); see TRIM.log.
+# removed by tools/trim.py (2026-12-20); see TRIM.log.
 system_ss.add(files(
   'announce.c',
   'checksum.c',
@@ -48,10 +48,11 @@ if have_vhost_net_user
 endif
 
 if host_os == 'windows'
+  system_ss.add(files('tap-win32.c'))
 elif host_os == 'linux'
   system_ss.add(files('tap.c', 'tap-linux.c'))
 elif host_os in bsd_oses
-  system_ss.add(files('tap.c'))
+  system_ss.add(files('tap.c', 'tap-bsd.c'))
 elif host_os == 'sunos'
   system_ss.add(files('tap.c'))
 else

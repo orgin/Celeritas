@@ -1,5 +1,5 @@
 # Celeritas: entries for files that are not part of Celeritas were
-# removed by tools/trim.py (2026-11-28); see TRIM.log.
+# removed by tools/trim.py (2026-12-20); see TRIM.log.
 project('qemu', ['c'], meson_version: '>=1.5.0',
         default_options: ['warning_level=1', 'c_std=gnu11', 'cpp_std=gnu++23', 'b_colorout=auto',
                           'b_staticpic=false', 'stdsplit=false', 'optimization=2', 'b_pie=true'] +
@@ -841,7 +841,7 @@ if host_os == 'windows'
 
   win = import('windows')
   version_res = win.compile_resources('version.rc',
-                                      depend_files: files(),
+                                      depend_files: files('pc-bios/qemu-nsis.ico'),
                                       include_directories: include_directories('.'))
   host_dsosuf = '.dll'
 elif host_os == 'darwin'
@@ -3801,6 +3801,7 @@ if have_block
   # os-posix.c contains POSIX-specific functions used by qemu-storage-daemon,
   # os-win32.c does not
   if host_os == 'windows'
+    system_ss.add(files('os-win32.c'))
   elif host_os == 'emscripten'
   else
     blockdev_ss.add(files('os-posix.c'))
@@ -4571,7 +4572,7 @@ if host_machine.system() == 'windows'
 
   nsis = custom_target('nsis',
                        output: 'qemu-setup-' + meson.project_version() + '.exe',
-                       input: files(),
+                       input: files('qemu.nsi'),
                        build_always_stale: true,
                        command: nsis_cmd + ['@INPUT@'])
   alias_target('installer', nsis)

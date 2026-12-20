@@ -1,5 +1,5 @@
 # Celeritas: entries for files that are not part of Celeritas were
-# removed by tools/trim.py (2026-11-28); see TRIM.log.
+# removed by tools/trim.py (2026-12-20); see TRIM.log.
 # If possible, add new files to other directories, by using "if_false".
 # If you need them here, try to add them under one of the if statements
 # below, so that it is clear who needs the stubbed functionality.
