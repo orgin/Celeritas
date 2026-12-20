@@ -136,8 +136,14 @@ You need:
       QEMU options and `blob=true`: "QEMU's options" in [Vividus.guide](https://github.com/orgin/vividus-virtualis/blob/main/release/Vividus.guide) and the
       [Vividus README](https://github.com/orgin/vividus-virtualis/blob/main/README.md).
 
-11. **Choose a Vividus screen mode** in Prefs/ScreenMode: RGB16PC is the fastest for
+11. **Choose a Vividus screen mode and turn on compositing.** In Prefs/ScreenMode, RGB16PC is the fastest for
     OpenGL, ARGB32 gives the best colours ("Screen modes" in [Vividus.guide](https://github.com/orgin/vividus-virtualis/blob/main/release/Vividus.guide)).
+
+    Then turn on window compositing (soft shadows, see-through windows): open Prefs/GUI,
+    choose "Effects" in the Subsystem list, tick "Enable" under "Compositing effects" and
+    click "Save". It works at once, on 16- and 32-bit screen modes. Details: [Turning on
+    compositing](https://github.com/orgin/vividus-virtualis#turning-on-compositing) in the
+    Vividus README, or "Compositing" in Vividus.guide.
 
 ## Check it
 
