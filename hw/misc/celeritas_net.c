@@ -19,6 +19,7 @@
 #include "qemu/thread.h"
 #include "qemu/cutils.h"
 #include "qemu/timer.h"
+#include "qemu/error-report.h"
 #include "qemu/bswap.h"
 #include "qemu/module.h"
 #include "qapi/error.h"
@@ -135,6 +136,8 @@ struct CNState {
     CNCtx ctx[CN_MAX_CTX];
     uint32_t queue[CN_MAX_CTX + 1];
     int qhead, qtail;
+    QEMUTimer *quiet_timer; /* see cn_update_irq */
+    bool quiet;             /* the line held low: nobody took the queue */
 };
 
 /* ---- errors and flags ---------------------------------------------------- */
@@ -710,9 +713,52 @@ static int write_sockaddr(CPUState *cpu, uint32_t va, uint32_t lenva, const stru
 
 /* ---- waiting --------------------------------------------------------------- */
 
+/*
+ * The interrupt line is high while the ready queue is not empty. AmigaOS's
+ * warm reboot (ColdReboot) does not reset the PCI devices, and its early
+ * kernel drains the 8259s until nothing is pending, long before the new
+ * boot touches this device (cn_config_write): a line still raised for the
+ * old boot's sockets kept it there for ever (12-21, every warm reboot with
+ * celeritas-net). A running guest takes the queue at once (its interrupt
+ * server reads CN_REG_NEXTREADY), so a line that stays high for
+ * CN_QUIET_MS of guest time without any access to the device is lowered;
+ * the guest's next access raises it again if the queue still holds work.
+ */
+#define CN_QUIET_MS 1000
+
 static void cn_update_irq(CNState *s)
 {
-    pci_set_irq(PCI_DEVICE(s), s->qhead != s->qtail);
+    bool want = s->qhead != s->qtail;
+
+    if (!want) {
+        s->quiet = false;
+        timer_del(s->quiet_timer);
+    } else if (!s->quiet && !timer_pending(s->quiet_timer)) {
+        timer_mod(s->quiet_timer, qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) + CN_QUIET_MS);
+    }
+    pci_set_irq(PCI_DEVICE(s), want && !s->quiet);
+}
+
+static void cn_quiet(void *opaque)
+{
+    CNState *s = opaque;
+
+    if (s->qhead != s->qtail && !s->quiet) {
+        s->quiet = true;
+        pci_set_irq(PCI_DEVICE(s), 0);
+        warn_report_once("celeritas-net: interrupt not taken for %d ms (a guest reboot?): "
+                         "line lowered until the guest uses the device again", CN_QUIET_MS);
+    }
+}
+
+/* any guest access to the registers: the guest is alive and serves the line */
+static void cn_guest_touch(CNState *s)
+{
+    s->quiet = false;
+    if (timer_pending(s->quiet_timer)) {
+        timer_mod(s->quiet_timer, qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) + CN_QUIET_MS);
+    }
+    cn_update_irq(s);
 }
 
 static void ctx_disarm(CNCtx *c)
@@ -2056,6 +2102,7 @@ static void cn_call(CNState *s, CPUState *cpu, uint32_t rqva)
 static uint64_t cn_read(void *opaque, hwaddr addr, unsigned size)
 {
     CNState *s = opaque;
+    cn_guest_touch(s);
     switch (addr) {
     case CN_REG_MAGIC:
         return CN_MAGIC;
@@ -2090,12 +2137,14 @@ static void cn_reset_all(CNState *s)
         s->ctx[i].queued = false;
     }
     s->qhead = s->qtail = 0;
+    s->quiet = false;
     cn_update_irq(s);
 }
 
 static void cn_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
 {
     CNState *s = opaque;
+    cn_guest_touch(s);
     switch (addr) {
     case CN_REG_CALL:
         if (current_cpu) {
@@ -2128,6 +2177,7 @@ static void cn_realize(PCIDevice *dev, Error **errp)
     dev->config[PCI_INTERRUPT_PIN] = 1;
     memory_region_init_io(&s->mmio, OBJECT(s), &cn_ops, s, "celeritas-net", 0x1000);
     pci_register_bar(dev, 0, PCI_BASE_ADDRESS_SPACE_MEMORY, &s->mmio);
+    s->quiet_timer = timer_new_ms(QEMU_CLOCK_VIRTUAL, cn_quiet, s);
     for (int i = 0; i < CN_MAX_RELEASED; i++) {
         s->released[i].hfd = -1;
     }
@@ -2151,6 +2201,7 @@ static void cn_exit(PCIDevice *dev)
     migrate_del_blocker(&CELERITAS_NET(dev)->migration_blocker);
     CNState *s = CELERITAS_NET(dev);
     cn_reset_all(s);
+    timer_free(s->quiet_timer);
     for (int i = 0; i < CN_MAX_CTX; i++) {
         timer_free(s->ctx[i].timer);
 #ifdef _WIN32
