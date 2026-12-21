@@ -171,8 +171,10 @@ Using floppy images: attach one with `-drive if=floppy,format=raw,file=disk.img,
   75 Hz).
 - **egl-headless:** after a GL flush only the flushed rectangle is read back,
   and nothing while no VNC client is connected.
-- **virtio notifications under TCG:** served without the global lock;
-  virtio-gpu has `ioeventfd` on by default (standard QEMU: off).
+- **virtio notifications under TCG:** served without the global lock. A
+  queue with ioeventfd is notified through its event notifier. virtio-gpu
+  keeps `ioeventfd=off` by default, as standard QEMU: with it on, 2D and GL
+  presents were ~20% slower (December 2026); `ioeventfd=on` turns it on.
 
 ## Environment switches
 
