@@ -200,6 +200,9 @@ unmodified.
     on the PC, and 127.0.0.1 on the Amiga is the PC.
   - Add host-loopback=off to keep Amiga programs away from services on
     the PC's 127.0.0.0/8 (-device celeritas-net,host-loopback=off).
+  - The Amiga's host name is the PC's, up to the first dot. Add
+    hostname=NAME to give it its own
+    (-device celeritas-net,hostname=amiga).
   - IPv4 TCP, UDP and ICMP echo (ping).
   - Names are looked up with the PC's own DNS servers; nothing needs to
     be entered in DEVS:Internet/name_resolution.

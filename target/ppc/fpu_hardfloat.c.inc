@@ -117,7 +117,7 @@ int celeritas_hardfloat_mode(void)
         /*
          * The translator emits the lazy path as host FP TCG ops where the
          * TCG backend has them (translate/fp-impl.c.inc): 0 off, 1 on,
-         * check: every inline operation is checked by helper_HF_ICHK.
+         * check: every inline operation is checked by HELPER(HF_ICHK).
          */
         e = getenv("CELERITAS_HF_INLINE");
         celeritas_hf_inline = e && *e == '0' ? 0 :
@@ -345,7 +345,7 @@ static inline uint64_t hf_fpscr(uint64_t fpscr, uint64_t res, bool ix,
  * the cost) and records the operation in env (hf_lz_*); FPRF, FI and the
  * flag are computed exactly from the record when something can see them:
  * celeritas_fpscr_sync() runs before every softfloat sequence
- * (helper_reset_fpstatus), every FPSCR write or bit operation, mcrfs, the
+ * (HELPER(reset_fpstatus)), every FPSCR write or bit operation, mcrfs, the
  * slow paths here and migration; gdbstub and the register dump read
  * celeritas_fpscr_read(). Record forms read only FX, FEX, VX and OX, which a
  * lazy operation never changes. A lazy operation is taken only when its
@@ -609,7 +609,7 @@ static inline void hf_lz_resolve(CPUPPCState *env)
     }
 }
 
-void helper_HF_SYNC(CPUPPCState *env)
+void HELPER(HF_SYNC)(CPUPPCState *env)
 {
     celeritas_fpscr_sync(env);
 }
@@ -637,7 +637,7 @@ static void hf_mismatch(CPUPPCState *env, int op, const uint64_t *in, int n,
     set_float_exception_flags(0, &env->fp_status);                         \
     res = (expr);                                                          \
     *cpu_fpr_ptr(env, frt) = res;                                          \
-    helper_compute_fprf_float64(env, res);                                 \
+    HELPER(compute_fprf_float64)(env, res);                                 \
     do_float_check_status(env, true, ra)
 
 /*
@@ -701,7 +701,7 @@ hf_full_##NAME(CPUPPCState *env, PARAMS, uint32_t frt, uintptr_t ra)       \
 }                                                                          \
                                                                            \
 /* the lazy fast path alone, so it needs few registers and no frame */     \
-HF_TARGET void helper_HF_##NAME(CPUPPCState *env, PARAMS, uint32_t frt)    \
+HF_TARGET void HELPER(HF_##NAME)(CPUPPCState *env, PARAMS, uint32_t frt)    \
 {                                                                          \
     uint64_t lres;                                                         \
                                                                            \
@@ -805,7 +805,7 @@ HF_TARGET static inline bool hf_fctiw(uint64_t a, bool trunc, uint64_t *res,
 }
 
 #define HF_CONVERT(NAME, OPN, FAST, SLOW, FPRF)                            \
-HF_TARGET void helper_HF_##NAME(CPUPPCState *env, uint64_t a,             \
+HF_TARGET void HELPER(HF_##NAME)(CPUPPCState *env, uint64_t a,             \
                                 uint32_t frt)                              \
 {                                                                          \
     uintptr_t ra = GETPC();                                                \
@@ -836,7 +836,7 @@ HF_TARGET void helper_HF_##NAME(CPUPPCState *env, uint64_t a,             \
         res = (SLOW);                                                      \
         *cpu_fpr_ptr(env, frt) = res;                                      \
         if (FPRF) {                                                        \
-            helper_compute_fprf_float64(env, res);                         \
+            HELPER(compute_fprf_float64)(env, res);                         \
         }                                                                  \
         do_float_check_status(env, true, ra);                              \
         sflags = get_float_exception_flags(&env->fp_status);               \
@@ -863,7 +863,7 @@ static inline bool hf_cmp_ok(uint64_t x)
     return e == 0 ? !(x << 1) : e != 0x7ff || !(x << 12);
 }
 
-void helper_HF_FCMPU(CPUPPCState *env, uint64_t a, uint64_t b, uint32_t bf)
+void HELPER(HF_FCMPU)(CPUPPCState *env, uint64_t a, uint64_t b, uint32_t bf)
 {
     uintptr_t ra = GETPC();
     uint64_t ffpscr = 0;
@@ -907,7 +907,7 @@ void helper_HF_FCMPU(CPUPPCState *env, uint64_t a, uint64_t b, uint32_t bf)
 }
 
 /* CELERITAS_FPCONV=check: inline lfs/stfs conversion against the helper */
-void helper_fpconv_check(uint64_t got, uint64_t ref, uint32_t store,
+void HELPER(fpconv_check)(uint64_t got, uint64_t ref, uint32_t store,
                          uint32_t unused)
 {
     static uint64_t n;
@@ -1011,7 +1011,7 @@ static void hf_print_istats(void)
     }
 }
 
-HF_TARGET void helper_HF_ICHK(CPUPPCState *env, uint32_t op, uint64_t a,
+HF_TARGET void HELPER(HF_ICHK)(CPUPPCState *env, uint32_t op, uint64_t a,
                               uint64_t b, uint64_t c, uint64_t res)
 {
     int opn = op & 0xff;

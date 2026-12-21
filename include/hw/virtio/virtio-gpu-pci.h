@@ -32,14 +32,17 @@ struct VirtIOGPUPCIBase {
 
 /*
  * to share between PCI and VGA
- * Celeritas: ioeventfd on by default (upstream: off). Under TCG a queue
- * notify then only signals the main loop, without waiting for the BQL while
- * the main thread renders (virtio-pci.c, cel_fast_notify); ioeventfd=off
- * gives upstream's behaviour.
+ * Celeritas: ioeventfd off by default, as upstream. With it on (Celeritas's
+ * default until 12-21, for the lockless notify in virtio-pci.c,
+ * cel_fast_notify) a queue notify no longer waited for the main thread, and
+ * under TCG the Vividus 2D/GL present path lost ~20%: Deuteros's 2D screens
+ * ran at 28-29 pictures/s against stock QEMU's 35-37, with half of each frame
+ * in SDL_GL_SwapWindow. With it off (measured 12-21 on the test host): 39-40
+ * pictures/s, 3-13% faster than stock. ioeventfd=on gives the old behaviour.
  */
 #define DEFINE_VIRTIO_GPU_PCI_PROPERTIES(_state)                \
     DEFINE_PROP_BIT("ioeventfd", _state, flags,                 \
-                    VIRTIO_PCI_FLAG_USE_IOEVENTFD_BIT, true),   \
+                    VIRTIO_PCI_FLAG_USE_IOEVENTFD_BIT, false),  \
         DEFINE_PROP_UINT32("vectors", _state, nvectors, 3)
 
 #endif /* HW_VIRTIO_GPU_PCI_H */

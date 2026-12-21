@@ -548,7 +548,7 @@ static inline bool vfp_sat_end(CPUPPCState *env, const ppc_avr_t *save)
 /* ---- the helpers: host path, else the standard softfloat helper */
 
 #define VFP_HELPER2(name, op)                                                 \
-void helper_##name(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b) \
+void HELPER(name)(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b) \
 {                                                                             \
     int m = vfp_mode();                                          \
     if (likely(m)) {                                                          \
@@ -573,7 +573,7 @@ VFP_HELPER2(vminfp, VFP_MIN)
 VFP_HELPER2(vmaxfp, VFP_MAX)
 
 #define VFP_HELPER_FMA(name, op, nmsub)                                       \
-void helper_##name(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, \
+void HELPER(name)(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, \
                    ppc_avr_t *c)                                              \
 {                                                                             \
     int m = vfp_mode();                                          \
@@ -597,7 +597,7 @@ VFP_HELPER_FMA(vmaddfp, VFP_MADD, false)
 VFP_HELPER_FMA(vnmsubfp, VFP_NMSUB, true)
 
 #define VFP_HELPER1(name, op, call)                                           \
-void helper_##name(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *b)              \
+void HELPER(name)(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *b)              \
 {                                                                             \
     int m = vfp_mode();                                          \
     if (likely(m)) {                                                          \
@@ -624,7 +624,7 @@ VFP_HELPER1(vrfip, VFP_RFIP, vfp_rfi(env, VFP_RFIP, &t, b))
 VFP_HELPER1(vrfim, VFP_RFIM, vfp_rfi(env, VFP_RFIM, &t, b))
 
 #define VFP_HELPER_CMP(name, op, record)                                      \
-void helper_##name(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b) \
+void HELPER(name)(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b) \
 {                                                                             \
     int m = vfp_mode();                                          \
     if (likely(m)) {                                                          \
@@ -659,7 +659,7 @@ VFP_HELPER_CMP(vcmpgtfp_dot, VFP_CMPGT, 1)
 VFP_HELPER_CMP(vcmpbfp_dot, VFP_CMPB, 1)
 
 #define VFP_HELPER_CT(name, op, sign)                                         \
-void helper_##name(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *b, uint32_t uim) \
+void HELPER(name)(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *b, uint32_t uim) \
 {                                                                             \
     int m = vfp_mode();                                          \
     if (likely(m)) {                                                          \
@@ -688,7 +688,7 @@ VFP_HELPER_CT(vctsxs, VFP_CTSXS, true)
 VFP_HELPER_CT(vctuxs, VFP_CTUXS, false)
 
 #define VFP_HELPER_CF(name, op, sign)                                         \
-void helper_##name(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *b, uint32_t uim) \
+void HELPER(name)(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *b, uint32_t uim) \
 {                                                                             \
     int m = vfp_mode();                                          \
     if (likely(m)) {                                                          \

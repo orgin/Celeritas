@@ -1,6 +1,6 @@
 # Celeritas reference
 
-Everything Celeritas adds to QEMU 11.0.1, with its options and switches.
+Everything Celeritas adds to QEMU 11.2.0, with its options and switches.
 For setting a system up see [setup.md](setup.md); for working on Celeritas
 see [development.md](development.md).
 
@@ -52,7 +52,7 @@ refused and decoded by the guest's datatype.
 
 ### celeritas-net (PCI 1b36:00ce)
 
-`-nic none -device celeritas-net[,host-loopback=on|off]`
+`-nic none -device celeritas-net[,host-loopback=on|off][,hostname=NAME]`
 
 Sockets belong to the library base an AmigaOS program opened, as under
 Roadshow: another task that calls through that base (a thread, or a file
@@ -75,7 +75,10 @@ programs away from the host's own services: connections and datagrams to
 broadcast addresses (`255.255.255.255` and each interface's) are refused;
 multicast is sent without looping back to the host (on Windows, where the
 sender cannot ask for that, multicast is refused). Name lookups run on a host
-thread while the calling task waits. `ObtainDomainNameServerList()` returns
+thread while the calling task waits. `gethostname()` gives the guest
+`hostname=NAME`, or without it the host's name up to its first dot (a long
+fully qualified name broke programs with short name fields, such as
+smbfs's 15-character NetBIOS name); a lookup of that name finds the host. `ObtainDomainNameServerList()` returns
 the host's DNS servers (Linux and macOS: `/etc/resolv.conf`, Windows: the
 adapters' servers; with `host-loopback=off` none of the host's own addresses), so clib4 programs resolve names without an entry in
 `DEVS:Internet/name_resolution`.
@@ -168,8 +171,10 @@ Using floppy images: attach one with `-drive if=floppy,format=raw,file=disk.img,
   75 Hz).
 - **egl-headless:** after a GL flush only the flushed rectangle is read back,
   and nothing while no VNC client is connected.
-- **virtio notifications under TCG:** served without the global lock;
-  virtio-gpu has `ioeventfd` on by default (standard QEMU: off).
+- **virtio notifications under TCG:** served without the global lock. A
+  queue with ioeventfd is notified through its event notifier. virtio-gpu
+  keeps `ioeventfd=off` by default, as standard QEMU: with it on, 2D and GL
+  presents were ~20% slower (December 2026); `ioeventfd=on` turns it on.
 
 ## Environment switches
 

@@ -6,7 +6,7 @@
  * (amissl_v362) and 6 (amissl_v41x), apart from relocated addresses. When
  * a translation block starts at one of them and the code matches (masked
  * hash), the translator calls
- * helper_cel_func, which does the routine's work on the host and returns 1;
+ * HELPER(cel_func), which does the routine's work on the host and returns 1;
  * the block then returns to LR like the routine's blr. On 0 (memory that is
  * not plain RAM, a host error) the guest's own code runs.
  * CELERITAS_FUNCS=0 turns it off; CELERITAS_FUNCS_STATS=1 prints counts
@@ -87,8 +87,10 @@ static int func_at(CPUState *cs, target_ulong pc, uint32_t first);
 
 int celeritas_func_at(CPUState *cs, target_ulong pc, uint32_t first)
 {
-    static int on = -1;
-    if (on < 0) {
+    /* set up once, also when several vCPU threads translate at the same time */
+    static gsize on_init;
+    static bool on;
+    if (g_once_init_enter(&on_init)) {
         const char *e = getenv("CELERITAS_FUNCS");
         on = !(e && *e == '0');
         e = getenv("CELERITAS_FUNCS_STATS");
@@ -96,6 +98,7 @@ int celeritas_func_at(CPUState *cs, target_ulong pc, uint32_t first)
             fst.on = true;
             atexit(fst_dump);
         }
+        g_once_init_leave(&on_init, 1);
     }
     if (!on) {
         return -1;
@@ -127,14 +130,16 @@ static int func_at(CPUState *cs, target_ulong pc, uint32_t first)
      */
     static GHashTable *no;
     static QemuMutex lock;
+    static gsize no_init;
     uint8_t head[32];
     if (cpu_memory_rw_debug(cs, pc, head, sizeof head, false)) {
         return -1;
     }
     uint64_t hh = code_hash(head, 8);
-    if (!no) {
+    if (g_once_init_enter(&no_init)) {
         qemu_mutex_init(&lock);
         no = g_hash_table_new(g_int64_hash, g_int64_equal);
+        g_once_init_leave(&no_init, 1);
     }
     uint64_t k = (uint64_t)pc << 32 ^ hh;
     qemu_mutex_lock(&lock);
@@ -260,7 +265,7 @@ static uint32_t gcm128(CPUPPCState *env, int enc)
     return 1;
 }
 
-uint32_t helper_cel_func(CPUPPCState *env, uint32_t f)
+uint32_t HELPER(cel_func)(CPUPPCState *env, uint32_t f)
 {
     static const uint8_t zero[16];
     uint8_t a[16], b[16], key[32], H[16], *data;

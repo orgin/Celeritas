@@ -416,7 +416,7 @@ static G_NORETURN void vint_mismatch(const char *name, const ppc_avr_t *a,
  * r directly even when it is a or b; check mode writes a temporary.
  */
 #define VINT_HELPER2(name, soft, fn, ...)                                      \
-void helper_##name(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)                   \
+void HELPER(name)(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b)                   \
 {                                                                              \
     int m = VINT_MODE();                                                       \
     if (likely(m == 1)) {                                                      \
@@ -442,23 +442,23 @@ VINT_HELPER2(VMULEUH, vsoft_VMULEUH, vint_mul, VMUL_EUH,)
 VINT_HELPER2(VMULOUH, vsoft_VMULOUH, vint_mul, VMUL_OUH,)
 VINT_HELPER2(VMULESH, vsoft_VMULESH, vint_mul, VMUL_ESH,)
 VINT_HELPER2(VMULOSH, vsoft_VMULOSH, vint_mul, VMUL_OSH,)
-VINT_HELPER2(vmrghb, vsoft_vmrghb, vint_mrg, VMRG_HB,)
-VINT_HELPER2(vmrglb, vsoft_vmrglb, vint_mrg, VMRG_LB,)
-VINT_HELPER2(vmrghh, vsoft_vmrghh, vint_mrg, VMRG_HH,)
-VINT_HELPER2(vmrglh, vsoft_vmrglh, vint_mrg, VMRG_LH,)
-VINT_HELPER2(vmrghw, vsoft_vmrghw, vint_mrg, VMRG_HW,)
-VINT_HELPER2(vmrglw, vsoft_vmrglw, vint_mrg, VMRG_LW,)
-VINT_HELPER2(vpkpx, vsoft_vpkpx, vint_pkpx)
+VINT_HELPER2(VMRGHB, vsoft_vMRGHB, vint_mrg, VMRG_HB,)
+VINT_HELPER2(VMRGLB, vsoft_vMRGLB, vint_mrg, VMRG_LB,)
+VINT_HELPER2(VMRGHH, vsoft_vMRGHH, vint_mrg, VMRG_HH,)
+VINT_HELPER2(VMRGLH, vsoft_vMRGLH, vint_mrg, VMRG_LH,)
+VINT_HELPER2(VMRGHW, vsoft_vMRGHW, vint_mrg, VMRG_HW,)
+VINT_HELPER2(VMRGLW, vsoft_vMRGLW, vint_mrg, VMRG_LW,)
+VINT_HELPER2(VPKPX, vsoft_vpkpx, vint_pkpx)
 
 /* not changed: the doubleword multiplies of later ISAs */
-void helper_VMULESW(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b) { vsoft_VMULESW(r, a, b); }
-void helper_VMULOSW(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b) { vsoft_VMULOSW(r, a, b); }
-void helper_VMULEUW(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b) { vsoft_VMULEUW(r, a, b); }
-void helper_VMULOUW(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b) { vsoft_VMULOUW(r, a, b); }
+void HELPER(VMULESW)(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b) { vsoft_VMULESW(r, a, b); }
+void HELPER(VMULOSW)(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b) { vsoft_VMULOSW(r, a, b); }
+void HELPER(VMULEUW)(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b) { vsoft_VMULEUW(r, a, b); }
+void HELPER(VMULOUW)(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b) { vsoft_VMULOUW(r, a, b); }
 
 /* gvec out-of-line helpers (desc unused) */
 #define VINT_HELPER_AVG(name, op)                                              \
-void helper_##name(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, uint32_t v)       \
+void HELPER(name)(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, uint32_t v)       \
 {                                                                              \
     int m = VINT_MODE();                                                       \
     if (likely(m == 1)) {                                                      \
@@ -480,12 +480,12 @@ VINT_HELPER_AVG(VAVGUB, VAVG_UB)
 VINT_HELPER_AVG(VAVGSB, VAVG_SB)
 VINT_HELPER_AVG(VAVGUH, VAVG_UH)
 VINT_HELPER_AVG(VAVGSH, VAVG_SH)
-void helper_VAVGUW(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, uint32_t v) { vsoft_VAVGUW(r, a, b, v); }
-void helper_VAVGSW(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, uint32_t v) { vsoft_VAVGSW(r, a, b, v); }
+void HELPER(VAVGUW)(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, uint32_t v) { vsoft_VAVGUW(r, a, b, v); }
+void HELPER(VAVGSW)(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, uint32_t v) { vsoft_VAVGSW(r, a, b, v); }
 
 /* packs with saturation into VSCR[SAT] */
 #define VINT_HELPER_PK(name, op)                                               \
-void helper_##name(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b) \
+void HELPER(name)(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b) \
 {                                                                              \
     int m = VINT_MODE();                                                       \
     if (likely(m == 1)) {                                                      \
@@ -507,21 +507,21 @@ void helper_##name(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b) \
     }                                                                          \
     vsoft_##name(env, r, a, b);                                                \
 }
-VINT_HELPER_PK(vpkshss, VPK_SHSS)
-VINT_HELPER_PK(vpkshus, VPK_SHUS)
-VINT_HELPER_PK(vpkuhus, VPK_UHUS)
-VINT_HELPER_PK(vpkuhum, VPK_UHUM)
-VINT_HELPER_PK(vpkswss, VPK_SWSS)
-VINT_HELPER_PK(vpkswus, VPK_SWUS)
-VINT_HELPER_PK(vpkuwus, VPK_UWUS)
-VINT_HELPER_PK(vpkuwum, VPK_UWUM)
-void helper_vpksdss(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b) { vsoft_vpksdss(env, r, a, b); }
-void helper_vpksdus(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b) { vsoft_vpksdus(env, r, a, b); }
-void helper_vpkudus(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b) { vsoft_vpkudus(env, r, a, b); }
-void helper_vpkudum(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b) { vsoft_vpkudum(env, r, a, b); }
+VINT_HELPER_PK(VPKSHSS, VPK_SHSS)
+VINT_HELPER_PK(VPKSHUS, VPK_SHUS)
+VINT_HELPER_PK(VPKUHUS, VPK_UHUS)
+VINT_HELPER_PK(VPKUHUM, VPK_UHUM)
+VINT_HELPER_PK(VPKSWSS, VPK_SWSS)
+VINT_HELPER_PK(VPKSWUS, VPK_SWUS)
+VINT_HELPER_PK(VPKUWUS, VPK_UWUS)
+VINT_HELPER_PK(VPKUWUM, VPK_UWUM)
+void HELPER(VPKSDSS)(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b) { vsoft_VPKSDSS(env, r, a, b); }
+void HELPER(VPKSDUS)(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b) { vsoft_VPKSDUS(env, r, a, b); }
+void HELPER(VPKUDUS)(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b) { vsoft_VPKUDUS(env, r, a, b); }
+void HELPER(VPKUDUM)(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b) { vsoft_VPKUDUM(env, r, a, b); }
 
 #define VINT_HELPER_MHADD(name, round)                                         \
-void helper_##name(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, \
+void HELPER(name)(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, \
                    ppc_avr_t *c)                                               \
 {                                                                              \
     int m = VINT_MODE();                                                       \
@@ -547,7 +547,7 @@ void helper_##name(CPUPPCState *env, ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, \
 VINT_HELPER_MHADD(VMHADDSHS, false)
 VINT_HELPER_MHADD(VMHRADDSHS, true)
 
-void helper_VMLADDUHM(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, ppc_avr_t *c,
+void HELPER(VMLADDUHM)(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, ppc_avr_t *c,
                       uint32_t v)
 {
     int m = VINT_MODE();
@@ -567,7 +567,7 @@ void helper_VMLADDUHM(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, ppc_avr_t *c,
     vsoft_VMLADDUHM(r, a, b, c, v);
 }
 
-void helper_VMSUMSHM(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, ppc_avr_t *c)
+void HELPER(VMSUMSHM)(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, ppc_avr_t *c)
 {
     int m = VINT_MODE();
     if (likely(m == 1)) {

@@ -354,7 +354,8 @@ Line by line, what is Celeritas-specific:
   `127.0.0.1` on the Amiga is the PC. Add `host-loopback=off` to keep
   Amiga programs away from services on the PC itself (its `127.0.0.0/8`,
   `0.0.0.0` and its own network addresses, and broadcasts, which the PC
-  receives as well). To keep the
+  receives as well). Add `hostname=NAME` to give the Amiga its own
+  host name (default: the PC's name up to the first dot). To keep the
   emulated card instead, use your usual `-device e1000e,...` line: Roadshow
   then starts as before.
 - **`-device celeritas-fs,drive=hdN,unit=N`**: one per disk that celfs

@@ -2,7 +2,6 @@
 # removed by tools/trim.py (2026-11-28); see TRIM.log.
 system_ss.add([files(
   'cryptodev-builtin.c',
-  'cryptodev-hmp-cmds.c',
   'cryptodev.c',
   'hostmem-ram.c',
   'hostmem.c',
@@ -11,6 +10,10 @@ system_ss.add([files(
   'rng.c',
   'confidential-guest-support.c',
 ), numa])
+
+if have_hmp
+  system_ss.add(files('cryptodev-hmp-cmds.c'))
+endif
 
 if host_os != 'windows'
   system_ss.add(files('rng-random.c'))
@@ -31,9 +34,7 @@ endif
 if have_vhost_user_crypto
 endif
 system_ss.add(when: gio, if_true: files('dbus-vmstate.c'))
-if igvm.found()
-  system_ss.add(igvm)
-endif
+
 
 
 subdir('tpm')

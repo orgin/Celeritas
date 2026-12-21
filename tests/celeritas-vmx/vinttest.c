@@ -15,6 +15,12 @@
 #include "exec/helper-proto.h"
 #include "internal.h"
 
+/* util/qemu-print.c (QEMU 11.2) casts the current monitor; there is none here */
+Object *object_dynamic_cast(Object *obj, const char *typename)
+{
+    return NULL;
+}
+
 extern int celeritas_vint_mode;
 
 void ppc_store_vscr(CPUPPCState *env, uint32_t vscr) { abort(); }
@@ -71,22 +77,22 @@ typedef struct {
 } Op;
 
 static const Op ops[] = {
-    { "VMULEUB", 0, helper_VMULEUB }, { "VMULOUB", 0, helper_VMULOUB },
-    { "VMULESB", 0, helper_VMULESB }, { "VMULOSB", 0, helper_VMULOSB },
-    { "VMULEUH", 0, helper_VMULEUH }, { "VMULOUH", 0, helper_VMULOUH },
-    { "VMULESH", 0, helper_VMULESH }, { "VMULOSH", 0, helper_VMULOSH },
-    { "vmrghb", 0, helper_vmrghb }, { "vmrglb", 0, helper_vmrglb },
-    { "vmrghh", 0, helper_vmrghh }, { "vmrglh", 0, helper_vmrglh },
-    { "vmrghw", 0, helper_vmrghw }, { "vmrglw", 0, helper_vmrglw },
-    { "vpkpx", 0, helper_vpkpx },
-    { "vpkshss", 1, helper_vpkshss }, { "vpkshus", 1, helper_vpkshus },
-    { "vpkuhus", 1, helper_vpkuhus }, { "vpkuhum", 1, helper_vpkuhum },
-    { "vpkswss", 1, helper_vpkswss }, { "vpkswus", 1, helper_vpkswus },
-    { "vpkuwus", 1, helper_vpkuwus }, { "vpkuwum", 1, helper_vpkuwum },
-    { "VMHADDSHS", 2, helper_VMHADDSHS }, { "VMHRADDSHS", 2, helper_VMHRADDSHS },
-    { "VMLADDUHM", 3, helper_VMLADDUHM }, { "VMSUMSHM", 4, helper_VMSUMSHM },
-    { "VAVGUB", 5, helper_VAVGUB }, { "VAVGSB", 5, helper_VAVGSB },
-    { "VAVGUH", 5, helper_VAVGUH }, { "VAVGSH", 5, helper_VAVGSH },
+    { "VMULEUB", 0, HELPER(VMULEUB) }, { "VMULOUB", 0, HELPER(VMULOUB) },
+    { "VMULESB", 0, HELPER(VMULESB) }, { "VMULOSB", 0, HELPER(VMULOSB) },
+    { "VMULEUH", 0, HELPER(VMULEUH) }, { "VMULOUH", 0, HELPER(VMULOUH) },
+    { "VMULESH", 0, HELPER(VMULESH) }, { "VMULOSH", 0, HELPER(VMULOSH) },
+    { "vmrghb", 0, HELPER(VMRGHB) }, { "vmrglb", 0, HELPER(VMRGLB) },
+    { "vmrghh", 0, HELPER(VMRGHH) }, { "vmrglh", 0, HELPER(VMRGLH) },
+    { "vmrghw", 0, HELPER(VMRGHW) }, { "vmrglw", 0, HELPER(VMRGLW) },
+    { "vpkpx", 0, HELPER(VPKPX) },
+    { "vpkshss", 1, HELPER(VPKSHSS) }, { "vpkshus", 1, HELPER(VPKSHUS) },
+    { "vpkuhus", 1, HELPER(VPKUHUS) }, { "vpkuhum", 1, HELPER(VPKUHUM) },
+    { "vpkswss", 1, HELPER(VPKSWSS) }, { "vpkswus", 1, HELPER(VPKSWUS) },
+    { "vpkuwus", 1, HELPER(VPKUWUS) }, { "vpkuwum", 1, HELPER(VPKUWUM) },
+    { "VMHADDSHS", 2, HELPER(VMHADDSHS) }, { "VMHRADDSHS", 2, HELPER(VMHRADDSHS) },
+    { "VMLADDUHM", 3, HELPER(VMLADDUHM) }, { "VMSUMSHM", 4, HELPER(VMSUMSHM) },
+    { "VAVGUB", 5, HELPER(VAVGUB) }, { "VAVGSB", 5, HELPER(VAVGSB) },
+    { "VAVGUH", 5, HELPER(VAVGUH) }, { "VAVGSH", 5, HELPER(VAVGSH) },
 };
 
 static void run(const Op *o, int mode, const ppc_avr_t *a, const ppc_avr_t *b,

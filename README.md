@@ -25,7 +25,7 @@ hardware.
 
 ## Status
 
-The tree is QEMU 11.0.1 with everything removed that the AmigaOS 4 build does
+The tree is QEMU 11.2.0 with everything removed that the AmigaOS 4 build does
 not use, plus speed changes for AmigaOS 4: faster PowerPC emulation (TLB
 congruence-class flushes, fast system calls, the kernel's MSR helper without
 the `sc` round trip, idle-loop halting, jump caches for indirect jumps and
@@ -62,10 +62,11 @@ The Celeritas devices:
   root's "bitmap valid" flag is cleared while a volume has unwritten
   changes, and a volume found invalid at mount is validated (its bitmap
   rebuilt from the directory tree), as FFS does.
-- `celeritas-net[,host-loopback=on|off]`: the guest's sockets are host
+- `celeritas-net[,host-loopback=on|off][,hostname=NAME]`: the guest's sockets are host
   sockets (IPv4 TCP, UDP and ICMP echo only). `host-loopback=off` keeps
   guest programs away from services on the host itself (127.0.0.0/8,
-  0.0.0.0/8, the host's own addresses and broadcasts).
+  0.0.0.0/8, the host's own addresses and broadcasts). `hostname=` sets the
+  guest's host name (default: the host's, up to its first dot).
 - `celeritas-accel`: work the guest hands to the host, by version: memory
   copies (1), 2D drawing for a display driver (2), AES-CTR/GCM with the
   host's libcrypto (3), memory fills (4), host-side status for
@@ -94,9 +95,11 @@ against full readbacks.
 virtio queue notifies under TCG (`hw/virtio/virtio-pci.c`): the notify
 register is served without the BQL; a queue with ioeventfd started is
 notified by setting its event notifier, so the vCPU does not wait while the
-main thread renders (virgl). virtio-gpu has ioeventfd on by default here
-(upstream: off). glmark2 texture scene +2-3%. `CELERITAS_VIRTIO_FASTNOTIFY=0`
-turns the lockless notify off.
+main thread renders (virgl). virtio-gpu keeps upstream's ioeventfd=off by
+default: with it on, the Vividus 2D/GL present path lost ~20% (Deuteros 2D
+screens 28-29 pictures/s against stock's 35-39; with it off 39-40, measured
+12-21); `ioeventfd=on` on the device brings it back (glmark2 texture scene
++2-3%). `CELERITAS_VIRTIO_FASTNOTIFY=0` turns the lockless notify off.
 
 Guest routines done by the host (`target/ppc/celeritas_funcs.c`): when a
 translation block starts at OpenSSL's PowerPC `AES_encrypt`, its 4-bit GHASH
@@ -260,10 +263,15 @@ Known limits on macOS:
 `tools/trim.py` makes this tree from the upstream release, using the list of
 files in `tools/keep.txt`:
 
-1. The upstream tarball `qemu-11.0.1.tar.xz` (SHA-256
+1. The first import (QEMU 11.0.1) was made from the upstream tarball
+   `qemu-11.0.1.tar.xz` (SHA-256
    `0d235f5820278d914a3155ec27af8e4258d697ea892895570807d69c0cb8cd64`,
    signature checked against the QEMU release key
-   `CEAC C9E1 5534 EBAB B82D 3FA0 3353 C9CE F108 B584`) was unpacked.
+   `CEAC C9E1 5534 EBAB B82D 3FA0 3353 C9CE F108 B584`). The update to
+   11.2.0 was made from the `v11.2.0` tag of the QEMU git repository
+   (commit `88504569ca0b866453260fbc01f7990bbbf40b47`); the submodules this tree keeps
+   (keycodemapdb, ipxe, seabios, u-boot-sam460ex) are the same as in 11.0.1.
+   Celeritas was then merged onto it, so `git log` shows both imports.
 2. `tools/keep.txt` is the list of files that configuring and building
    `qemu-system-ppc` with the options above reads, plus the license files,
    the host CPU support directories and the firmware with its sources.
@@ -272,10 +280,10 @@ files in `tools/keep.txt`:
    files. Every edit is listed in `TRIM.log`, and each edited file says so at
    its top. Kconfig symbols of removed files are declared in
    `Kconfig.trimmed`.
-4. Files found to be needed later were restored unchanged from 11.0.1 and
-   added to `tools/keep.txt`: `disas/capstone.c` (builds with capstone
-   installed) and the Windows host files (building on Windows with MSYS2).
-   They are listed at the end of `TRIM.log`.
+4. Files found to be needed later (`disas/capstone.c` for builds with
+   capstone installed, the Windows and macOS host files, and for 11.2 the
+   new headers and stubs the kept files use) are in `tools/keep.txt`, so
+   `tools/trim.py` copies them like the rest.
 
 The device list itself is in `configs/devices/ppc-softmmu/default.mak`.
 

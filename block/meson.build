@@ -109,7 +109,6 @@ modsrc = []
 foreach m : [
   [blkio, 'blkio', files()],
   [curl, 'curl', files('curl.c')],
-  [glusterfs, 'gluster', files()],
   [libiscsi, 'iscsi', files()],
   [libnfs, 'nfs', files()],
   [libssh, 'ssh', files()],

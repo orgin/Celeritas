@@ -144,10 +144,11 @@ static bool tlb_copy(CPUState *cpu, uint32_t dest, uint32_t src, uint32_t len)
 static void *map_piece(CPUState *cpu, uint32_t va, hwaddr len, bool is_write)
 {
     size_t page = qemu_target_page_size();
-    hwaddr pa = cpu_get_phys_page_debug(cpu, va & ~(page - 1));
-    if (pa == -1) {
+    TranslateForDebugResult tr;
+    if (!cpu_translate_for_debug(cpu, va & ~(page - 1), &tr)) {
         return NULL;
     }
+    hwaddr pa = tr.physaddr;
     pa += va & (page - 1);
     MemoryRegion *mr;
     hwaddr xlat, l = len;

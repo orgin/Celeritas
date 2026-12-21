@@ -9,6 +9,7 @@
 
 typedef struct egl_dpy {
     DisplayChangeListener dcl;
+    DisplayGLCtx *ctx;
     DisplaySurface *ds;
     QemuGLShader *gls;
     egl_fb guest_fb;
@@ -19,6 +20,10 @@ typedef struct egl_dpy {
     uint32_t pos_y;
     bool stale; /* Celeritas: flushes not read back (nobody looking) */
 } egl_dpy;
+
+static GPtrArray *egl_dpys;
+
+/* ------------------------------------------------------------------ */
 
 /*
  * Celeritas: reading the whole screen back after every flush (glReadPixels
@@ -110,9 +115,13 @@ static void egl_catch_up(egl_dpy *edpy)
         surface_height(edpy->ds) != edpy->blit_fb.height) {
         return;
     }
+    /* called from the refresh timer and the screendump bh: QEMU's own GL
+       context, as upstream's egl-headless callbacks do (11.2) */
+    eglMakeCurrent(qemu_egl_display, EGL_NO_SURFACE, EGL_NO_SURFACE,
+                   qemu_egl_rn_ctx);
     egl_fb_read(edpy->ds, &edpy->blit_fb);
     edpy->stale = false;
-    dpy_gfx_update(edpy->dcl.con, 0, 0, surface_width(edpy->ds), surface_height(edpy->ds));
+    qemu_console_update(edpy->dcl.con, 0, 0, surface_width(edpy->ds), surface_height(edpy->ds));
 }
 
 static void egl_refresh(DisplayChangeListener *dcl)
@@ -122,7 +131,7 @@ static void egl_refresh(DisplayChangeListener *dcl)
     if (edpy->stale && have_readers(edpy)) {
         egl_catch_up(edpy); /* a client connected since */
     }
-    graphic_hw_update(dcl->con);
+    qemu_console_hw_update(dcl->con);
 }
 
 static void egl_dump_sync(DisplayChangeListener *dcl)
@@ -154,6 +163,8 @@ static void egl_scanout_disable(DisplayChangeListener *dcl)
 {
     egl_dpy *edpy = container_of(dcl, egl_dpy, dcl);
 
+    eglMakeCurrent(qemu_egl_display, EGL_NO_SURFACE,
+                   EGL_NO_SURFACE, qemu_egl_rn_ctx);
     egl_fb_destroy(&edpy->guest_fb);
     egl_fb_destroy(&edpy->blit_fb);
 }
@@ -170,6 +181,9 @@ static void egl_scanout_texture(DisplayChangeListener *dcl,
     egl_dpy *edpy = container_of(dcl, egl_dpy, dcl);
 
     edpy->y_0_top = backing_y_0_top;
+
+    eglMakeCurrent(qemu_egl_display, EGL_NO_SURFACE,
+                   EGL_NO_SURFACE, qemu_egl_rn_ctx);
 
     /* source framebuffer */
     egl_fb_setup_for_tex(&edpy->guest_fb,
@@ -190,6 +204,8 @@ static void egl_scanout_dmabuf(DisplayChangeListener *dcl,
 {
     uint32_t width, height, texture;
 
+    eglMakeCurrent(qemu_egl_display, EGL_NO_SURFACE,
+                   EGL_NO_SURFACE, qemu_egl_rn_ctx);
     egl_dmabuf_import_texture(dmabuf);
     texture = qemu_dmabuf_get_texture(dmabuf);
     if (!texture) {
@@ -210,6 +226,8 @@ static void egl_cursor_dmabuf(DisplayChangeListener *dcl,
     uint32_t width, height, texture;
     egl_dpy *edpy = container_of(dcl, egl_dpy, dcl);
 
+    eglMakeCurrent(qemu_egl_display, EGL_NO_SURFACE,
+                   EGL_NO_SURFACE, qemu_egl_rn_ctx);
     if (dmabuf) {
         egl_dmabuf_import_texture(dmabuf);
         texture = qemu_dmabuf_get_texture(dmabuf);
@@ -228,6 +246,8 @@ static void egl_cursor_dmabuf(DisplayChangeListener *dcl,
 static void egl_release_dmabuf(DisplayChangeListener *dcl,
                                QemuDmaBuf *dmabuf)
 {
+    eglMakeCurrent(qemu_egl_display, EGL_NO_SURFACE,
+                   EGL_NO_SURFACE, qemu_egl_rn_ctx);
     egl_dmabuf_release_texture(dmabuf);
 }
 
@@ -253,6 +273,8 @@ static void egl_scanout_flush(DisplayChangeListener *dcl,
     }
     assert(surface_format(edpy->ds) == PIXMAN_x8r8g8b8);
 
+    eglMakeCurrent(qemu_egl_display, EGL_NO_SURFACE,
+                   EGL_NO_SURFACE, qemu_egl_rn_ctx);
     if (edpy->cursor_fb.texture) {
         /* have cursor -> render using textures */
         egl_texture_blit(edpy->gls, &edpy->blit_fb, &edpy->guest_fb,
@@ -270,7 +292,7 @@ static void egl_scanout_flush(DisplayChangeListener *dcl,
         surface_height(edpy->ds) != edpy->blit_fb.height) {
         egl_fb_read(edpy->ds, &edpy->blit_fb);
         edpy->stale = false;
-        dpy_gfx_update(edpy->dcl.con, x, y, w, h);
+        qemu_console_update(edpy->dcl.con, x, y, w, h);
         return;
     }
     if (!have_readers(edpy)) {
@@ -293,7 +315,7 @@ static void egl_scanout_flush(DisplayChangeListener *dcl,
     }
     if (x1 > x0 && y1 > y0) {
         read_rect(edpy->ds, &edpy->blit_fb, x0, y0, x1 - x0, y1 - y0);
-        dpy_gfx_update(edpy->dcl.con, x0, y0, x1 - x0, y1 - y0);
+        qemu_console_update(edpy->dcl.con, x0, y0, x1 - x0, y1 - y0);
     }
     egl_verify(edpy);
 }
@@ -355,6 +377,10 @@ static void egl_headless_init(DisplayState *ds, DisplayOptions *opts)
     egl_dpy *edpy;
     int idx;
 
+    egl_dpys = g_ptr_array_new();
+
+    eglMakeCurrent(qemu_egl_display, EGL_NO_SURFACE,
+                   EGL_NO_SURFACE, qemu_egl_rn_ctx);
     for (idx = 0;; idx++) {
         DisplayGLCtx *ctx;
 
@@ -364,20 +390,46 @@ static void egl_headless_init(DisplayState *ds, DisplayOptions *opts)
         }
 
         edpy = g_new0(egl_dpy, 1);
-        edpy->dcl.con = con;
-        edpy->dcl.ops = &egl_ops;
         edpy->gls = qemu_gl_init_shader();
         ctx = g_new0(DisplayGLCtx, 1);
         ctx->ops = &eglctx_ops;
+        edpy->ctx = ctx;
         qemu_console_set_display_gl_ctx(con, ctx);
-        register_displaychangelistener(&edpy->dcl);
+        qemu_console_register_listener(con, &edpy->dcl, &egl_ops);
+        g_ptr_array_add(egl_dpys, edpy);
     }
+}
+
+static void egl_headless_cleanup(void)
+{
+    if (!egl_dpys) {
+        return;
+    }
+
+    eglMakeCurrent(qemu_egl_display, EGL_NO_SURFACE,
+                   EGL_NO_SURFACE, qemu_egl_rn_ctx);
+    for (guint i = 0; i < egl_dpys->len; i++) {
+        egl_dpy *edpy = g_ptr_array_index(egl_dpys, i);
+
+        qemu_console_unregister_listener(&edpy->dcl);
+        qemu_console_set_display_gl_ctx(edpy->dcl.con, NULL);
+        egl_fb_destroy(&edpy->guest_fb);
+        egl_fb_destroy(&edpy->cursor_fb);
+        egl_fb_destroy(&edpy->blit_fb);
+        qemu_gl_fini_shader(edpy->gls);
+        g_free(edpy->ctx);
+        g_free(edpy);
+    }
+    g_clear_pointer(&egl_dpys, g_ptr_array_unref);
+
+    egl_cleanup();
 }
 
 static QemuDisplay qemu_display_egl = {
     .type       = DISPLAY_TYPE_EGL_HEADLESS,
     .early_init = early_egl_headless_init,
     .init       = egl_headless_init,
+    .cleanup    = egl_headless_cleanup,
 };
 
 static void register_egl(void)

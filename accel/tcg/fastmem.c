@@ -41,6 +41,8 @@
 #include "tcg/tcg.h"
 #include "exec/helper-proto-common.h"
 #include "exec/cpu-common.h"
+#include "exec/page-protection.h"
+#include "accel/tcg/cpu-loop.h"
 #include "system/memory.h"
 #include "system/address-spaces.h"
 #include "system/runstate.h"
