@@ -426,6 +426,15 @@ display (`-display sdl,gl=on`); it passes the monitor's rate. With
 `-device virtio-gpu-gl-pci,...,refresh_rate=<mHz>` (for example
 `refresh_rate=144000`).
 
+**An OpenGL window stays black; QEMU prints "IOV data size exceeds resource
+capacity" and then "Illegal command buffer 852011".** This is a bug in
+Vividus-Mesa's `mesa.library` 1.104 and older, and it happens with stock QEMU too
+(it was seen with Yamagi Quake II's "OpenGL 3.2 (gl3)" renderer). After the
+first such error every OpenGL program stays black until the guest reboots.
+Install [Vividus-Mesa](https://github.com/orgin/vividus-mesa/releases/latest)
+1.2 or newer (`mesa.library` 1.105), or until then use a program's older GL
+renderer (in Yamagi Quake II: "OpenGL 1.4 (gl1)").
+
 **macOS: "Could not find firmware 'vof.bin'" or "Could not find dtb file
 'pegasos2.dtb'".** The binary looks for its files in the install directory.
 Pass `-L <source>/pc-bios`, or run `sudo make -C build install`.
