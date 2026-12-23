@@ -21,7 +21,11 @@
 set -eu
 
 ver=1.3.0
-sha=065bc56e89e6f631f96101cd62eba0748e48eb888b434edc86e89d05395e76f3
+# GitLab regenerates its archives now and then: the files stay the same
+# (upstream commit ca50e008), but the top folder name and so the checksum
+# change. Every known good checksum is listed; the top folder is stripped.
+sha="065bc56e89e6f631f96101cd62eba0748e48eb888b434edc86e89d05395e76f3
+56170f8caa1bb642a2624b649e3bcca095ec2834814e5c308efc8a85a709e4ce"
 url=https://gitlab.freedesktop.org/virgl/virglrenderer/-/archive/$ver/virglrenderer-$ver.tar.gz
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -43,7 +47,7 @@ if [ ! -f "$tgz" ]; then
     mv "$tgz.part" "$tgz"
 fi
 got=$(sha256 "$tgz")
-if [ "$got" != "$sha" ]; then
+if ! printf '%s\n' "$sha" | grep -qx "$got"; then
     echo "checksum mismatch for $tgz: $got" >&2
     rm -f "$tgz"
     exit 1
@@ -51,7 +55,8 @@ fi
 
 work=$src/virglrenderer-$ver
 rm -rf "$work"
-tar -xzf "$tgz" -C "$src"
+mkdir -p "$work"
+tar -xzf "$tgz" -C "$work" --strip-components=1
 (cd "$work" && for p in "$here"/*.patch; do patch -p1 -F0 < "$p"; done)
 case $(uname -s) in
 MINGW* | MSYS*) # build fixes from MSYS2's own package

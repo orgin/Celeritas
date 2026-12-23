@@ -38,11 +38,14 @@ fetch_build() {
         mv "$tgz.part" "$tgz"
     fi
     got=$(shasum -a 256 "$tgz" | cut -d' ' -f1)
-    [ "$got" = "$sha" ] || { echo "checksum mismatch for $tgz" >&2; rm -f "$tgz"; exit 1; }
+    # sha may list several known good checksums, one per line: GitLab
+    # regenerates archives with a new top folder name (same files)
+    printf '%s\n' "$sha" | grep -qx "$got" || { echo "checksum mismatch for $tgz" >&2; rm -f "$tgz"; exit 1; }
 
     work=$src/$name-$ver
     rm -rf "$work"
-    tar -xzf "$tgz" -C "$src"
+    mkdir -p "$work"
+    tar -xzf "$tgz" -C "$work" --strip-components=1
     (cd "$work" && patch -p1 < "$patches/$patch")
     for p in "$@"; do
         (cd "$work" && patch -p1 -F0 < "$root/$p")
@@ -65,7 +68,8 @@ fetch_build libepoxy 1.5.10 \
 # RGTC formats are offered on GL 3.0 and later (macOS does not list the ARB names)
 fetch_build virglrenderer 1.3.0 \
     https://gitlab.freedesktop.org/virgl/virglrenderer/-/archive/1.3.0/virglrenderer-1.3.0.tar.gz \
-    065bc56e89e6f631f96101cd62eba0748e48eb888b434edc86e89d05395e76f3 \
+    "065bc56e89e6f631f96101cd62eba0748e48eb888b434edc86e89d05395e76f3
+56170f8caa1bb642a2624b649e3bcca095ec2834814e5c308efc8a85a709e4ce" \
     virglrenderer-1.3.0-macos.patch \
     tools/virglrenderer/virglrenderer-1.x-check-iov-bounds.patch
 (cd "$src/virglrenderer-1.3.0" && \
