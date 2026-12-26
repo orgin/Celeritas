@@ -430,7 +430,9 @@ display (`-display sdl,gl=on`); it passes the monitor's rate. With
 capacity" and then "Illegal command buffer 852011".** This is a bug in
 Vividus-Mesa's `mesa.library` 1.104 and older, and it happens with stock QEMU too
 (it was seen with Yamagi Quake II's "OpenGL 3.2 (gl3)" renderer). After the
-first such error every OpenGL program stays black until the guest reboots.
+first such error, OpenGL programs that are running freeze, and new ones draw
+wrongly, until every OpenGL program has been closed. If one of them crashed
+instead of closing, a guest reboot may be needed.
 Install [Vividus-Mesa](https://github.com/orgin/vividus-mesa/releases/latest)
 1.2 or newer (`mesa.library` 1.105), or until then use a program's older GL
 renderer (in Yamagi Quake II: "OpenGL 1.4 (gl1)").
