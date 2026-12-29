@@ -161,6 +161,19 @@ static void i8259_set_irq(void *opaque, int irq, int level)
             cs->last_irr |= mask;
         } else {
             cs->last_irr &= ~mask;
+            if (cs->master && irq == 2) {
+                /*
+                 * The slave has withdrawn its request. On a real 8259A an
+                 * input must stay high until the first INTA; if it does not,
+                 * the CPU gets a spurious IRQ 7 and nothing is in service.
+                 * With the request still latched here, the CPU would get a
+                 * spurious IRQ 15 with IRQ 2 in service, and a guest that
+                 * sends no EOI for it (AmigaOS 4) would lose IRQ 3-15 for
+                 * good. Only the cascade input is handled: ISA devices may
+                 * rely on short pulses being latched.
+                 */
+                cs->irr &= ~mask;
+            }
         }
     }
     i8259_update_irq(cs);
