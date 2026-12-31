@@ -25,6 +25,13 @@ switch see [reference.md](reference.md).
 6. **Single CPU where it matters.** Several caches assume one guest CPU (the
    AmigaOne has one) and switch themselves off otherwise.
 
+## Branches
+
+- `main` is the release version. It gets fixes only: crashes, hangs, lost
+  data, wrong results, or something clearly slower than standard QEMU.
+- `development` is the next version. All other work goes there, and fixes
+  made on `main` are merged into it.
+
 ## Tree layout
 
 | Path | What |
