@@ -23,6 +23,8 @@ Every part is optional: do only the ones you want. Part 3 needs Part 2.
 - Celeritas runs about as fast as on Linux with the same PC. Every speed-up works.
 - Vividus and Vividus-Mesa also work with the ordinary QEMU 11.2 from MSYS2. We tested that Windows
   program with AmigaOS, but on Linux with Wine, not yet on a real Windows PC.
+- On Windows 11, OpenGL can run much slower in ordinary QEMU than it should: Windows may slow down its
+  timers. It still works. Celeritas has a fix for this.
 - Vividus needs a graphics card with a good OpenGL driver. Current NVIDIA and AMD cards, and Intel
   graphics from about 2015 on, have one. Older Intel graphics may not run every OpenGL program.
 - Only Celeritas has to be built. That takes longer than on Linux: Windows is slow at starting many
