@@ -247,15 +247,20 @@ celfs (the Celeritas file system) runs as a Kickstart module, `celfs.kmod`,
 so that the system disk itself can be served by the host from the first
 moment of booting. Skip this section if you do not use `celeritas-fs`.
 
-Build the AmigaOS parts (section 5), then add the module to your Kickstart
-zip:
+The module is in `Celeritas.lha` (section 5). Unpack the archive on the PC
+(`lha x Celeritas.lha`; Debian and Ubuntu have `lha` in the package
+`lhasa`), then add the module to your Kickstart zip:
 
 ```
-tools/mkkick.py /path/to/Kickstart.zip /path/to/Kickstart-celeritas.zip
+tools/mkkick.py /path/to/Kickstart.zip /path/to/Kickstart-celeritas.zip \
+    /path/to/Celeritas/Kickstart/celfs.kmod
 ```
 
-It copies `amigaos/guest/build/celfs-handler` in as `Kickstart/celfs.kmod`
-and adds `MODULE Kickstart/celfs.kmod` right after
+If you build the AmigaOS parts yourself, leave out the last argument: the
+script then takes `amigaos/guest/build/celfs-handler`.
+
+It puts the module in as `Kickstart/celfs.kmod` and adds
+`MODULE Kickstart/celfs.kmod` right after
 `MODULE Kickstart/fastfilesystem` in the Kicklayout. Boot with
 `-initrd Kickstart-celeritas.zip` from then on. Without a `celeritas-fs`
 device the module does nothing, so this Kickstart also boots standard QEMU.
@@ -279,6 +284,7 @@ and drives without a device, stay with FastFileSystem.
 | `Libs/celxad.library` | host unpacking of LhA, LZX, Zip and gzip archives for xadmaster.library |
 | `C/CelProbe` | loads the parts above at boot, each only when its device is present |
 | `C/celeritasprobe` | shows what is active; `celeritasprobe BENCHMARK` measures it |
+| `C/celclip` | the clipboard shared with the PC |
 | `Kickstart/celfs.kmod` | the Celeritas file system (section 4) |
 | `CelInstall` | installs and uninstalls from a Shell; the Installer uses it for the startup files |
 

@@ -13,8 +13,9 @@ What to expect on arm64:
   that work a lot on memory run slower than on an x86-64 PC. All the other parts work as
   on x86-64: the CPU speed-ups (host floating point, AltiVec with NEON), celfs, the
   network and the accelerator device.
-- Vividus graphics and OpenGL have not been tried on an arm64 computer's graphics chip
-  yet. Please report what `vividusprobe` and `vgltri` say (step 13), working or not.
+- Vividus graphics, window compositing included, have been reported to work on one arm64
+  computer (Qualcomm). There is no report about OpenGL programs there yet. Please report
+  what `vividusprobe` and `vgltri` say (step 13), working or not.
 
 You need:
 - AmigaOS 4.1 Final Edition already installed on QEMU's AmigaOne: its system disk image,
