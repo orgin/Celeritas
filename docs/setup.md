@@ -17,8 +17,10 @@ Contents:
 7. [Check that it works](#7-check-that-it-works)
 8. [Troubleshooting](#8-troubleshooting)
 
-For a one-page shortlist on Linux, Vividus and OpenGL included, see
-[quickstart-linux.md](quickstart-linux.md) (arm64: [quickstart-linux-arm64.md](quickstart-linux-arm64.md)). For the details of every device, option and switch see
+For a one-page shortlist, Vividus and OpenGL included, see the quick starts for
+[Linux on a PC](quickstart-linux-x86-64.md), [Linux on arm64](quickstart-linux-arm64.md),
+[Windows](quickstart-windows.md), [Macs with Apple silicon](quickstart-macos-arm64.md) and
+[Intel Macs](quickstart-macos-x86-64.md). For the details of every device, option and switch see
 [reference.md](reference.md); for working on Celeritas itself see
 [development.md](development.md).
 
@@ -28,7 +30,7 @@ For a one-page shortlist on Linux, Vividus and OpenGL included, see
   builds and runs on Windows with MSYS2 UCRT64 (tested on Windows 11 with
   `-display sdl,gl=on`, `celeritas-accel`, `celeritas-net` and
   `celeritas-fs`) and macOS on Apple Silicon (section 2, macOS part); the
-  steps below are for Linux.
+  steps below are for Linux; for Windows and macOS follow their quick starts.
 - AmigaOS 4.1 Final Edition (tested with Update 3) installed on a disk image
   for QEMU's AmigaOne machine (`-machine amigaone`), and the Kickstart zip
   you boot it with (`-kernel bboot -initrd Kickstart.zip`). If your system
@@ -180,10 +182,11 @@ home-directory install, configure with `--prefix=$HOME/celeritas`.
 
 **Limits:**
 
-- **Intel Macs** are untested and not in CI. The script finds Homebrew with
-  `brew --prefix` (`/usr/local` there), so the steps should work as they are,
-  but Homebrew no longer has ready-built packages for Intel Macs: `brew
-  install` builds everything from source (mesa needs llvm), which takes hours.
+- **Intel Macs** are untested and not in CI. Homebrew no longer has ready-built
+  packages for them (`brew install` builds everything from source, which takes
+  hours), so use MacPorts: see
+  [quickstart-macos-x86-64.md](quickstart-macos-x86-64.md). The script finds
+  MacPorts by itself.
 - **No fastmem.** Direct guest memory access needs an x86-64 host with Linux
   or Windows; on macOS (and on any ARM64 host) the soft TLB is used, which
   is slower for memory-heavy programs.
