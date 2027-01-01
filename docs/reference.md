@@ -211,6 +211,7 @@ diagnosis.
 | `CELERITAS_TB_SITES_DIRECT=0` | the caches on direct branches to another page |
 | `CELERITAS_TB_TABLE=0` | the shared jump table |
 | `CELERITAS_TB_REVALIDATE=0` | reusing a known block after a tlbie of its TLB class without the hash table lookup (`=check`: both, differences counted at exit) |
+| `CELERITAS_TB_DATA_PAGES=0` | dropping the translated blocks of a page that is written as data over and over (without it every write to a page that once held code stays slow) |
 | `CELERITAS_FUNCS=0` | routine recognition |
 | `CELERITAS_VIRTIO_FASTNOTIFY=0` | virtio notifications without the global lock |
 | `CELERITAS_IMAGE=0` | picture decoding (`celeritas-accel` reports none) |
