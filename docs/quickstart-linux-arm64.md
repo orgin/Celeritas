@@ -4,7 +4,9 @@ A shortlist of the steps for an AmigaOS 4.1 system on Celeritas, on an arm64 (AA
 computer running Linux, for example a Snapdragon X laptop, with Vividus graphics and
 OpenGL (Vividus-Mesa). The commands are for Ubuntu 24.04 or newer on arm64; each step
 links to the full instructions. (On a PC with an Intel or AMD processor, use
-[quickstart-linux.md](quickstart-linux.md) instead.)
+[quickstart-linux-x86-64.md](quickstart-linux-x86-64.md) instead. Other systems:
+[Windows](quickstart-windows.md), [Mac with Apple silicon](quickstart-macos-arm64.md),
+[Intel Mac](quickstart-macos-x86-64.md).)
 
 What to expect on arm64:
 - Celeritas is built and tested on Linux arm64 for every change (GitHub CI, Ubuntu
@@ -21,7 +23,8 @@ You need:
 - AmigaOS 4.1 Final Edition already installed on QEMU's AmigaOne: its system disk image,
   its `Kickstart.zip` and the `bboot` you boot it with today. The commands below expect
   them in `~/amiga` as `system.img`, `Kickstart.zip` and `bboot`; use your own names if
-  they differ.
+  they differ. Shut AmigaOS down first, then move the files there, or copy them and keep the
+  originals as a backup. From then on use only the disk image in `~/amiga`.
 - Linux 6.13 or newer, for the graphics memory shared with the host (`blob=true`):
   `uname -r` shows your version.
 
@@ -54,10 +57,12 @@ You need:
 4. **Build virglrenderer with the security fix** (recommended for Vividus 3D; it goes to
    `~/.local/celeritas-virgl` and leaves the system's copy alone):
 
+       cd ~/Celeritas
        tools/virglrenderer/build.sh
 
 5. **Build Celeritas** against it:
 
+       cd ~/Celeritas
        export PKG_CONFIG_PATH=$HOME/.local/celeritas-virgl/lib/pkgconfig
        ./configure --target-list=ppc-softmmu --enable-opengl --enable-virglrenderer \
            --enable-slirp --enable-sdl --enable-gtk --enable-vnc \
@@ -73,17 +78,19 @@ You need:
    default; [reference.md](reference.md) lists their switches. For a few percent more
    speed, a tuned build (LTO, PGO, `--march=native`) is in [tuned-build.md](tuned-build.md).
 
-6. **Download and unpack the three AmigaOS archives:**
+6. **Download the AmigaOS archives, and unpack two of them:**
 
        mkdir -p ~/amiga/archives && cd ~/amiga/archives
        curl -LO https://github.com/orgin/Celeritas/releases/latest/download/Celeritas.lha
        curl -LO https://github.com/orgin/vividus-virtualis/releases/latest/download/Vividus.lha
        curl -LO https://github.com/orgin/vividus-mesa/releases/latest/download/Vividus-Mesa.lha
+       curl -LO https://github.com/AmigaLabs/clib4/releases/download/v2.6/clib4-v2.6.lha
        lha x Celeritas.lha && lha x Vividus.lha
 
    The release pages: [Celeritas](https://github.com/orgin/Celeritas/releases),
    [Vividus](https://github.com/orgin/vividus-virtualis/releases),
-   [Vividus-Mesa](https://github.com/orgin/vividus-mesa/releases).
+   [Vividus-Mesa](https://github.com/orgin/vividus-mesa/releases),
+   [clib4](https://github.com/AmigaLabs/clib4/releases) (Vividus-Mesa needs 2.5 or newer).
 
 7. **Make the Kickstart**: add Vividus's two drivers, then celfs (the file system done by
    the host), to a copy of your `Kickstart.zip`. Your `Kickstart.zip` stays as it is.
@@ -102,32 +109,49 @@ You need:
 
 8. **Boot AmigaOS the way you do today** (your current QEMU, network card and Kickstart),
    so that the network still works while you install
-   ([setup.md, section 5](setup.md#5-the-amigaos-side-celeritaslha)). Copy the three
-   `.lha` files from `~/amiga/archives` to the Amiga, for example to `RAM:`.
+   ([setup.md, section 5](setup.md#5-the-amigaos-side-celeritaslha)), but with the disk image
+   in `~/amiga`: change the path in your start command if you moved or copied it. Never run two
+   QEMUs on the same image.
 
-9. **Install clib4.library 2.5 or newer** (Vividus-Mesa needs it) from the
-   [clib4 releases](https://github.com/AmigaLabs/clib4/releases).
+   Copy the four `.lha` files from `~/amiga/archives` to `RAM:` on the Amiga, in the way you
+   usually copy files. If you have no such way, let the computer serve them:
 
-10. **Install the three archives.** In a Shell:
+       cd ~/amiga/archives
+       python3 -m http.server --bind 127.0.0.1 8000
+
+   and open `http://10.0.2.2:8000/` in a web browser on the Amiga (with QEMU's usual `user`
+   network, that address is the computer). Save the files to `RAM:`, then press Ctrl+C on the computer.
+
+9. **Install clib4.library**, which Vividus-Mesa needs. In an AmigaOS Shell:
 
        cd RAM:
-       lha x Celeritas.lha
-       lha x Vividus.lha
-       lha x Vividus-Mesa.lha
+       lha x clib4-v2.6.lha
 
-   Then double-click `Install` in each drawer, in this order:
-   1. `RAM:Celeritas`;
-   2. `RAM:Vividus`: say yes when it offers to install the Vividus monitor
-      (`DEVS:Monitors/Vividus`);
-   3. `RAM:Vividus-Mesa`: it keeps your earlier `mesa.library`, so you can go back.
+   Then double-click `Install` in the `clib4` drawer.
 
-   Each drawer has a guide, also readable online:
-   [Celeritas.guide](../amigaos/package/Celeritas/Celeritas.guide),
-   [Vividus.guide](https://github.com/orgin/vividus-virtualis/blob/main/release/Vividus.guide) ("Installing", "The monitor"),
-   [Vividus-Mesa.guide](https://github.com/orgin/vividus-mesa/blob/main/mesa/release/Vividus-Mesa.guide).
-   Keep the OpenGL test for step 13, then shut AmigaOS down:
+10. **Install the three archives.** In the AmigaOS Shell:
 
-       copy RAM:Vividus-Mesa/Tests/vgltri C:
+        cd RAM:
+        lha x Celeritas.lha
+        lha x Vividus.lha
+        lha x Vividus-Mesa.lha
+
+    Then double-click `Install` in each drawer, in this order:
+    1. `RAM:Celeritas`;
+    2. `RAM:Vividus`: say yes when it offers to install the Vividus monitor
+       (`DEVS:Monitors/Vividus`);
+    3. `RAM:Vividus-Mesa`: it keeps your earlier `mesa.library`, so you can go back.
+
+    Each drawer has a guide, also readable online:
+    [Celeritas.guide](../amigaos/package/Celeritas/Celeritas.guide),
+    [Vividus.guide](https://github.com/orgin/vividus-virtualis/blob/main/release/Vividus.guide) ("Installing", "The monitor"),
+    [Vividus-Mesa.guide](https://github.com/orgin/vividus-mesa/blob/main/mesa/release/Vividus-Mesa.guide).
+
+    Copy the OpenGL test to `C:` for step 13 (`RAM:` is emptied when you shut down):
+
+        copy RAM:Vividus-Mesa/Tests/vgltri C:
+
+    Then shut AmigaOS down and close QEMU.
 
 ## Start it
 
@@ -168,7 +192,7 @@ You need:
 
 ## Check it
 
-13. In a Shell:
+13. In an AmigaOS Shell:
 
         celeritasprobe
         vividusprobe

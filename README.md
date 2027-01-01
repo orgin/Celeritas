@@ -10,9 +10,12 @@ endorsed by it. QEMU is a trademark of Fabrice Bellard.
 
 ## Documentation
 
-- Quick start, the short guides: [Linux on a PC](docs/quickstart-linux.md) and
-  [Linux on arm64](docs/quickstart-linux-arm64.md), with Vividus graphics and
-  OpenGL included.
+- Quick start, the short guides, with Vividus graphics and OpenGL included:
+  [Linux on a PC](docs/quickstart-linux-x86-64.md),
+  [Linux on arm64](docs/quickstart-linux-arm64.md),
+  [Windows](docs/quickstart-windows.md),
+  [Mac with Apple silicon](docs/quickstart-macos-arm64.md) and
+  [Intel Mac](docs/quickstart-macos-x86-64.md).
 - [docs/setup.md](docs/setup.md): setting up an AmigaOS 4.1 system on
   Celeritas, step by step (build, Kickstart, the AmigaOS parts, the command
   line, checking it).
