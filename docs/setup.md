@@ -374,6 +374,9 @@ Line by line, what is Celeritas-specific:
   should serve, `drive=` naming the `-drive id=`. `unit=` is the AmigaOS
   unit of that disk on the IDE controller: the first `-drive` is unit 0, the
   second unit 1. Any number of disks.
+- **G3 or G4?** The example uses a G3 processor (`-cpu g3`), which suits most programs. For programs
+  made for AltiVec, the G4's vector unit, use `-cpu 7457_v1.2` instead. Celeritas speeds up AltiVec
+  too. You can switch back at any time.
 - **Sound:** `-audio pa` is for Linux (PulseAudio, or PipeWire's stand-in for it). On Windows use
   `-audio dsound`, on a Mac `-audio coreaudio`.
 - **Graphics:** the example uses Vividus (`virtio-gpu-gl-pci` with
