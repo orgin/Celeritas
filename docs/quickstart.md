@@ -117,7 +117,8 @@ something, this is where to get one that has it:
 
 ## What you need first
 
-- **AmigaOS 4.1 Final Edition, already running in QEMU** (the *AmigaOne* machine). These guides do
+- **AmigaOS 4.1 Final Edition, with the latest updates from Hyperion installed, already running in
+  QEMU** (the *AmigaOne* machine). These guides do
   not show how to install AmigaOS, and AmigaOS is not part of these projects.
 - **The three files you start it with:** the disk image (your Amiga's hard disk, as one big file),
   `Kickstart.zip` and `bboot`. Not sure where they are? Look in the command you start AmigaOS with:
