@@ -1,75 +1,150 @@
-# Quick start on a Mac with Apple silicon: Celeritas + Vividus + Vividus-Mesa
+# Quick start: Mac with Apple silicon
 
-A shortlist of the steps for an AmigaOS 4.1 system on Celeritas, on a Mac with an Apple processor (M1 or newer), with
-Vividus graphics and OpenGL (Vividus-Mesa). Each step links to the full instructions. (Other
-systems: [Intel Mac](quickstart-macos-x86-64.md), [Linux](quickstart-linux-x86-64.md),
-[Linux on arm64](quickstart-linux-arm64.md), [Windows](quickstart-windows.md).)
+How to install Celeritas, Vividus and Vividus-Mesa on a Mac with an Apple processor (M1 or newer).
 
-What to expect:
-- **Speed:** AmigaOS's floating point and AltiVec run on the Mac's own units. One speed-up is
-  missing: fastmem, the direct access to guest memory. Programs that work a lot on memory gain
-  less from Celeritas than on a Linux or Windows PC.
-- **Graphics:** Vividus and OpenGL use Apple's own OpenGL. macOS still has it, but Apple stopped
-  at version 4.1: programs that ask for more, or for OpenGL ES 3.1, do not run. Vividus's 2D work
-  and the window effects are done by the Mac's processor, because Apple's OpenGL lacks what they
-  need on the graphics chip. Graphics memory cannot be shared (`blob=true`).
-- **Disks, network, sound and the clipboard** work as on Linux.
-- Everything is built for Apple silicon; Rosetta is not needed.
-- Every change is built and its self-tests run on a Mac with Apple silicon. Releases are tested
-  with AmigaOS on Linux PCs. On a Mac, AmigaOS has run on QEMU's `pegasos2` machine with OpenGL
-  programs. This page's `amigaone` machine and Vividus's screen driver should work the same way.
-  Please tell us how it goes (see Help).
+What they are and what they give you: [quickstart.md](quickstart.md).
+
+Other computers: [Linux on a PC](quickstart-linux-x86-64.md), [Linux on an Arm computer](quickstart-linux-arm64.md), [Windows](quickstart-windows.md), [Intel Mac](quickstart-macos-x86-64.md).
+
+## Choose your parts
+
+This guide uses the Celeritas program (Part 1A) for everything.
+After that, do only the parts you want. Part 3 needs Part 2.
+
+| Part | What you get | Do it if |
+|---|---|---|
+| [Get ready](#get-ready) | | always |
+| [Part 1A: the Celeritas program](#part-1a-the-celeritas-program) | a faster emulator | always |
+| [Part 1B: Celeritas inside AmigaOS](#part-1b-celeritas-inside-amigaos) | faster disks and network, a shared clipboard | you want it. It is optional |
+| [Part 2: Vividus](#part-2-vividus) | a better picture | you want it. Works with or without Part 1B |
+| [Part 3: Vividus-Mesa](#part-3-vividus-mesa) | OpenGL for 3D games and programs | you want it. Needs Part 2 |
+
+**Ordinary QEMU in place of Part 1A?** Not for Vividus: QEMU from Homebrew or MacPorts normally comes
+without OpenGL, which Vividus needs.
+
+## What to expect on this Mac
+
+- One speed-up is missing: the direct access to the Amiga's memory (fastmem). Programs that work a lot
+  on memory gain less than on a PC. All the other parts of Celeritas are there.
+- Vividus and OpenGL use Apple's own OpenGL, which stopped at version 4.1. Programs that need more, or
+  OpenGL ES 3.1, do not run.
+- Vividus's drawing and window effects are done by the Mac's processor, not its graphics chip.
+- Every change to Celeritas is built on a Mac with Apple silicon, and its self-tests run there. Releases are tested with
+  AmigaOS on Linux.
+- On a Mac, AmigaOS has run on QEMU's `pegasos2` machine with OpenGL programs. This guide's `amigaone`
+  machine and Vividus's screen driver should work the same way. Please tell us how it goes.
+
+## Get ready
 
 You need:
-- AmigaOS 4.1 Final Edition already installed on QEMU's AmigaOne: its system disk image,
-  its `Kickstart.zip` and the `bboot` you boot it with today. Step 1 shows where to put them.
+- AmigaOS 4.1 Final Edition, already running on QEMU's AmigaOne: its disk image, its
+  `Kickstart.zip` and the `bboot` you start it with today. Not sure where they are? Look in the
+  command you start it with: the disk image comes after `file=`, `bboot` after `-kernel`, and the
+  Kickstart after `-initrd`.
 - macOS 15 or newer, with the latest updates.
 - About 10 GB of free disk space.
 
-## On the Mac
+Type or paste the commands in **Terminal** (in Applications > Utilities), unless the guide says "in an
+AmigaOS Shell".
 
-Type the commands of steps 1 to 8 and 11 in Terminal. Those of steps 9, 10 and 13 are for the
-Amiga.
-
-1. **Install Apple's command line tools and Homebrew:**
+1. **Install Apple's command line tools.**
 
        xcode-select --install
 
    Click Install in the window that opens, and wait until it has finished.
-   Then install Homebrew as [brew.sh](https://brew.sh) says, do what it prints under "Next
-   steps", and open a new Terminal window.
 
-   Make the folder for your AmigaOS files and open it:
+2. **Install Homebrew.**
+
+   It is a free collection of tools. Install it as [brew.sh](https://brew.sh) says, do what it prints under "Next steps",
+   then open a new Terminal window.
+
+3. **Put your Amiga files in one folder.**
+
+   Make the folder:
 
        mkdir -p ~/amiga && open ~/amiga
 
-   Shut AmigaOS down, and move your disk image, `Kickstart.zip` and `bboot` there, or copy them
-   and keep the originals as a backup. The commands below expect the names `system.img`,
-   `Kickstart.zip` (not unpacked) and `bboot`. Check them with `ls ~/amiga`: Finder can hide
-   endings such as `.zip`.
-   From then on use only the disk image in this folder.
+   Shut AmigaOS down. Then move your three files into that folder, or copy them and keep the
+   originals as a backup. Give them the names `system.img` (the disk image), `Kickstart.zip` (do
+   not unpack it) and `bboot`. Check them with `ls ~/amiga`:
+   Finder can hide endings such as `.zip`.
 
-2. **Install the build tools and libraries**
-   ([setup.md, macOS](setup.md#macos-apple-silicon)):
+   From now on, use only the disk image in this folder.
+
+4. **Install the tools and libraries.**
 
        brew install pkg-config ninja meson sdl2 dtc glib pixman libslirp openssl@3 \
-           jpeg-turbo libpng mesa lhasa
+           jpeg-turbo libpng mesa lhasa xorriso
        python3 -m pip install --user --break-system-packages pyyaml
 
-   If the last command says `no such option`, open a new Terminal window and repeat it: Apple's
-   older `python3` was used. `lhasa` unpacks the AmigaOS archives in step 6.
+   If the last command says `no such option`, open a new Terminal window and repeat it. `lhasa` unpacks
+   the Amiga archives; the rest is for building ([setup.md, macOS](setup.md#macos-apple-silicon)).
 
-3. **Get Celeritas:**
+5. **Make a copy of your Kickstart.**
+
+   The parts add their drivers to this copy. Your `Kickstart.zip` stays as it is.
+
+       cd ~/amiga
+       mkdir -p archives
+       cp Kickstart.zip Kickstart-new.zip
+
+   Do this once only. Doing it again later would take the drivers out again.
+
+### How to copy files to the Amiga
+
+Each part has an archive (`.lha`) to copy from `~/amiga/archives` on the Mac to `RAM:` on the Amiga.
+Use the way you copy files today. If you have no such way, here are two.
+
+**With a CD image** (needs nothing extra on the Amiga):
+
+1. In the Terminal window, put your archives on an Amiga CD:
+
+       cd ~/amiga
+       xorriso -as mkisofs -quiet -J -r -V AMIGAFILES -o files.iso archives
+
+2. Put the CD in the Amiga's drive. In your start command, look for `id=cd` and write `,file=files.iso`
+   right after it. If there is no `id=cd`, add `-cdrom files.iso` at the end. Type `cd ~/amiga` before
+   you start it.
+3. In an AmigaOS Shell, type:
+
+       copy CD0:#?.lha RAM:
+
+Make the CD again when you have downloaded new archives, and only while AmigaOS is not running.
+
+**With a web browser on the Amiga:**
+
+1. In a second Terminal window, type:
+
+       cd ~/amiga/archives
+       python3 -m http.server --bind 127.0.0.1 8000
+
+2. In the browser on the Amiga, open `http://10.0.2.2:8000/` (this needs QEMU's usual `user` network).
+   Once AmigaOS runs with Celeritas's own network (Part 1B), open
+   `http://127.0.0.1:8000/` instead.
+3. Click the archive and save it to `RAM:`.
+4. When you have all your files, press Ctrl+C in that window.
+
+`RAM:` is emptied when the Amiga restarts, so install what you copied before you shut down.
+
+---
+
+## Part 1A: the Celeritas program
+
+*Everyone needs this part.*
+
+1. **Get Celeritas.**
 
        git clone https://github.com/orgin/Celeritas.git ~/Celeritas
 
-4. **Build libepoxy and virglrenderer with the macOS patches** (OpenGL needs them; they go to
-   `~/.local/celeritas-deps`, and virglrenderer gets its security fix too):
+2. **Build the graphics libraries.**
 
        cd ~/Celeritas
        tools/macos/build-deps.sh
 
-5. **Build Celeritas** against them:
+   These are libepoxy and virglrenderer with fixes for the Mac. They go to `~/.local/celeritas-deps`.
+   Vividus uses them.
+
+3. **Build Celeritas.**
 
        cd ~/Celeritas
        export PKG_CONFIG_PATH=$HOME/.local/celeritas-deps/lib/pkgconfig:$(brew --prefix openssl@3)/lib/pkgconfig:$(brew --prefix jpeg-turbo)/lib/pkgconfig
@@ -78,149 +153,277 @@ Amiga.
            --disable-gtk --disable-docs --disable-rust --disable-tools --disable-guest-agent
        make -C build -j$(sysctl -n hw.ncpu) qemu-system-ppc
 
-   The result is `~/Celeritas/build/qemu-system-ppc`. Check that it uses the patched
-   virglrenderer: `otool -L build/qemu-system-ppc | grep -i virgl` must show
-   `.local/celeritas-deps`.
+   Check it: `otool -L build/qemu-system-ppc | grep -i virgl` must show `.local/celeritas-deps`.
 
-   The CPU speed-ups that work on a Mac are on by default; [reference.md](reference.md)
-   lists their switches.
+   `configure` downloads a few small files itself, so stay online.
 
-6. **Download the AmigaOS archives, and unpack two of them:**
+**Done.** You have a faster emulator: `~/Celeritas/build/qemu-system-ppc`. Go on with the
+parts you want.
 
-       mkdir -p ~/amiga/archives && cd ~/amiga/archives
-       curl -LO https://github.com/orgin/Celeritas/releases/latest/download/Celeritas.lha
-       curl -LO https://github.com/orgin/vividus-virtualis/releases/latest/download/Vividus.lha
-       curl -LO https://github.com/orgin/vividus-mesa/releases/latest/download/Vividus-Mesa.lha
-       curl -LO https://github.com/AmigaLabs/clib4/releases/download/v2.6/clib4-v2.6.lha
-       lha x Celeritas.lha && lha x Vividus.lha
+If Part 1A is all you want, start AmigaOS with the command you use today, with these changes:
+- Type `cd ~/amiga` first.
+- The program is the one above. Add `-L ~/Celeritas/pc-bios`.
+- Use the names `system.img`, `Kickstart.zip` and `bboot` for your three files.
+- If it has a network line with `vmnet`, replace that part with `-netdev user,id=net0` (keep your own `-device` line with `netdev=net0`): Celeritas is built without vmnet.
 
-   The release pages: [Celeritas](https://github.com/orgin/Celeritas/releases),
-   [Vividus](https://github.com/orgin/vividus-virtualis/releases),
-   [Vividus-Mesa](https://github.com/orgin/vividus-mesa/releases),
-   [clib4](https://github.com/AmigaLabs/clib4/releases) (Vividus-Mesa needs 2.5 or newer).
+---
 
-7. **Make the Kickstart**: add Vividus's two drivers, then celfs (the file system done by
-   the host), to a copy of your `Kickstart.zip`. Your `Kickstart.zip` stays as it is.
+## Part 1B: Celeritas inside AmigaOS
 
-       cd ~/amiga
-       python3 archives/Vividus/Host/mkkick.py Kickstart.zip Kickstart-vividus.zip \
-           vividus.library=archives/Vividus/Kickstart/vividus.library \
-           vividus.chip=archives/Vividus/Kickstart/vividus.chip
-       python3 ~/Celeritas/tools/mkkick.py Kickstart-vividus.zip Kickstart-celeritas.zip \
-           archives/Celeritas/Kickstart/celfs.kmod
+*Optional. Skip it if you only want Vividus.*
 
-   Details: [setup.md, section 4](setup.md#4-kickstart-with-celfs), and "The Kickstart"
-   in [Vividus.guide](https://github.com/orgin/vividus-virtualis/blob/main/release/Vividus.guide).
+### On the Mac
 
-## In AmigaOS
-
-8. **Boot AmigaOS the way you do today** (your current QEMU, network card and Kickstart),
-   so that the network still works while you install
-   ([setup.md, section 5](setup.md#5-the-amigaos-side-celeritaslha)), but with the disk image
-   in `~/amiga`: change the path in your start command if you moved or copied it. Never run two
-   QEMUs on the same image.
-
-   Copy the four `.lha` files from `~/amiga/archives` to `RAM:` on the Amiga, in the way you
-   usually copy files. If you have no such way, let the Mac serve them:
+1. **Download the AmigaOS part, and add its disk driver to the Kickstart.**
 
        cd ~/amiga/archives
-       python3 -m http.server --bind 127.0.0.1 8000
+       curl -LO https://github.com/orgin/Celeritas/releases/latest/download/Celeritas.lha
+       lha x Celeritas.lha
+       cd ~/amiga
+       python3 ~/Celeritas/tools/mkkick.py Kickstart-new.zip Kickstart-new.zip \
+           archives/Celeritas/Kickstart/celfs.kmod
 
-   and open `http://10.0.2.2:8000/` in a web browser on the Amiga (with QEMU's usual `user`
-   network, that address is the Mac). Save the files to `RAM:`, then press Ctrl+C on the Mac.
+   Details: [setup.md, section 4](setup.md#4-kickstart-with-celfs).
 
-9. **Install clib4.library**, which Vividus-Mesa needs. In an AmigaOS Shell:
+### In AmigaOS
+
+2. **Start AmigaOS the way you do today.**
+
+   Use your QEMU and your start command, but change the paths of the disk image, `Kickstart.zip` and `bboot` to
+   the ones in `~/amiga`. Otherwise you install on the old disk. Do not use `Kickstart-new.zip` yet.
+
+   **Already did Part 2?** Then use the start command from Part 2, unchanged.
+
+   Copy `Celeritas.lha` to `RAM:` ([how](#how-to-copy-files-to-the-amiga)).
+
+3. **Install it.**
+
+   In an AmigaOS Shell:
+
+       cd RAM:
+       lha x Celeritas.lha
+
+   Open the `Celeritas` drawer in `RAM:`, double-click `Install` and let it install. Then shut AmigaOS down and
+   close QEMU.
+
+### Start and check
+
+4. **Start AmigaOS with Celeritas.**
+
+   **Already did Part 2?** Then do not use this command, but the one called "With Celeritas" in
+   [Part 2](#part-2-vividus).
+
+       cd ~/amiga
+       ~/Celeritas/build/qemu-system-ppc -machine amigaone -L ~/Celeritas/pc-bios \
+         -rtc base=localtime -cpu g3 -m 2048 \
+         -display sdl,window-close=off -vga none \
+         -device sm501 \
+         -device es1370,addr=0x0A \
+         -drive id=hd0,media=disk,format=raw,file=system.img \
+         -device celeritas-fs,drive=hd0,unit=0 \
+         -kernel bboot -initrd Kickstart-new.zip \
+         -drive if=none,id=cd -device ide-cd,drive=cd,bus=ide.1 \
+         -nic none -device celeritas-net \
+         -audio coreaudio \
+         -device celeritas-accel
+
+   This uses the graphics card most people have today (`sm501`). If yours is another one, use your
+   own `-device` line for it.
+
+5. **Check it.**
+
+   In an AmigaOS Shell, type `celeritasprobe`. It lists every Celeritas part and says whether it is
+   active.
+
+**Done.** You can stop here, or go on with Part 2.
+
+More: [setup.md](setup.md) (what each part does, the start command line by line, problems),
+[reference.md](reference.md) (every option and speed-up),
+[Celeritas.guide](../amigaos/package/Celeritas/Celeritas.guide).
+
+---
+
+## Part 2: Vividus
+
+*Optional. This guide uses the Celeritas program (Part 1A) for it. Works with or without Part 1B.*
+
+### On the Mac
+
+1. **Download Vividus.**
+
+       cd ~/amiga/archives
+       curl -LO https://github.com/orgin/vividus-virtualis/releases/latest/download/Vividus.lha
+       lha x Vividus.lha
+
+### In AmigaOS
+
+2. **Start AmigaOS the way you did until now.**
+
+   Did you do Part 1B? Use the start command from there. Otherwise start AmigaOS the way you do today,
+   but change the paths of the disk image, `Kickstart.zip` and `bboot` to the ones in `~/amiga`.
+
+   Copy `Vividus.lha` to `RAM:` ([how](#how-to-copy-files-to-the-amiga)).
+
+3. **Install it.**
+
+   In an AmigaOS Shell:
+
+       cd RAM:
+       lha x Vividus.lha
+
+   Open the `Vividus` drawer in `RAM:`, double-click `Install` and choose "Install". Say **yes** when it offers to
+   install the Vividus monitor. Then shut AmigaOS down and close QEMU.
+
+### On the Mac again
+
+4. **Add its two drivers to the Kickstart.**
+
+       cd ~/amiga
+       python3 archives/Vividus/Host/mkkick.py Kickstart-new.zip Kickstart-tmp.zip \
+           vividus.library=archives/Vividus/Kickstart/vividus.library \
+           vividus.chip=archives/Vividus/Kickstart/vividus.chip
+       mv Kickstart-tmp.zip Kickstart-new.zip
+
+   Keep the two names in the `mkkick.py` line different, as above. With the same name twice, the file is
+   destroyed.
+
+### Start and check
+
+5. **Start AmigaOS with Vividus.**
+
+   Use the command that fits.
+
+   **With Celeritas (Part 1B):**
+
+       cd ~/amiga
+       ~/Celeritas/build/qemu-system-ppc -machine amigaone -L ~/Celeritas/pc-bios \
+         -rtc base=localtime -cpu g3 -m 2048 \
+         -display sdl,gl=on,window-close=off -vga none \
+         -device virtio-gpu-gl-pci,addr=0x0F \
+         -device es1370,addr=0x0A \
+         -drive id=hd0,media=disk,format=raw,file=system.img \
+         -device celeritas-fs,drive=hd0,unit=0 \
+         -kernel bboot -initrd Kickstart-new.zip \
+         -drive if=none,id=cd -device ide-cd,drive=cd,bus=ide.1 \
+         -nic none -device celeritas-net \
+         -audio coreaudio \
+         -device celeritas-accel
+
+   **Without Part 1B:**
+
+       cd ~/amiga
+       ~/Celeritas/build/qemu-system-ppc -machine amigaone -L ~/Celeritas/pc-bios \
+         -rtc base=localtime -cpu g3 -m 2048 \
+         -display sdl,gl=on,window-close=off -vga none \
+         -device virtio-gpu-gl-pci,addr=0x0F \
+         -device es1370,addr=0x0A \
+         -drive id=hd0,media=disk,format=raw,file=system.img \
+         -kernel bboot -initrd Kickstart-new.zip \
+         -drive if=none,id=cd -device ide-cd,drive=cd,bus=ide.1 \
+         -netdev user,id=net0 -device rtl8139,netdev=net0 \
+         -audio coreaudio \
+         -device celeritas-accel
+
+   The `-netdev` line is QEMU's simple network card; if you have network lines of your own today, use
+   those.
+
+6. **Choose a screen mode.**
+
+   Open the `Prefs` drawer on your System disk, then `ScreenMode`, and choose a Vividus mode:
+   RGB16PC is the fastest for OpenGL, ARGB32 gives the best colours.
+
+   On a Retina display, choose a mode no larger than the "looks like" size in System Settings >
+   Displays. macOS enlarges the picture, so it looks slightly soft.
+
+7. **Turn on shadows and see-through windows, if you like.**
+
+   Open `GUI` in the `Prefs` drawer, click "Effects" in the list, tick "Enable" under "Compositing
+   effects" and click "Save". ([More about it](https://github.com/orgin/vividus-virtualis#turning-on-compositing).)
+
+8. **Check it.**
+
+   In an AmigaOS Shell, type `vividusprobe`. It lists what Vividus uses and, where something is off,
+   why.
+
+**Done.** You can stop here, or go on with Part 3.
+
+More: [Vividus.guide](https://github.com/orgin/vividus-virtualis/blob/main/release/Vividus.guide) (settings, screen modes, known limits, problems, removing it),
+[Vividus README](https://github.com/orgin/vividus-virtualis/blob/main/README.md).
+
+---
+
+## Part 3: Vividus-Mesa
+
+*Optional. Needs Vividus: do Part 2 first, and start AmigaOS with its command.*
+
+### On the Mac
+
+1. **Download Vividus-Mesa, and clib4, which it needs.**
+
+       cd ~/amiga/archives
+       curl -LO https://github.com/orgin/vividus-mesa/releases/latest/download/Vividus-Mesa.lha
+       curl -LO https://github.com/AmigaLabs/clib4/releases/download/v2.6/clib4-v2.6.lha
+
+### In AmigaOS
+
+2. **Copy both archives to `RAM:`.**
+
+   Start AmigaOS with the command from Part 2, then copy them
+   ([how](#how-to-copy-files-to-the-amiga)).
+
+3. **Install clib4 first.**
+
+   Skip this step if you already have clib4 2.5 or newer: `Version LIBS:clib4.library` in an AmigaOS Shell
+   shows it. Not sure? Just do it. In the Shell:
 
        cd RAM:
        lha x clib4-v2.6.lha
 
-   Then double-click `Install` in the `clib4` drawer.
+   Open the `clib4` drawer in `RAM:` and double-click `Install`.
 
-10. **Install the three archives.** In the AmigaOS Shell:
+4. **Install Vividus-Mesa.**
 
-        cd RAM:
-        lha x Celeritas.lha
-        lha x Vividus.lha
-        lha x Vividus-Mesa.lha
+   In the Shell:
 
-    Then double-click `Install` in each drawer, in this order:
-    1. `RAM:Celeritas`;
-    2. `RAM:Vividus`: say yes when it offers to install the Vividus monitor
-       (`DEVS:Monitors/Vividus`);
-    3. `RAM:Vividus-Mesa`: it keeps your earlier `mesa.library`, so you can go back.
+       cd RAM:
+       lha x Vividus-Mesa.lha
 
-    Each drawer has a guide, also readable online:
-    [Celeritas.guide](../amigaos/package/Celeritas/Celeritas.guide),
-    [Vividus.guide](https://github.com/orgin/vividus-virtualis/blob/main/release/Vividus.guide) ("Installing", "The monitor"),
-    [Vividus-Mesa.guide](https://github.com/orgin/vividus-mesa/blob/main/mesa/release/Vividus-Mesa.guide).
+   Open the `Vividus-Mesa` drawer in `RAM:`, double-click `Install` and choose "Install". It keeps
+   your old `mesa.library`, so you can go back.
 
-    Copy the OpenGL test to `C:` for step 13 (`RAM:` is emptied when you shut down):
+5. **Check it.**
 
-        copy RAM:Vividus-Mesa/Tests/vgltri C:
+   In the Shell:
 
-    Then shut AmigaOS down and close QEMU.
+       RAM:Vividus-Mesa/Tests/vgltri
 
-## Start it
+   It draws a triangle with OpenGL and ends with `PASSED`.
 
-11. **Start Celeritas with every device** (each line is explained in
-    [setup.md, section 6](setup.md#6-the-qemu-command-line)):
+**Done.**
 
-        cd ~/amiga
-        ~/Celeritas/build/qemu-system-ppc -machine amigaone -L ~/Celeritas/pc-bios \
-          -rtc base=localtime -cpu g3 -m 2048 \
-          -display sdl,gl=on,window-close=off -vga none \
-          -device virtio-gpu-gl-pci,addr=0x0F \
-          -device es1370,addr=0x0A \
-          -drive id=hd0,media=disk,format=raw,file=system.img \
-          -device celeritas-fs,drive=hd0,unit=0 \
-          -kernel bboot -initrd Kickstart-celeritas.zip \
-          -drive if=none,id=cd -device ide-cd,drive=cd,bus=ide.1 \
-          -nic none -device celeritas-net \
-          -audio coreaudio \
-          -device celeritas-accel
+More: [Vividus-Mesa.guide](https://github.com/orgin/vividus-mesa/blob/main/mesa/release/Vividus-Mesa.guide) (settings, known limits, problems, going back),
+[Vividus-Mesa README](https://github.com/orgin/vividus-mesa/blob/main/README.md).
 
-    - Keep the devices with a fixed `addr=` first.
-    - For a second disk (for example `work.img`), add
-      `-drive id=hd1,media=disk,format=raw,file=work.img -device celeritas-fs,drive=hd1,unit=1`
-      after the first disk's two lines.
-    - The **Command keys are the Amiga keys**. macOS keeps some combinations for itself (Cmd+Q, W,
-      H, M and Tab). `window-close=off` stops Cmd+Q from switching the Amiga off without a
-      shutdown: shut down from AmigaOS, or press Ctrl+C in Terminal if it hangs.
-    - **Control+Option+G** releases the mouse, **Control+Option+F** switches full screen.
-    - Do not add `blob=true` or `hostmem=`: Apple's OpenGL cannot share graphics memory.
-    - If AmigaOS does not start this way, try the command line you use today with Celeritas's
-      program and `-L ~/Celeritas/pc-bios`, then add the devices one at a time, and tell us which
-      one stops it.
-    - The devices' options: [reference.md, Devices](reference.md#devices); Vividus's
-      QEMU options: "QEMU's options" in [Vividus.guide](https://github.com/orgin/vividus-virtualis/blob/main/release/Vividus.guide) and the
-      [Vividus README](https://github.com/orgin/vividus-virtualis/blob/main/README.md).
+---
 
-12. **Choose a Vividus screen mode and turn on compositing.** In Prefs/ScreenMode, RGB16PC is the fastest for
-    OpenGL, ARGB32 gives the best colours ("Screen modes" in [Vividus.guide](https://github.com/orgin/vividus-virtualis/blob/main/release/Vividus.guide)).
+## Good to know
 
-    Then turn on window compositing (soft shadows, see-through windows): open Prefs/GUI,
-    choose "Effects" in the Subsystem list, tick "Enable" under "Compositing effects" and
-    click "Save". It works at once, on 16- and 32-bit screen modes. Details: [Turning on
-    compositing](https://github.com/orgin/vividus-virtualis#turning-on-compositing) in the
-    Vividus README, or "Compositing" in Vividus.guide.
-
-    On a Retina display, choose a mode no larger than the "looks like" size in System Settings >
-    Displays. macOS enlarges the picture, so it looks slightly soft.
-
-## Check it
-
-13. In an AmigaOS Shell:
-
-        celeritasprobe
-        vividusprobe
-        vgltri
-
-    `celeritasprobe` lists every Celeritas part and whether it is active, `vividusprobe`
-    what Vividus uses (and why, where something is off), and `vgltri` draws a triangle
-    with OpenGL. `celeritasprobe BENCHMARK` also times Celeritas; run it on standard QEMU
-    too to compare. What they report: [setup.md, section 7](setup.md#7-check-that-it-works),
-    "Checking it" in [Vividus.guide](https://github.com/orgin/vividus-virtualis/blob/main/release/Vividus.guide) and the
-    [vividusprobe README](https://github.com/orgin/vividus-virtualis/blob/main/tools/vividusprobe/README.md).
+- **The Command keys are the Amiga keys.** macOS keeps some combinations for itself (Cmd+Q, W, H, M and
+  Tab). `window-close=off` stops Cmd+Q from switching the Amiga off without a shutdown: shut down from
+  AmigaOS, or press Ctrl+C in Terminal if it hangs.
+- **Keys:** Control+Option+G releases the mouse, Control+Option+F switches full screen.
+- **Save typing:** put your start command in a plain text file `start.sh` in the `amiga` folder and
+  start it with `sh ~/amiga/start.sh`.
+- **Do not add `blob=true` or `hostmem=`,** which other guides use: Apple's OpenGL cannot do it.
+- **A second disk** (for example `work.img`): after the lines of the first disk, add
+  `-drive id=hd1,media=disk,format=raw,file=work.img`. With Celeritas (Part 1B), also add
+  `-device celeritas-fs,drive=hd1,unit=1`.
+- **Order matters:** if you add a `-device` line of your own, put it after the ones shown here.
+- **Never start two emulators with the same disk image.** It damages the disk.
+- **If AmigaOS does not start,** go back to the last command that worked. `Kickstart.zip` is still
+  your original. Then add one `-device` line at a time and tell us which one stops it.
+- **Every option explained:** [setup.md, section 6](setup.md#6-the-qemu-command-line) and
+  "QEMU's options" in [Vividus.guide](https://github.com/orgin/vividus-virtualis/blob/main/release/Vividus.guide).
 
 ## More information
 
@@ -251,11 +454,12 @@ Amiga.
 
 ## Help
 
-- Making a report: [probes.md](probes.md) shows which probe programs to run and what to send.
-- Troubleshooting: [setup.md, section 8](setup.md#8-troubleshooting), "When something is
-  off" and "Known limits" in [Vividus.guide](https://github.com/orgin/vividus-virtualis/blob/main/release/Vividus.guide), and [Vividus-Mesa.guide](https://github.com/orgin/vividus-mesa/blob/main/mesa/release/Vividus-Mesa.guide).
-- On a Mac, include in a report (instead of the Linux commands in probes.md): the model and
-  processor, the macOS version, and everything QEMU printed in Terminal.
+- Making a report: [probes.md](probes.md) shows which programs to run and what to send.
+  On a Mac, send these instead of the Linux details: the model and processor, the macOS version, and
+  everything QEMU printed in Terminal.
+- Problems: [setup.md, section 8](setup.md#8-troubleshooting), "When something is off" in
+  [Vividus.guide](https://github.com/orgin/vividus-virtualis/blob/main/release/Vividus.guide) and in
+  [Vividus-Mesa.guide](https://github.com/orgin/vividus-mesa/blob/main/mesa/release/Vividus-Mesa.guide).
 - Questions and bugs:
   - Celeritas: [Celeritas issues](https://github.com/orgin/Celeritas/issues)
   - Vividus: [Vividus issues](https://github.com/orgin/vividus-virtualis/issues)
