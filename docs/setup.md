@@ -48,6 +48,7 @@ Install the usual QEMU build dependencies. On Debian/Ubuntu:
 sudo apt install build-essential python3 ninja-build pkg-config \
     libglib2.0-dev libpixman-1-dev libslirp-dev libfdt-dev zlib1g-dev \
     libsdl2-dev libgtk-3-dev libepoxy-dev libgbm-dev libvirglrenderer-dev \
+    libpulse-dev \
     libssl-dev libjpeg-dev libpng-dev
 ```
 
@@ -351,7 +352,7 @@ qemu-system-ppc -machine amigaone -L /path/to/celeritas/pc-bios -rtc base=localt
   -kernel bboot -initrd Kickstart-celeritas.zip \
   -drive if=none,id=cd -device ide-cd,drive=cd,bus=ide.1 \
   -nic none -device celeritas-net \
-  -audio pipewire \
+  -audio pa \
   -device celeritas-accel
 ```
 
@@ -372,6 +373,8 @@ Line by line, what is Celeritas-specific:
   should serve, `drive=` naming the `-drive id=`. `unit=` is the AmigaOS
   unit of that disk on the IDE controller: the first `-drive` is unit 0, the
   second unit 1. Any number of disks.
+- **Sound:** `-audio pa` is for Linux (PulseAudio, or PipeWire's stand-in for it). On Windows use
+  `-audio dsound`, on a Mac `-audio coreaudio`.
 - **Graphics:** the example uses Vividus (`virtio-gpu-gl-pci` with
   `-display sdl,gl=on`). Without Vividus, use the card you use today, for
   example `-device sm501`.

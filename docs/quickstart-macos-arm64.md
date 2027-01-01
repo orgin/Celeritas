@@ -8,23 +8,18 @@ Other computers: [Linux on a PC](quickstart-linux-x86-64.md), [Linux on an Arm c
 
 ## Choose your parts
 
-This guide uses the Celeritas program (Part 1A) for everything.
-After that, do only the parts you want. Part 3 needs Part 2.
+Every part is optional: do only the ones you want. Part 3 needs Part 2.
 
 | Part | What you get | Do it if |
 |---|---|---|
 | [Get ready](#get-ready) | | always |
-| [Part 1A: the Celeritas program](#part-1a-the-celeritas-program) | a faster emulator | always |
-| [Part 1B: Celeritas inside AmigaOS](#part-1b-celeritas-inside-amigaos) | faster disks and network, a shared clipboard | you want it. It is optional |
-| [Part 2: Vividus](#part-2-vividus) | a better picture | you want it. Works with or without Part 1B |
+| [Part 1: Celeritas](#part-1-celeritas) | a faster AmigaOS | you want it. AmigaOS, Vividus and Vividus-Mesa do not need it |
+| [Part 2: Vividus](#part-2-vividus) | a better picture | you want it. Works with Celeritas, and with any QEMU that has [these features](#what-your-qemu-must-have) |
 | [Part 3: Vividus-Mesa](#part-3-vividus-mesa) | OpenGL for 3D games and programs | you want it. Needs Part 2 |
-
-**Ordinary QEMU in place of Part 1A?** Not for Vividus: QEMU from Homebrew or MacPorts normally comes
-without OpenGL, which Vividus needs.
 
 ## What to expect on this Mac
 
-- One speed-up is missing: the direct access to the Amiga's memory (fastmem). Programs that work a lot
+- Celeritas lacks one speed-up here: the direct access to the Amiga's memory (fastmem). Programs that work a lot
   on memory gain less than on a PC. All the other parts of Celeritas are there.
 - Vividus and OpenGL use Apple's own OpenGL, which stopped at version 4.1. Programs that need more, or
   OpenGL ES 3.1, do not run.
@@ -42,7 +37,7 @@ You need:
   command you start it with: the disk image comes after `file=`, `bboot` after `-kernel`, and the
   Kickstart after `-initrd`.
 - macOS 15 or newer, with the latest updates.
-- About 10 GB of free disk space.
+- About 10 GB of free disk space if you build Celeritas.
 
 Type or paste the commands in **Terminal** (in Applications > Utilities), unless the guide says "in an
 AmigaOS Shell".
@@ -71,14 +66,11 @@ AmigaOS Shell".
 
    From now on, use only the disk image in this folder.
 
-4. **Install the tools and libraries.**
+4. **Install the basic tools.**
 
-       brew install pkg-config ninja meson sdl2 dtc glib pixman libslirp openssl@3 \
-           jpeg-turbo libpng mesa lhasa xorriso
-       python3 -m pip install --user --break-system-packages pyyaml
+       brew install lhasa xorriso
 
-   If the last command says `no such option`, open a new Terminal window and repeat it. `lhasa` unpacks
-   the Amiga archives; the rest is for building ([setup.md, macOS](setup.md#macos-apple-silicon)).
+   `lhasa` unpacks the Amiga archives, and `xorriso` makes CD images.
 
 5. **Make a copy of your Kickstart.**
 
@@ -119,7 +111,7 @@ Make the CD again when you have downloaded new archives, and only while AmigaOS 
        python3 -m http.server --bind 127.0.0.1 8000
 
 2. In the browser on the Amiga, open `http://10.0.2.2:8000/` (this needs QEMU's usual `user` network).
-   Once AmigaOS runs with Celeritas's own network (Part 1B), open
+   Once AmigaOS runs with Celeritas's own network (Part 1), open
    `http://127.0.0.1:8000/` instead.
 3. Click the archive and save it to `RAM:`.
 4. When you have all your files, press Ctrl+C in that window.
@@ -128,15 +120,28 @@ Make the CD again when you have downloaded new archives, and only while AmigaOS 
 
 ---
 
-## Part 1A: the Celeritas program
+## Part 1: Celeritas
 
-*Everyone needs this part.*
+*Optional. Skip it if you want to use another QEMU.*
 
-1. **Get Celeritas.**
+### On the Mac
+
+**Already built the Celeritas program for Part 2?** Then go to step 5.
+
+1. **Install what building needs.**
+
+       brew install pkg-config ninja meson sdl2 dtc glib pixman libslirp openssl@3 \
+           jpeg-turbo libpng mesa
+       python3 -m pip install --user --break-system-packages pyyaml
+
+   If the last command says `no such option`, open a new Terminal window and repeat it.
+   More: [setup.md, macOS](setup.md#macos-apple-silicon).
+
+2. **Get Celeritas.**
 
        git clone https://github.com/orgin/Celeritas.git ~/Celeritas
 
-2. **Build the graphics libraries.**
+3. **Build the graphics libraries.**
 
        cd ~/Celeritas
        tools/macos/build-deps.sh
@@ -144,7 +149,7 @@ Make the CD again when you have downloaded new archives, and only while AmigaOS 
    These are libepoxy and virglrenderer with fixes for the Mac. They go to `~/.local/celeritas-deps`.
    Vividus uses them.
 
-3. **Build Celeritas.**
+4. **Build Celeritas.**
 
        cd ~/Celeritas
        export PKG_CONFIG_PATH=$HOME/.local/celeritas-deps/lib/pkgconfig:$(brew --prefix openssl@3)/lib/pkgconfig:$(brew --prefix jpeg-turbo)/lib/pkgconfig
@@ -157,24 +162,7 @@ Make the CD again when you have downloaded new archives, and only while AmigaOS 
 
    `configure` downloads a few small files itself, so stay online.
 
-**Done.** You have a faster emulator: `~/Celeritas/build/qemu-system-ppc`. Go on with the
-parts you want.
-
-If Part 1A is all you want, start AmigaOS with the command you use today, with these changes:
-- Type `cd ~/amiga` first.
-- The program is the one above. Add `-L ~/Celeritas/pc-bios`.
-- Use the names `system.img`, `Kickstart.zip` and `bboot` for your three files.
-- If it has a network line with `vmnet`, replace that part with `-netdev user,id=net0` (keep your own `-device` line with `netdev=net0`): Celeritas is built without vmnet.
-
----
-
-## Part 1B: Celeritas inside AmigaOS
-
-*Optional. Skip it if you only want Vividus.*
-
-### On the Mac
-
-1. **Download the AmigaOS part, and add its disk driver to the Kickstart.**
+5. **Download the AmigaOS part, and add its disk driver to the Kickstart.**
 
        cd ~/amiga/archives
        curl -LO https://github.com/orgin/Celeritas/releases/latest/download/Celeritas.lha
@@ -187,7 +175,7 @@ If Part 1A is all you want, start AmigaOS with the command you use today, with t
 
 ### In AmigaOS
 
-2. **Start AmigaOS the way you do today.**
+6. **Start AmigaOS the way you do today.**
 
    Use your QEMU and your start command, but change the paths of the disk image, `Kickstart.zip` and `bboot` to
    the ones in `~/amiga`. Otherwise you install on the old disk. Do not use `Kickstart-new.zip` yet.
@@ -196,7 +184,7 @@ If Part 1A is all you want, start AmigaOS with the command you use today, with t
 
    Copy `Celeritas.lha` to `RAM:` ([how](#how-to-copy-files-to-the-amiga)).
 
-3. **Install it.**
+7. **Install it.**
 
    In an AmigaOS Shell:
 
@@ -208,10 +196,10 @@ If Part 1A is all you want, start AmigaOS with the command you use today, with t
 
 ### Start and check
 
-4. **Start AmigaOS with Celeritas.**
+8. **Start AmigaOS with Celeritas.**
 
-   **Already did Part 2?** Then do not use this command, but the one called "With Celeritas" in
-   [Part 2](#part-2-vividus).
+   **Already did Part 2?** Then do not use this command, but the first one in
+   [Part 2, "Start AmigaOS with Vividus"](#start-and-check-1).
 
        cd ~/amiga
        ~/Celeritas/build/qemu-system-ppc -machine amigaone -L ~/Celeritas/pc-bios \
@@ -230,7 +218,7 @@ If Part 1A is all you want, start AmigaOS with the command you use today, with t
    This uses the graphics card most people have today (`sm501`). If yours is another one, use your
    own `-device` line for it.
 
-5. **Check it.**
+9. **Check it.**
 
    In an AmigaOS Shell, type `celeritasprobe`. It lists every Celeritas part and says whether it is
    active.
@@ -245,11 +233,32 @@ More: [setup.md](setup.md) (what each part does, the start command line by line,
 
 ## Part 2: Vividus
 
-*Optional. This guide uses the Celeritas program (Part 1A) for it. Works with or without Part 1B.*
+*Optional. Needs a QEMU with the features below. Celeritas is one; it does not have to be Celeritas.*
+
+### What your QEMU must have
+
+| Feature | How to check it in the Terminal window |
+|---|---|
+| QEMU 11.2 or newer (older ones are not tested here) | `qemu-system-ppc --version` |
+| The graphics card `virtio-gpu-gl-pci` | `qemu-system-ppc -device help` lists it |
+| An `sdl` window | `qemu-system-ppc -display help` lists it |
+| OpenGL made to work with Apple's | No simple check. If it is missing, QEMU stops with an OpenGL or virgl error when you start it in step 6 |
+
+"Command not found"? Terminal does not know your QEMU. Type its full name, or do step 1.
+
+Celeritas from Part 1 has all of this. **If you did Part 1, go to step 2.**
 
 ### On the Mac
 
-1. **Download Vividus.**
+1. **Only if you skipped Part 1: get a QEMU with these features.**
+
+   Does the QEMU you have pass the checks? Then go to the next step.
+
+   QEMU from Homebrew and MacPorts does not have these features today, and we do not know of another
+   ready-made one for the Mac that has. One way to get them is to build the Celeritas program: do
+   steps 1 to 4 of Part 1 and come back here. You do not have to install anything of Celeritas inside AmigaOS.
+
+2. **Download Vividus.**
 
        cd ~/amiga/archives
        curl -LO https://github.com/orgin/vividus-virtualis/releases/latest/download/Vividus.lha
@@ -257,14 +266,15 @@ More: [setup.md](setup.md) (what each part does, the start command line by line,
 
 ### In AmigaOS
 
-2. **Start AmigaOS the way you did until now.**
+3. **Start AmigaOS the way you did until now.**
 
-   Did you do Part 1B? Use the start command from there. Otherwise start AmigaOS the way you do today,
+   Did you do all of Part 1, also inside AmigaOS? Use the start command from there. Otherwise, also if you
+   built only the Celeritas program in step 1, start AmigaOS the way you do today,
    but change the paths of the disk image, `Kickstart.zip` and `bboot` to the ones in `~/amiga`.
 
    Copy `Vividus.lha` to `RAM:` ([how](#how-to-copy-files-to-the-amiga)).
 
-3. **Install it.**
+4. **Install it.**
 
    In an AmigaOS Shell:
 
@@ -276,24 +286,23 @@ More: [setup.md](setup.md) (what each part does, the start command line by line,
 
 ### On the Mac again
 
-4. **Add its two drivers to the Kickstart.**
+5. **Add its two drivers to the Kickstart.**
 
        cd ~/amiga
-       python3 archives/Vividus/Host/mkkick.py Kickstart-new.zip Kickstart-tmp.zip \
+       python3 archives/Vividus/Host/mkkick.py Kickstart-new.zip Kickstart-new.zip \
            vividus.library=archives/Vividus/Kickstart/vividus.library \
            vividus.chip=archives/Vividus/Kickstart/vividus.chip
-       mv Kickstart-tmp.zip Kickstart-new.zip
 
-   Keep the two names in the `mkkick.py` line different, as above. With the same name twice, the file is
-   destroyed.
+   This needs Vividus 1.3.1 or newer, which step 2 downloads. Do not use the `mkkick.py` of an older
+   version here: it destroys the file.
 
 ### Start and check
 
-5. **Start AmigaOS with Vividus.**
+6. **Start AmigaOS with Vividus.**
 
    Use the command that fits.
 
-   **With Celeritas (Part 1B):**
+   **With all of Part 1 (Celeritas, also inside AmigaOS):**
 
        cd ~/amiga
        ~/Celeritas/build/qemu-system-ppc -machine amigaone -L ~/Celeritas/pc-bios \
@@ -309,10 +318,13 @@ More: [setup.md](setup.md) (what each part does, the start command line by line,
          -audio coreaudio \
          -device celeritas-accel
 
-   **Without Part 1B:**
+   **With another QEMU, or with only the Celeritas program:**
+
+   If you built only the Celeritas program in step 1, type
+   `~/Celeritas/build/qemu-system-ppc -L ~/Celeritas/pc-bios` in place of `qemu-system-ppc`.
 
        cd ~/amiga
-       ~/Celeritas/build/qemu-system-ppc -machine amigaone -L ~/Celeritas/pc-bios \
+       qemu-system-ppc -machine amigaone \
          -rtc base=localtime -cpu g3 -m 2048 \
          -display sdl,gl=on,window-close=off -vga none \
          -device virtio-gpu-gl-pci,addr=0x0F \
@@ -321,13 +333,12 @@ More: [setup.md](setup.md) (what each part does, the start command line by line,
          -kernel bboot -initrd Kickstart-new.zip \
          -drive if=none,id=cd -device ide-cd,drive=cd,bus=ide.1 \
          -netdev user,id=net0 -device rtl8139,netdev=net0 \
-         -audio coreaudio \
-         -device celeritas-accel
+         -audio coreaudio
 
    The `-netdev` line is QEMU's simple network card; if you have network lines of your own today, use
    those.
 
-6. **Choose a screen mode.**
+7. **Choose a screen mode.**
 
    Open the `Prefs` drawer on your System disk, then `ScreenMode`, and choose a Vividus mode:
    RGB16PC is the fastest for OpenGL, ARGB32 gives the best colours.
@@ -335,12 +346,12 @@ More: [setup.md](setup.md) (what each part does, the start command line by line,
    On a Retina display, choose a mode no larger than the "looks like" size in System Settings >
    Displays. macOS enlarges the picture, so it looks slightly soft.
 
-7. **Turn on shadows and see-through windows, if you like.**
+8. **Turn on shadows and see-through windows, if you like.**
 
    Open `GUI` in the `Prefs` drawer, click "Effects" in the list, tick "Enable" under "Compositing
    effects" and click "Save". ([More about it](https://github.com/orgin/vividus-virtualis#turning-on-compositing).)
 
-8. **Check it.**
+9. **Check it.**
 
    In an AmigaOS Shell, type `vividusprobe`. It lists what Vividus uses and, where something is off,
    why.
@@ -416,7 +427,7 @@ More: [Vividus-Mesa.guide](https://github.com/orgin/vividus-mesa/blob/main/mesa/
   start it with `sh ~/amiga/start.sh`.
 - **Do not add `blob=true` or `hostmem=`,** which other guides use: Apple's OpenGL cannot do it.
 - **A second disk** (for example `work.img`): after the lines of the first disk, add
-  `-drive id=hd1,media=disk,format=raw,file=work.img`. With Celeritas (Part 1B), also add
+  `-drive id=hd1,media=disk,format=raw,file=work.img`. With Celeritas, also add
   `-device celeritas-fs,drive=hd1,unit=1`.
 - **Order matters:** if you add a `-device` line of your own, put it after the ones shown here.
 - **Never start two emulators with the same disk image.** It damages the disk.

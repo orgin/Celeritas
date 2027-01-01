@@ -8,13 +8,13 @@ Other computers: [Linux on an Arm computer](quickstart-linux-arm64.md), [Windows
 
 ## Choose your parts
 
-Do only the parts you want. Part 3 needs Part 2.
+Every part is optional: do only the ones you want. Part 3 needs Part 2.
 
 | Part | What you get | Do it if |
 |---|---|---|
 | [Get ready](#get-ready) | | always |
-| [Part 1: Celeritas](#part-1-celeritas) | a faster AmigaOS | you want it. It is optional: ordinary QEMU 11.2 works too |
-| [Part 2: Vividus](#part-2-vividus) | a better picture | you want it. Works with or without Part 1 |
+| [Part 1: Celeritas](#part-1-celeritas) | a faster AmigaOS | you want it. AmigaOS, Vividus and Vividus-Mesa do not need it |
+| [Part 2: Vividus](#part-2-vividus) | a better picture | you want it. Works with Celeritas, and with any QEMU that has [these features](#what-your-qemu-must-have) |
 | [Part 3: Vividus-Mesa](#part-3-vividus-mesa) | OpenGL for 3D games and programs | you want it. Needs Part 2 |
 
 ## What to expect on Linux
@@ -106,7 +106,7 @@ Make the CD again when you have downloaded new archives, and only while AmigaOS 
 
 ## Part 1: Celeritas
 
-*Optional. Skip it if you want to use ordinary QEMU 11.2.*
+*Optional. Skip it if you want to use another QEMU.*
 
 ### On the PC
 
@@ -171,8 +171,8 @@ Make the CD again when you have downloaded new archives, and only while AmigaOS 
 
 7. **Start AmigaOS with Celeritas.**
 
-   **Already did Part 2?** Then do not use this command, but the one called "With Celeritas" in
-   [Part 2](#part-2-vividus).
+   **Already did Part 2?** Then do not use this command, but the first one in
+   [Part 2, "Start AmigaOS with Vividus"](#start-and-check-1).
 
        cd ~/amiga
        ~/Celeritas/build/qemu-system-ppc -machine amigaone -L ~/Celeritas/pc-bios \
@@ -206,19 +206,25 @@ More: [setup.md](setup.md) (what each part does, the start command line by line,
 
 ## Part 2: Vividus
 
-*Optional. Works with Celeritas (Part 1) or with ordinary QEMU 11.2.*
+*Optional. Needs a QEMU with the features below. Celeritas is one; it does not have to be Celeritas.*
+
+### What your QEMU must have
+
+| Feature | How to check it in the Terminal window |
+|---|---|
+| QEMU 11.2 or newer (older ones are not tested here) | `qemu-system-ppc --version` |
+| The graphics card `virtio-gpu-gl-pci` | `qemu-system-ppc -device help` lists it |
+| An `sdl` window | `qemu-system-ppc -display help` lists it |
+
+Celeritas from Part 1 has all of this. **If you did Part 1, go to step 2.**
 
 ### On the PC
 
-1. **Only if you skipped Part 1: get QEMU 11.2 with OpenGL.**
+1. **Only if you skipped Part 1: get a QEMU with these features.**
 
-   First look at the QEMU you have:
+   Does the QEMU you have pass all three checks? Then go to the next step.
 
-       qemu-system-ppc --version
-       qemu-system-ppc -device help | grep virtio-gpu-gl-pci
-
-   If the first command says 11.2 and the second one prints a line, you have what you need: go to the
-   next step. Otherwise build it. It goes to its own folder and leaves your present QEMU alone:
+   Otherwise build ordinary QEMU. It goes to its own folder and leaves your present QEMU alone:
 
        cd ~
        curl -LO https://download.qemu.org/qemu-11.2.0.tar.xz
@@ -261,13 +267,12 @@ More: [setup.md](setup.md) (what each part does, the start command line by line,
 5. **Add its two drivers to the Kickstart.**
 
        cd ~/amiga
-       python3 archives/Vividus/Host/mkkick.py Kickstart-new.zip Kickstart-tmp.zip \
+       python3 archives/Vividus/Host/mkkick.py Kickstart-new.zip Kickstart-new.zip \
            vividus.library=archives/Vividus/Kickstart/vividus.library \
            vividus.chip=archives/Vividus/Kickstart/vividus.chip
-       mv Kickstart-tmp.zip Kickstart-new.zip
 
-   Keep the two names in the `mkkick.py` line different, as above. With the same name twice, the file is
-   destroyed.
+   This needs Vividus 1.3.1 or newer, which step 2 downloads. Do not use the `mkkick.py` of an older
+   version here: it destroys the file.
 
 ### Start and check
 
@@ -275,7 +280,7 @@ More: [setup.md](setup.md) (what each part does, the start command line by line,
 
    Use the command that fits.
 
-   **With Celeritas:**
+   **With Celeritas (Part 1):**
 
        cd ~/amiga
        ~/Celeritas/build/qemu-system-ppc -machine amigaone -L ~/Celeritas/pc-bios \
@@ -291,7 +296,7 @@ More: [setup.md](setup.md) (what each part does, the start command line by line,
          -audio pa \
          -device celeritas-accel
 
-   **Without Celeritas** (ordinary QEMU 11.2):
+   **With another QEMU:**
 
        cd ~/amiga
        ~/qemu-11.2.0/build/qemu-system-ppc -machine amigaone \
@@ -305,8 +310,10 @@ More: [setup.md](setup.md) (what each part does, the start command line by line,
          -netdev user,id=net0 -device rtl8139,netdev=net0 \
          -audio pa
 
-   If you use the QEMU you already had, type `qemu-system-ppc` in place of the long name. The `-netdev`
-   line is QEMU's simple network card; if you have network lines of your own today, use those.
+   If you use the QEMU you already had, type `qemu-system-ppc` in place of the long name.
+
+   The `-netdev` line is QEMU's simple network card; if you have network lines of your own today, use
+   those.
 
    **Linux older than 6.13** (`uname -r` shows your version): leave out `,blob=true,hostmem=256M`. With
    it, your graphics card also does the large drawing work.

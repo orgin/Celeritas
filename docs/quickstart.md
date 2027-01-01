@@ -6,8 +6,8 @@ There are three free projects for this. Each one does its own job:
 
 | Project | In short | Do you need it? |
 |---|---|---|
-| **Celeritas** | A faster emulator: the program that runs AmigaOS | Optional. The Windows and Mac guides use it for Vividus |
-| **Vividus** | The graphics card driver: a better picture | Optional. Works with Celeritas, and on Linux also with ordinary QEMU |
+| **Celeritas** | A faster emulator: the program that runs AmigaOS | Optional. AmigaOS and the other two work without it |
+| **Vividus** | The graphics card driver: a better picture | Optional. Needs a QEMU with [certain features](#what-vividus-needs-from-qemu) |
 | **Vividus-Mesa** | OpenGL: 3D games and programs | Optional. Needs Vividus |
 
 This page explains what each one gives you. Then you choose the guide for your computer.
@@ -32,9 +32,8 @@ All three projects are made for AmigaOS 4.1 running in QEMU.
 - Copy and paste text between AmigaOS and your computer.
 - Pictures, archives and secure web pages open faster.
 
-**Do you need it?** No, it is optional. On Linux you can use ordinary **QEMU 11.2** instead, and
-Vividus and Vividus-Mesa work there too. For Windows and Macs, see
-[Can I use ordinary QEMU?](#can-i-use-ordinary-qemu)
+**Do you need it?** No, it is optional. AmigaOS also runs in ordinary **QEMU 11.2**, and so do
+Vividus and Vividus-Mesa if that QEMU has [the features they need](#what-vividus-needs-from-qemu).
 
 **Can you go back?** Yes. The same Amiga disk still starts in ordinary QEMU, and the installer
 can also remove Celeritas.
@@ -54,8 +53,10 @@ QEMU's modern graphics card, which is connected to the real graphics card in you
 - The base that 3D graphics need.
 
 **Do you need it?** Only if you want the better picture or 3D. You can install Vividus on its own,
-without Vividus-Mesa. It works with Celeritas, and on Linux also with ordinary QEMU 11.2
-(Windows and Mac: [it depends](#can-i-use-ordinary-qemu)). With Celeritas, drawing on the screen is faster too.
+without Vividus-Mesa and without Celeritas.
+
+**What must be there first?** A QEMU with [certain features](#what-vividus-needs-from-qemu).
+Celeritas has them, and so do some builds of ordinary QEMU.
 
 **Can you go back?** Yes. Your original `Kickstart.zip` (the files AmigaOS starts from) is never changed, and the
 installer can also remove Vividus.
@@ -93,22 +94,26 @@ installer can also remove Vividus.
 | a better picture and 3D | Vividus, then Vividus-Mesa |
 | everything | Celeritas, then Vividus, then Vividus-Mesa |
 
-On Windows and Macs, the Celeritas program comes first in every case: the guides build on it.
+Not sure? Start with one. You can add the others later, in any order, as long as Vividus comes
+before Vividus-Mesa.
 
-Not sure? Start with Celeritas alone. You can add the others later, one at a time.
+## What Vividus needs from QEMU
 
-## Can I use ordinary QEMU?
+QEMU is built by many people, and not every build has the same features. For Vividus and
+Vividus-Mesa, yours must have:
 
-It depends on your computer:
+- **Version 11.2 or newer.** We test with 11.2. Some older versions may work too.
+- **The graphics card `virtio-gpu-gl-pci`.** This is the modern graphics card Vividus is made for.
+- **A window with OpenGL.** It connects that card to the real one in your computer.
 
-| Your computer | Ordinary QEMU 11.2 with Vividus |
-|---|---|
-| **Linux** | Yes, if your QEMU was built with OpenGL. The guide shows how to check, and how to build one |
-| **Windows** | Perhaps. It depends on the build, and we have not tested it. Some builds stop when OpenGL is turned on. The guide uses Celeritas, which does not have that fault |
-| **Mac** | Not with the usual packages: QEMU from Homebrew and MacPorts normally comes without OpenGL. The guide uses Celeritas, which has it |
+It does not matter who built it. The guides show how to check the QEMU you have. If yours lacks
+something, this is where to get one that has it:
 
-In the Windows and Mac guides you use the Celeritas program, but you can still leave out the rest
-of Celeritas (the part that is installed inside AmigaOS).
+| Your computer | Ordinary QEMU with these features | Celeritas |
+|---|---|---|
+| **Linux** | Yes, if your Linux has QEMU 11.2 or newer; many have an older one. Otherwise the guide shows how to build it | has them |
+| **Windows** | Yes, ready-made: the one from MSYS2, a free collection of programs. The guide shows how | has them |
+| **Mac** | We do not know of a ready-made one: those from Homebrew and MacPorts lack the OpenGL part | has them |
 
 ## What you need first
 
@@ -117,9 +122,10 @@ of Celeritas (the part that is installed inside AmigaOS).
 - **The three files you start it with:** the disk image (your Amiga's hard disk, as one big file),
   `Kickstart.zip` and `bboot`. Not sure where they are? Look in the command you start AmigaOS with:
   the disk image comes after `file=`, `bboot` after `-kernel`, and the Kickstart after `-initrd`.
-- **Some patience, and about 10 GB of free disk space.** There is no ready-made Celeritas program to
-  download yet: your computer builds it. (On Linux without Celeritas, it may have to build QEMU
-  instead.) You copy and paste the commands from the guide, and the computer does the work.
+- **If something has to be built: some patience, and about 10 GB of free disk space.** Celeritas
+  always has to be: there is no ready-made program of it to download yet. For Vividus alone, it is
+  often needed on Linux, and on a Mac. You copy and paste the commands from the guide, and the
+  computer does the work.
 
 ## Now choose your computer
 
