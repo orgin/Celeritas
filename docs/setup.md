@@ -32,7 +32,8 @@ OpenGL included, the quick starts for
   `-display sdl,gl=on`, `celeritas-accel`, `celeritas-net` and
   `celeritas-fs`) and macOS on Apple Silicon (section 2, macOS part); the
   steps below are for Linux; for Windows and macOS follow their quick starts.
-- AmigaOS 4.1 Final Edition (tested with Update 3) installed on a disk image
+- AmigaOS 4.1 Final Edition, with the latest updates from Hyperion installed
+  (tested with Update 3), on a disk image
   for QEMU's AmigaOne machine (`-machine amigaone`), and the Kickstart zip
   you boot it with (`-kernel bboot -initrd Kickstart.zip`). If your system
   runs on standard QEMU today, you have both.

@@ -30,8 +30,8 @@ Every part is optional: do only the ones you want. Part 3 needs Part 2.
 ## Get ready
 
 You need:
-- AmigaOS 4.1 Final Edition, already running on QEMU's AmigaOne: its disk image, its
-  `Kickstart.zip` and the `bboot` you start it with today. Not sure where they are? Look in the
+- AmigaOS 4.1 Final Edition, with the latest updates from Hyperion installed, already running on
+  QEMU's AmigaOne: its disk image, its `Kickstart.zip` and the `bboot` you start it with today. Not sure where they are? Look in the
   command you start it with: the disk image comes after `file=`, `bboot` after `-kernel`, and the
   Kickstart after `-initrd`.
 
