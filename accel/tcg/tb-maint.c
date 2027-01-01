@@ -192,6 +192,9 @@ struct PageDesc {
     QemuSpin lock;
     /* list of TBs intersecting this ram page */
     uintptr_t first_tb;
+    /* Celeritas: see tb_page_data_write */
+    uint32_t data_writes;
+    uint32_t data_limit;
 };
 
 void page_table_config_init(void)
@@ -673,6 +676,8 @@ static void tb_remove_all_1(int level, void **lp)
         for (i = 0; i < V_L2_SIZE; ++i) {
             page_lock(&pd[i]);
             pd[i].first_tb = (uintptr_t)NULL;
+            pd[i].data_writes = 0;
+            pd[i].data_limit = 0;
             page_unlock(&pd[i]);
         }
     } else {
@@ -1205,6 +1210,42 @@ void tb_invalidate_phys_range(CPUState *cpu, tb_page_addr_t start,
 }
 
 /*
+ * Celeritas: a page that held code and is now written as data keeps its old
+ * blocks when the writes do not touch them, and then every write to it takes
+ * the slow path for good (seen on AmigaOS 4: a semaphore allocated in a page
+ * that had held a program's code made that program 4 to 5 times slower).
+ * After data_limit such writes the page's blocks go, so that the page is
+ * written directly again. That is always safe: a block still needed is
+ * translated again. The limit doubles each time (until the next tb_flush), so
+ * that a page with both live code and data is not translated again and again.
+ * CELERITAS_TB_DATA_PAGES=0 turns it off.
+ */
+#define TB_DATA_LIMIT_MIN 4096u
+#define TB_DATA_LIMIT_MAX (1u << 20)
+
+static bool tb_page_data_write(PageDesc *p)
+{
+    static int on = -1;
+
+    if (unlikely(on < 0)) {
+        const char *e = getenv("CELERITAS_TB_DATA_PAGES");
+        on = !(e && *e == '0');
+    }
+    if (!on) {
+        return false;
+    }
+    if (!p->data_limit) {
+        p->data_limit = TB_DATA_LIMIT_MIN;
+    }
+    if (++p->data_writes < p->data_limit) {
+        return false;
+    }
+    p->data_writes = 0;
+    p->data_limit = MIN(p->data_limit * 2, TB_DATA_LIMIT_MAX);
+    return true;
+}
+
+/*
  * len must be <= 8 and start must be a multiple of len.
  * Called via softmmu_template.h when code areas are written to with
  * iothread mutex not held.
@@ -1220,6 +1261,12 @@ void tb_invalidate_phys_range_fast(CPUState *cpu, ram_addr_t start,
 
         tb_invalidate_phys_page_range__locked(cpu, pages, p,
                                               start, last, ra);
+        /* the page's lock and those of its blocks' pages are still held */
+        if (p->first_tb && tb_page_data_write(p)) {
+            tb_page_addr_t page = start & TARGET_PAGE_MASK;
+            tb_invalidate_phys_page_range__locked(cpu, pages, p, page,
+                                                  page | ~TARGET_PAGE_MASK, ra);
+        }
         page_collection_unlock(pages);
     }
 }
