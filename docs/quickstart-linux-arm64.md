@@ -414,6 +414,9 @@ More: [Vividus-Mesa.guide](https://github.com/orgin/vividus-mesa/blob/main/mesa/
 - **OpenGL with ordinary QEMU:** your system's virglrenderer may lack a security fix that Celeritas's
   has. It matters if you run Amiga programs you do not trust
   ([setup.md, section 2](setup.md#2-build-celeritas)).
+- **G3 or G4?** The commands use a G3 processor (`-cpu g3`), which suits most programs. For programs
+  made for AltiVec, the G4's vector unit, use `-cpu 7457_v1.2` instead. Celeritas speeds up AltiVec
+  too. You can switch back at any time.
 - **A second disk** (for example `work.img`): after the lines of the first disk, add
   `-drive id=hd1,media=disk,format=raw,file=work.img`. With Celeritas, also add
   `-device celeritas-fs,drive=hd1,unit=1`.
