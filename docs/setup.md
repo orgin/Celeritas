@@ -17,7 +17,8 @@ Contents:
 7. [Check that it works](#7-check-that-it-works)
 8. [Troubleshooting](#8-troubleshooting)
 
-For a one-page shortlist, Vividus and OpenGL included, see the quick starts for
+For a short introduction see [quickstart.md](quickstart.md), and for short guides, Vividus and
+OpenGL included, the quick starts for
 [Linux on a PC](quickstart-linux-x86-64.md), [Linux on arm64](quickstart-linux-arm64.md),
 [Windows](quickstart-windows.md), [Macs with Apple silicon](quickstart-macos-arm64.md) and
 [Intel Macs](quickstart-macos-x86-64.md). For the details of every device, option and switch see

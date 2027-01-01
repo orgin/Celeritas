@@ -10,7 +10,8 @@ endorsed by it. QEMU is a trademark of Fabrice Bellard.
 
 ## Documentation
 
-- Quick start, the short guides, with Vividus graphics and OpenGL included:
+- **[Quick start](docs/quickstart.md): start here.** What Celeritas, Vividus and
+  Vividus-Mesa are, and which ones you need. Then the guide for your computer:
   [Linux on a PC](docs/quickstart-linux-x86-64.md),
   [Linux on arm64](docs/quickstart-linux-arm64.md),
   [Windows](docs/quickstart-windows.md),
