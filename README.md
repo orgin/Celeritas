@@ -36,10 +36,14 @@ The tree is QEMU 11.2.0 with everything removed that the AmigaOS 4 build does
 not use, plus speed changes for AmigaOS 4: faster PowerPC emulation (TLB
 congruence-class flushes, fast system calls, the kernel's MSR helper without
 the `sc` round trip, idle-loop halting, jump caches for indirect jumps and
-cross-page branches with a shared table, recognised AmiSSL routines done by
-the host, AltiVec, floating point on the host FPU when it is exact, MMIO
-without the global lock for regions marked lockless), and three devices that hand work to the host, with their AmigaOS
-4 side in `amigaos/` (see `amigaos/README.md`).
+cross-page branches with a shared table, compare and branch done as one,
+direct access to guest memory on Linux and Windows x86-64 hosts, recognised
+AmiSSL routines done by the host, AltiVec, floating point on the host FPU when
+it is exact, MMIO without the global lock for regions marked lockless), fixes
+that make floppy disks work with AmigaOS 4's `a1floppy.device`, and three
+devices that hand work to the host, with their AmigaOS 4 side in `amigaos/`
+(see `amigaos/README.md`). All speed-ups are listed in
+[docs/reference.md](docs/reference.md#cpu-emulation).
 
 ## What is included
 
@@ -49,14 +53,15 @@ Machines:
 - `pegasos1`, `pegasos2` (Genesi/bPlan Pegasos I and II)
 - `sam460ex` (aCube Sam460ex; `bamboo` comes along with its PowerPC 440 code)
 
-Devices (besides those built into the machines):
+Devices (the VIA IDE controller, OHCI and EHCI are part of a machine and cannot
+be added with `-device`):
 
 | Kind | Devices |
 | --- | --- |
 | Graphics | `sm501`, `ati-vga`, `virtio-gpu-pci`, `virtio-gpu-gl-pci` |
 | Network | `e1000e`, `e1000`, `rtl8139` |
 | Sound | `es1370` |
-| Storage | IDE (VIA, SiI3112), `ide-cd`, `ide-hd`, USB storage |
+| Storage | IDE (VIA, `sii3112`), `ide-cd`, `ide-hd`, `usb-storage`, floppy |
 | USB | OHCI, EHCI, UHCI, keyboard, mouse, tablet, hub |
 | Celeritas | `celeritas-fs`, `celeritas-net`, `celeritas-accel` (below) |
 
@@ -70,7 +75,8 @@ The Celeritas devices:
   changes, and a volume found invalid at mount is validated (its bitmap
   rebuilt from the directory tree), as FFS does.
 - `celeritas-net[,host-loopback=on|off][,hostname=NAME]`: the guest's sockets are host
-  sockets (IPv4 TCP, UDP and ICMP echo only). `host-loopback=off` keeps
+  sockets (IPv4 TCP, UDP and ICMP echo only; no ICMP echo, so no ping, on
+  Windows hosts). `host-loopback=off` keeps
   guest programs away from services on the host itself (127.0.0.0/8,
   0.0.0.0/8, the host's own addresses and broadcasts). `hostname=` sets the
   guest's host name (default: the host's, up to its first dot).
@@ -105,8 +111,8 @@ notified by setting its event notifier, so the vCPU does not wait while the
 main thread renders (virgl). virtio-gpu keeps upstream's ioeventfd=off by
 default: with it on, the Vividus 2D/GL present path lost ~20% (Deuteros 2D
 screens 28-29 pictures/s against stock's 35-39; with it off 39-40, measured
-12-21); `ioeventfd=on` on the device brings it back (glmark2 texture scene
-+2-3%). `CELERITAS_VIRTIO_FASTNOTIFY=0` turns the lockless notify off.
+12-21); `ioeventfd=on` on the device turns it on.
+`CELERITAS_VIRTIO_FASTNOTIFY=0` turns the lockless notify off.
 
 Guest routines done by the host (`target/ppc/celeritas_funcs.c`): when a
 translation block starts at OpenSSL's PowerPC `AES_encrypt`, its 4-bit GHASH
@@ -128,9 +134,9 @@ through the SDL window only); Windows hosts build with
 MSYS2 UCRT64 (celeritas-net uses Winsock there; one known limit: two
 guest contexts cannot both wait on duplicates of one socket).
 
-Graphics: every graphics card QEMU offers the AmigaOne machine works as on
-standard QEMU. Host 2D, the monitor refresh rate in the EDID and the faster
-virtio paths are used by [Vividus](https://github.com/orgin/vividus-virtualis), a separate AmigaOS 4 driver for
+Graphics: the graphics cards in the table above work as on standard QEMU; its
+other cards (`VGA`, `cirrus-vga`, `bochs-display`) are not included. Host
+2D, the monitor refresh rate in the EDID and the faster virtio paths are used by [Vividus](https://github.com/orgin/vividus-virtualis), a separate AmigaOS 4 driver for
 virtio-gpu (not part of Celeritas; OpenGL comes with
 [Vividus-Mesa](https://github.com/orgin/vividus-mesa)); without it they simply go unused. See
 [Vividus on Celeritas](https://github.com/orgin/vividus-virtualis#on-celeritas).
@@ -178,7 +184,9 @@ pacman -S --needed git base-devel mingw-w64-ucrt-x86_64-toolchain mingw-w64-ucrt
 
 Then build virglrenderer with its security fix (`tools/virglrenderer/build.sh`,
 docs/setup.md section 2) and run the same `./configure` and `make` as above,
-with `PKG_CONFIG_PATH=$HOME/.local/celeritas-virgl/lib/pkgconfig`. `make installer`
+with `PKG_CONFIG_PATH=$HOME/.local/celeritas-virgl/lib/pkgconfig`. Copy
+`~/.local/celeritas-virgl/bin/libvirglrenderer-1.dll` next to
+`build/qemu-system-ppc.exe`, which needs it to start. `make installer`
 (with `makensis` from `mingw-w64-ucrt-x86_64-nsis`) builds
 `celeritas-setup-VERSION.exe`.
 
@@ -214,9 +222,9 @@ Skip the OpenGL parts (`--disable-opengl --disable-virglrenderer`) if you
 only need the 2D displays. Then the script above is not needed.
 
 Configure with OpenGL (set `PKG_CONFIG_PATH` so the patched libepoxy is found
-first, and Homebrew's keg-only OpenSSL and libjpeg-turbo at all; without
-them there is no host crypto or image decoding, as configure's
-"Celeritas" summary shows):
+first, and Homebrew's keg-only OpenSSL at all; the libjpeg-turbo part matters
+only where Homebrew keeps that one keg-only too. configure's "Celeritas"
+summary shows whether host crypto and image decoding were found):
 
 ```
 export PKG_CONFIG_PATH=$HOME/.local/celeritas-deps/lib/pkgconfig:$(brew --prefix openssl@3)/lib/pkgconfig:$(brew --prefix jpeg-turbo)/lib/pkgconfig

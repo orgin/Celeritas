@@ -166,7 +166,7 @@ helper call costs more than the guest code (see above).
 
 ## Graphics drivers
 
-Celeritas works with every graphics card QEMU offers the AmigaOne machine.
+Celeritas's graphics cards (`sm501`, `ati-vga`, virtio-gpu) work as on standard QEMU.
 Vividus (a separate AmigaOS 4 driver for virtio-gpu, not part of this
 repository: [vividus-virtualis](https://github.com/orgin/vividus-virtualis)) is the user of host 2D
 (`celeritas-accel` version 2), the SDL refresh rate in the EDID and the

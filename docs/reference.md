@@ -297,8 +297,10 @@ The AmigaOS parts and test programs are listed with their versions in
 
 ## Graphics drivers
 
-Celeritas does not need any particular graphics driver: every graphics card
-QEMU offers the AmigaOne machine works as on standard QEMU. *Vividus* (a
+Celeritas does not need any particular graphics driver: its graphics cards
+(`sm501`, `ati-vga`, `virtio-gpu-pci`, `virtio-gpu-gl-pci`) work as on
+standard QEMU, whose other cards (`VGA`, `cirrus-vga`, `bochs-display`) are
+not included. *Vividus* (a
 separate AmigaOS 4 driver for virtio-gpu, not part of Celeritas:
 [vividus-virtualis](https://github.com/orgin/vividus-virtualis)) uses Celeritas's host 2D, the refresh rate and the
 faster virtio paths when it runs on Celeritas, and works without them on
