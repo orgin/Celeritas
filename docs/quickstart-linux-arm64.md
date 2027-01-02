@@ -36,6 +36,9 @@ You need:
   command you start it with: the disk image comes after `file=`, `bboot` after `-kernel`, and the
   Kickstart after `-initrd`.
 
+  Do you use the Pegasos II or the Sam460ex instead? Read
+  [this note](quickstart.md#which-amiga-does-it-emulate) first.
+
 Type or paste the commands in a Terminal window on the computer, unless the guide says "in an AmigaOS
 Shell".
 

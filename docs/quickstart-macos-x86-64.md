@@ -38,6 +38,9 @@ You need:
   QEMU's AmigaOne: its disk image, its `Kickstart.zip` and the `bboot` you start it with today. Not sure where they are? Look in the
   command you start it with: the disk image comes after `file=`, `bboot` after `-kernel`, and the
   Kickstart after `-initrd`.
+
+  Do you use the Pegasos II or the Sam460ex instead? Read
+  [this note](quickstart.md#which-amiga-does-it-emulate) first.
 - macOS 15 or 26, with the latest updates (26 is the last version for Intel Macs).
 - About 10 GB of free disk space if you build Celeritas.
 
