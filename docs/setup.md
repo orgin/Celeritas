@@ -141,10 +141,11 @@ formats offered from GL 3.0, and writing user clip planes to
 `gl_ClipDistance`.
 
 **3. Configure and build.** Set `PKG_CONFIG_PATH` so the patched libraries are
-found first, and Homebrew's OpenSSL and libjpeg-turbo at all (they are
-"keg-only": not on pkg-config's path by themselves; without them QEMU
-builds without host crypto or image decoding, and the "Celeritas" part
-of configure's summary says so):
+found first, and Homebrew's OpenSSL at all (it is "keg-only": not on
+pkg-config's path by itself). The libjpeg-turbo part matters only where
+Homebrew keeps that one keg-only too. Without these libraries QEMU builds
+without host crypto or image decoding, and the "Celeritas" part of
+configure's summary says so:
 
 ```
 export PKG_CONFIG_PATH=$HOME/.local/celeritas-deps/lib/pkgconfig:$(brew --prefix openssl@3)/lib/pkgconfig:$(brew --prefix jpeg-turbo)/lib/pkgconfig
@@ -227,9 +228,9 @@ What happens when a part is missing:
 
 ### Graphics and Vividus
 
-Celeritas works with every graphics card QEMU offers the AmigaOne machine,
-for example `-device sm501` with AmigaOS's own SM501 driver. Nothing in
-Celeritas needs a particular graphics driver.
+Celeritas has the graphics cards `sm501`, `ati-vga`, `virtio-gpu-pci` and
+`virtio-gpu-gl-pci`, and they work as on standard QEMU: for example
+`-device sm501` with AmigaOS's own SM501 driver. Nothing in Celeritas needs a particular graphics driver.
 
 *Vividus* is a separate AmigaOS 4 graphics driver for QEMU's virtio-gpu
 (32-bit screens, OpenGL on the PC's graphics card). It is not part of
