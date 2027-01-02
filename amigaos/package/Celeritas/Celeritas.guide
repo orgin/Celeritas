@@ -203,7 +203,9 @@ unmodified.
   - The Amiga's host name is the PC's, up to the first dot. Add
     hostname=NAME to give it its own
     (-device celeritas-net,hostname=amiga).
-  - IPv4 TCP, UDP and ICMP echo (ping).
+  - IPv4 TCP and UDP. AmigaOS's ping command does not work through
+    this device: it needs a raw socket, which is refused. Web, mail
+    and file transfer are not affected.
   - Names are looked up with the PC's own DNS servers; nothing needs to
     be entered in DEVS:Internet/name_resolution.
 

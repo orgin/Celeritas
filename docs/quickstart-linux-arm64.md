@@ -25,6 +25,7 @@ Every part is optional: do only the ones you want. Part 3 needs Part 2.
 - Every change to Celeritas is built on Arm, and its self-tests run there.
 - Vividus has been reported to work on one Arm computer (Qualcomm). Nobody has reported on OpenGL
   programs there yet. Please tell us what `vividusprobe` and `vgltri` say, working or not.
+- The Amiga's `ping` does not work with Celeritas's own network. Web, mail and file transfer do.
 - The commands are for Ubuntu 24.04 or newer.
 
 ## Get ready

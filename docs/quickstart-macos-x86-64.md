@@ -27,6 +27,7 @@ Every part is optional: do only the ones you want. Part 3 needs Part 2.
 - Vividus and OpenGL use Apple's own OpenGL, which stopped at version 4.1. Programs that need more, or
   OpenGL ES 3.1, do not run.
 - Vividus's drawing and window effects are done by the Mac's processor, not its graphics chip.
+- The Amiga's `ping` does not work with Celeritas's own network. Web, mail and file transfer do.
 - This guide uses MacPorts for the tools. Homebrew no longer has ready-made packages for Intel Macs and
   would build everything on your Mac, for hours.
 

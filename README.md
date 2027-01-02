@@ -75,8 +75,9 @@ The Celeritas devices:
   changes, and a volume found invalid at mount is validated (its bitmap
   rebuilt from the directory tree), as FFS does.
 - `celeritas-net[,host-loopback=on|off][,hostname=NAME]`: the guest's sockets are host
-  sockets (IPv4 TCP, UDP and ICMP echo only; no ICMP echo, so no ping, on
-  Windows hosts). `host-loopback=off` keeps
+  sockets (IPv4 TCP and UDP). Raw sockets are refused, so programs that need
+  them, such as AmigaOS's `ping`, do not work on any host
+  ([details](docs/reference.md#celeritas-net-pci-1b3600ce)). `host-loopback=off` keeps
   guest programs away from services on the host itself (127.0.0.0/8,
   0.0.0.0/8, the host's own addresses and broadcasts). `hostname=` sets the
   guest's host name (default: the host's, up to its first dot).
