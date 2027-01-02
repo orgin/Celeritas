@@ -42,6 +42,17 @@ can also remove Celeritas.
 
 ---
 
+## Which Amiga does it emulate?
+
+These guides use the **AmigaOne**. It is the machine we test on, and the best choice if you are
+starting out.
+
+Celeritas can also emulate the **Pegasos II** and the **Sam460ex**, and AmigaOS 4.1 has an edition for
+each. If you already use one of them, you can use it with Celeritas too. Some steps are different
+there, and we have tested much less on them, so please tell us how it goes.
+
+---
+
 ## Vividus: the graphics card driver
 
 **What is it?** A driver is the software that lets AmigaOS use a graphics card. Vividus lets it use
@@ -118,8 +129,9 @@ something, this is where to get one that has it:
 ## What you need first
 
 - **AmigaOS 4.1 Final Edition, with the latest updates from Hyperion installed, already running in
-  QEMU** (the *AmigaOne* machine). These guides do
-  not show how to install AmigaOS, and AmigaOS is not part of these projects.
+  QEMU.** The guides use the AmigaOne; for the others, see
+  [Which Amiga does it emulate?](#which-amiga-does-it-emulate) These guides do not show how to install
+  AmigaOS, and AmigaOS is not part of these projects.
 - **The three files you start it with:** the disk image (your Amiga's hard disk, as one big file),
   `Kickstart.zip` and `bboot`. Not sure where they are? Look in the command you start AmigaOS with:
   the disk image comes after `file=`, `bboot` after `-kernel`, and the Kickstart after `-initrd`.

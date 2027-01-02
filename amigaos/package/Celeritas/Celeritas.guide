@@ -74,10 +74,12 @@ What happens when something is missing:
 
 @{b}What you need@{ub}
 
-  - AmigaOS 4.1 Final Edition (tested with Update 3) on QEMU's AmigaOne
-    machine.
-  - The Celeritas QEMU program on the PC (Linux). It is built from the
-    source code on GitHub; see @{"More information" link More}.
+  - AmigaOS 4.1 Final Edition (tested with Update 3). This manual uses
+    the emulated AmigaOne, the machine we test on. Celeritas can also
+    emulate the Pegasos II and the Sam460ex; some steps are different
+    there, and we have tested much less on them.
+  - The Celeritas QEMU program on the PC (Linux, Windows or Mac).
+    It is built from the source code on GitHub; see @{"More information" link More}.
   - For celfs: your Kickstart with celfs.kmod added; see
     @{"Kickstart" link Kickstart}.
 
@@ -236,9 +238,10 @@ disk stays an ordinary Amiga disk: FastFileSystem reads it as before.
 
 @{b}Graphics and Vividus@{ub}
 
-Celeritas works with every graphics card QEMU offers the AmigaOne machine,
-for example -device sm501 with AmigaOS's own SM501 driver. Nothing in
-Celeritas needs a particular graphics driver.
+Celeritas has the graphics cards sm501, ati-vga, virtio-gpu-pci and
+virtio-gpu-gl-pci. They work as on standard QEMU: for example -device sm501
+with AmigaOS's own SM501 driver. Nothing in Celeritas needs a particular
+graphics driver.
 
 @{b}Vividus@{ub} is a separate AmigaOS 4 graphics driver for QEMU's virtio-gpu
 (32-bit screens, OpenGL on the PC's graphics card). It is not part of
