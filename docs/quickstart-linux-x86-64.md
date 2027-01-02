@@ -19,8 +19,9 @@ Every part is optional: do only the ones you want. Part 3 needs Part 2.
 
 ## What to expect on Linux
 
-- Everything works here, with every speed-up. Linux on a PC is where the three projects are made and
+- Every part works here, with every speed-up. Linux on a PC is where the three projects are made and
   tested.
+- The Amiga's `ping` does not work with Celeritas's own network. Web, mail and file transfer do.
 - The commands are for Debian and Ubuntu. Other Linux systems have the same packages under other
   names.
 

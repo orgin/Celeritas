@@ -24,6 +24,7 @@ Every part is optional: do only the ones you want. Part 3 needs Part 2.
 - Vividus and OpenGL use Apple's own OpenGL, which stopped at version 4.1. Programs that need more, or
   OpenGL ES 3.1, do not run.
 - Vividus's drawing and window effects are done by the Mac's processor, not its graphics chip.
+- The Amiga's `ping` does not work with Celeritas's own network. Web, mail and file transfer do.
 - Every change to Celeritas is built on a Mac with Apple silicon, and its self-tests run there. Releases are tested with
   AmigaOS on Linux.
 - On a Mac, AmigaOS has run on QEMU's `pegasos2` machine with OpenGL programs. This guide's `amigaone`

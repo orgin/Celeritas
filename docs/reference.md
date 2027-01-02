@@ -61,13 +61,18 @@ Shell's or Workbench's task) uses the opener's sockets and errno
 (bsdsocket.library 4.906 with this QEMU; older versions kept sockets per
 task, and such file systems failed with EBADF).
 
-The guest's sockets are host sockets (IPv4 TCP, UDP and ICMP echo). ICMP
-echo uses the host's unprivileged datagram ICMP sockets, so it depends on
-the host: Linux allows them to the groups in `net.ipv4.ping_group_range`,
-macOS hands back the reply with its IP header in front (a ping program
-that expects Roadshow's raw ICMP reads it as such), and Windows has none
-(the socket call fails). The
-AmigaOS side is the Celeritas `bsdsocket.library` (same interface as
+The guest's sockets are host sockets (IPv4 TCP and UDP). **AmigaOS's `ping`
+does not work on any host:** it needs a raw socket, and raw sockets are
+refused ("Socket type not supported") so that guest programs cannot send
+packets of their own making on the host's network.
+
+A program written for it can send an ICMP echo through a datagram ICMP
+socket (`SOCK_DGRAM` with `IPPROTO_ICMP`) where the host has them: Linux
+allows them to the groups in `net.ipv4.ping_group_range`, macOS hands back
+the reply with its IP header in front, and Windows has none (the socket
+call fails).
+
+The AmigaOS side is the Celeritas `bsdsocket.library` (same interface as
 Roadshow's). No NAT: guest servers listen on the host, and `127.0.0.1` in
 the guest is the host. `host-loopback=off` (default `on`) keeps guest
 programs away from the host's own services: connections and datagrams to
